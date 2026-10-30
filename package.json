@@ -1,0 +1,19 @@
+{
+  "name": "tutor-canvas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Handwriting canvas where a tutor replies on the page.",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "prestart": "node scripts/ensure-deps.js",
+    "start": "node server.js",
+    "test": "node --test test/keyPool.test.js test/tutor.test.js test/server.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
