@@ -54,7 +54,11 @@ const board = new Board({
   onMessage: (t) => showMessage(t),
   onChange: updateComposer
 });
-
+// Safari still pinch-zooms the page from a resting palm in some cases despite touch-action, through
+// its own gesture events. Cancelling them keeps the page at 100%.
+for (const type of ["gesturestart", "gesturechange"]) {
+  document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+}
 const keyPanel = new KeyPanel($("#key-panel"), {
   toggle: $("#keys-toggle"),
   onNotices(notices) {
@@ -122,6 +126,11 @@ promptEl.addEventListener("keydown", (e) => {
     e.preventDefault();
     send();
   }
+});
+// Tapping anywhere on the composer (not just the thin text line) opens the keyboard.
+composer.addEventListener("click", (e) => {
+  if (e.target.closest("button")) return;
+  promptEl.focus();
 });
 composer.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -210,7 +219,7 @@ async function send() {
       fail(data?.error || `The server returned HTTP ${res.status}. Send again to retry.`);
       return;
     }
-    applyResult(data.result, { text, ink, regionImage, anchor, meta: data.meta });
+    applyResult(data.result, { text, ink, selection, regionImage, anchor, meta: data.meta });
   } catch {
     if (token !== state.token) return;
     setWaiting(false);
@@ -218,7 +227,7 @@ async function send() {
   }
 }
 
-function applyResult(r, { text, ink, regionImage, anchor, meta }) {
+function applyResult(r, { text, ink, selection, regionImage, anchor, meta }) {
   for (const stroke of ink) stroke.sent = true;
 
   const student = [
@@ -229,6 +238,9 @@ function applyResult(r, { text, ink, regionImage, anchor, meta }) {
   state.history.push({ student, tutor: r.reply.text, had_diagram: Boolean(r.reply.diagram) });
 
   state.lastItem = board.addTutorReply(r.reply, ink.length ? r.student_ink_reading : "", anchor);
+  // The circled region has been sent: remove its lasso so the next message does not resend it.
+  // Kept if a new lasso was drawn while waiting. Undo brings it back.
+  if (selection) board.dropSelection(selection);
   if (meta?.switches?.length) showMessage(meta.switches[meta.switches.length - 1]);
   updateComposer();
 }
