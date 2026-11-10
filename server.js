@@ -2,6 +2,7 @@
 import express from "express";
 import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import defaultConfig from "./config.js";
@@ -33,17 +34,80 @@ export function loadEnvFile(file = path.join(ROOT, ".env")) {
   return { found: true, values: parseEnv(readFileSync(file, "utf8")) };
 }
 
-export function createApp({ config = defaultConfig, env = {}, envFileFound = true, fetchImpl, now, logger = console } = {}) {
+// Keys and settings can also come from the process environment, which is how hosts such as
+// Render pass them. Only these names are read; values in .env take precedence.
+const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE)$/;
+
+export function envFromProcess(processEnv = process.env) {
+  const out = {};
+  for (const [name, value] of Object.entries(processEnv || {})) {
+    if (ENV_NAME.test(name) && typeof value === "string" && value.trim() !== "") out[name] = value.trim();
+  }
+  return out;
+}
+
+function sameCode(given, expected) {
+  const a = Buffer.from(String(given));
+  const b = Buffer.from(String(expected));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// Fixed-window request counter per client IP. max = 0 turns it off.
+export function rateLimiter({ max = 0, windowSeconds = 600, message, now = () => Date.now() } = {}) {
+  const hits = new Map();
+  return (req, res, next) => {
+    if (!max) return next();
+    const t = now();
+    const ip = req.ip || "unknown";
+    let h = hits.get(ip);
+    if (!h || t >= h.resetAt) {
+      h = { count: 0, resetAt: t + windowSeconds * 1000 };
+      hits.set(ip, h);
+    }
+    h.count++;
+    if (hits.size > 10000) {
+      for (const [k, v] of hits) if (t >= v.resetAt) hits.delete(k);
+    }
+    if (h.count <= max) return next();
+    const waitSeconds = Math.max(1, Math.ceil((h.resetAt - t) / 1000));
+    res.set("Retry-After", String(waitSeconds));
+    res.status(429).json({ error: `${message} Wait about ${Math.ceil(waitSeconds / 60)} min, then try again.`, meta: null });
+  };
+}
+
+export function createApp({ config = defaultConfig, env = {}, envFileFound = true, fetchImpl, now, logger = console, trustProxy = false } = {}) {
   const pool = new KeyPool({ env, config, envFileFound, fetchImpl, now, logger });
   const app = express();
   app.disable("x-powered-by");
+  // Behind a host's proxy (Render), the client IP comes from X-Forwarded-For.
+  if (trustProxy) app.set("trust proxy", 1);
   app.use(express.json({ limit: "20mb" }));
 
-  app.get("/api/keys/status", (req, res) => {
+  // Optional access code: when ACCESS_CODE is set, the API answers only requests that send it.
+  const accessCode = String(env.ACCESS_CODE || "").trim();
+  const limits = config.rateLimit || {};
+  const windowSeconds = limits.windowSeconds || 600;
+  const requireCode = (req, res, next) => {
+    if (!accessCode || sameCode(req.get("x-access-code") || "", accessCode)) return next();
+    res.status(401).json({ error: "Enter the access code to use the tutor.", code: "access_code", meta: null });
+  };
+  const limitAccessAttempts = rateLimiter({ max: limits.accessAttemptsPerWindow, windowSeconds, message: "Too many access code attempts.", now });
+  const limitTutor = rateLimiter({ max: limits.tutorPerWindow, windowSeconds, message: "Too many messages from this device.", now });
+
+  app.get("/api/access", (req, res) => {
+    res.json({ required: Boolean(accessCode) });
+  });
+
+  app.post("/api/access", limitAccessAttempts, (req, res) => {
+    if (!accessCode || sameCode(req.body?.code ?? "", accessCode)) return res.json({ ok: true });
+    res.status(401).json({ error: "This access code is not correct.", code: "access_code" });
+  });
+
+  app.get("/api/keys/status", requireCode, (req, res) => {
     res.json(pool.status());
   });
 
-  app.post("/api/tutor", async (req, res) => {
+  app.post("/api/tutor", requireCode, limitTutor, async (req, res) => {
     const problem = checkTurnInput(req.body);
     if (problem) return res.status(400).json({ error: problem, meta: null });
 
@@ -91,18 +155,26 @@ function openBrowser(url) {
 
 function main() {
   const { found, values } = loadEnvFile();
-  const { app, pool } = createApp({ config: defaultConfig, env: values, envFileFound: found });
-  const port = Number(defaultConfig.port) || 3000;
-  const host = defaultConfig.host || "127.0.0.1";
-  const url = `http://localhost:${port}`;
+  const fromProcess = envFromProcess();
+  const env = { ...fromProcess, ...values };
+  const keysFromProcess = Object.keys(fromProcess).some((n) => n.includes("_API_KEY_"));
+  // Hosts such as Render set PORT; the app then listens on all interfaces behind their proxy.
+  const hosted = Boolean(process.env.PORT);
+  const port = Number(process.env.PORT) || Number(defaultConfig.port) || 3000;
+  const host = process.env.HOST || (hosted ? "0.0.0.0" : defaultConfig.host || "127.0.0.1");
+  const { app, pool } = createApp({ config: defaultConfig, env, envFileFound: found || keysFromProcess, trustProxy: hosted });
+  const url = hosted ? `http://${host}:${port}` : `http://localhost:${port}`;
 
   const server = app.listen(port, host, () => {
     console.log(`Server running at ${url}`);
     const status = pool.status();
-    if (!found) console.log("No .env file found. Copy .env.example to .env and add keys.");
+    if (!found && !keysFromProcess) console.log("No .env file found. Copy .env.example to .env and add keys.");
+    if (!found && keysFromProcess) console.log("Using API keys from environment variables.");
+    if (env.ACCESS_CODE) console.log("Access code is on: visitors must enter ACCESS_CODE.");
+    else if (hosted) console.log("Warning: ACCESS_CODE is not set, so anyone with the link can use your API keys.");
     for (const n of status.notices) console.log(`Note: ${n}`);
     if (status.keys.length) console.log(`Keys loaded: ${status.keys.map((k) => (k.model ? `${k.label} (${k.model})` : k.label)).join(", ")}`);
-    if (defaultConfig.openBrowserOnStart) openBrowser(url);
+    if (defaultConfig.openBrowserOnStart && !hosted) openBrowser(url);
   });
   server.on("error", (err) => {
     if (err.code === "EADDRINUSE") {

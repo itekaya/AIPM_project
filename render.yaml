@@ -1,0 +1,17 @@
+# Render Blueprint: one free web service. Render asks for the values marked sync: false
+# when the Blueprint is first created; they are never stored in this file.
+services:
+  - type: web
+    name: tutor-canvas
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: node server.js
+    healthCheckPath: /api/access
+    envVars:
+      - key: GROQ_API_KEY_1
+        sync: false
+      - key: ACCESS_CODE
+        sync: false
+      - key: PROVIDER_ORDER
+        value: groq

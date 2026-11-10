@@ -23,6 +23,13 @@ export default {
   port: 3000,
   host: "127.0.0.1",              // listen on this machine only
 
+  // Limits per visitor (IP address) within a time window. 0 turns a limit off.
+  rateLimit: {
+    windowSeconds: 600,
+    tutorPerWindow: 60,           // tutor messages per visitor per window
+    accessAttemptsPerWindow: 10   // access code attempts per visitor per window
+  },
+
   // Request settings shared by all providers.
   temperature: 0.4,
   maxTokens: 1500,

@@ -1,6 +1,7 @@
 // App wiring: toolbar, paste, composer, conversation history, and the send flow.
 import { Board } from "./canvas.js";
 import { KeyPanel } from "./keyPanel.js";
+import { accessHeaders, ensureAccess, onAccessDenied } from "./access.js";
 import { FONTS } from "./render.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -131,6 +132,7 @@ updateComposer();
 // Tutor text is laid out with the handwriting font; redraw once fonts are available.
 document.fonts?.load(`27px ${FONTS.hand}`).then(() => board.requestRender()).catch(() => {});
 document.fonts?.ready.then(() => board.requestRender());
+ensureAccess().then(() => keyPanel.poll());
 
 // ---------- conversation ----------
 
@@ -192,13 +194,18 @@ async function send() {
   try {
     const res = await fetch("/api/tutor", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...accessHeaders() },
       body: JSON.stringify(body)
     });
     const data = await res.json().catch(() => null);
     if (token !== state.token) return;
     keyPanel.showSwitches(data?.meta);
     setWaiting(false);
+    if (res.status === 401 && data?.code === "access_code") {
+      fail("Enter the access code, then send again.");
+      onAccessDenied().then(() => keyPanel.poll());
+      return;
+    }
     if (!res.ok || !data?.result) {
       fail(data?.error || `The server returned HTTP ${res.status}. Send again to retry.`);
       return;

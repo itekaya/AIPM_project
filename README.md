@@ -51,6 +51,26 @@ The server starts without `.env` or model ids. The page then says what is missin
 
 `npm test` runs the tests. They need no network access and no real keys.
 
+## Deploy online (Render)
+
+The app can run as a website on Render's free plan, so test participants only need a link.
+
+1. Push this repository to GitHub.
+2. On render.com, sign in with GitHub, choose **New > Blueprint**, and select this repository. Render reads `render.yaml` and creates one free web service.
+3. When asked, enter `GROQ_API_KEY_1` (your Groq key) and `ACCESS_CODE` (a code you give to participants).
+4. After the first deploy, open the `https://...onrender.com` address and enter the access code.
+
+Every push to `main` deploys again. To add more keys later, add `GROQ_API_KEY_2`, ... under the service's **Environment** tab.
+
+How it behaves online:
+
+- Render sets `PORT`. The server then listens on all interfaces and uses the visitor's real IP for the limits below.
+- Keys, `PROVIDER_ORDER` and `ACCESS_CODE` are read from environment variables when there is no `.env` (values in `.env` win when both exist).
+- With `ACCESS_CODE` set, `/api/tutor` and `/api/keys/status` answer only requests that send the code. The page asks for it once and keeps it in the browser.
+- Each visitor (IP address) can send `rateLimit.tutorPerWindow` messages and try `rateLimit.accessAttemptsPerWindow` codes per `rateLimit.windowSeconds` (see `config.js`).
+- A free Render service sleeps after about 15 minutes without visits and takes about a minute to wake up. Open the link a minute before a test session.
+- The server log on Render prints a warning if `ACCESS_CODE` is not set.
+
 ## Use
 
 - Type in the message box at the bottom and press Enter (Shift+Enter for a new line). Anything works, including a plain "hello".
@@ -83,15 +103,16 @@ The server starts without `.env` or model ids. The page then says what is missin
 - Replies are revealed word by word on the client after the full response arrives; a diagram fades in once the text is complete.
 - If a request fails, the typed message is removed from the page and put back into the message box.
 - Above each reply to handwriting, a small line shows what the tutor read ("Read as ..."), so misreadings are visible.
-- The server listens on 127.0.0.1 only. Change `host` in `config.js` to allow access from other devices.
-- Keys are read only from `.env`, not from shell environment variables.
+- Locally, the server listens on 127.0.0.1 only. Change `host` in `config.js` to allow access from other devices. When `PORT` is set (as on Render), it listens on 0.0.0.0.
+- Keys are read from `.env`, and also from environment variables named like `GROQ_API_KEY_1` (used on Render). Values in `.env` win.
 - Fonts (Caveat and Inter) load from Google Fonts. Without network access, the browser falls back to local fonts.
 
 ## Files
 
-- `server.js`: Express server, `.env` loading, `/api/tutor` and `/api/keys/status`
+- `server.js`: Express server, `.env` and environment loading, access code, per-visitor limits, `/api/tutor`, `/api/keys/status` and `/api/access`
 - `keyPool.js`: key pool and provider requests
 - `tutor.js`: system prompt, request building, JSON extraction and validation
 - `config.js`: provider endpoints, model ids, and settings
-- `public/`: `index.html`, `app.js` (composer and conversation), `canvas.js` (board, input, tools), `render.js` (drawing and crops), `keyPanel.js`, `styles.css`
-- `test/`: key pool, tutor, and server tests
+- `public/`: `index.html`, `app.js` (composer and conversation), `canvas.js` (board, input, tools), `render.js` (drawing and crops), `keyPanel.js`, `access.js` (access code prompt), `styles.css`
+- `test/`: key pool, tutor, server, and access tests
+- `render.yaml`: Render Blueprint for the free web service

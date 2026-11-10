@@ -11,7 +11,7 @@
   "scripts": {
     "prestart": "node scripts/ensure-deps.js",
     "start": "node server.js",
-    "test": "node --test test/keyPool.test.js test/tutor.test.js test/server.test.js"
+    "test": "node --test test/keyPool.test.js test/tutor.test.js test/server.test.js test/access.test.js"
   },
   "dependencies": {
     "express": "^4.21.2"

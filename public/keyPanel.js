@@ -1,4 +1,6 @@
 // Key status panel: polls GET /api/keys/status and shows each key's state.
+import { accessHeaders } from "./access.js";
+
 const POLL_MS = 4000;
 
 export class KeyPanel {
@@ -35,7 +37,14 @@ export class KeyPanel {
 
   async poll() {
     try {
-      const res = await fetch("/api/keys/status", { cache: "no-store" });
+      const res = await fetch("/api/keys/status", { cache: "no-store", headers: accessHeaders() });
+      if (res.status === 401) {
+        // Waiting for the access code; not a server problem.
+        this.root.classList.remove("offline");
+        this.dot.dataset.state = "warn";
+        this.noticeEl.textContent = "Enter the access code to see the key status.";
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       this.status = await res.json();
       this.clockOffset = this.status.now - Date.now();
