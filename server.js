@@ -93,7 +93,7 @@ function main() {
   const { found, values } = loadEnvFile();
   const { app, pool } = createApp({ config: defaultConfig, env: values, envFileFound: found });
   const port = Number(defaultConfig.port) || 3000;
-  const host = defaultConfig.host || "127.0.0.1";
+  const host = process.env.HOST || defaultConfig.host || "127.0.0.1";
   const url = `http://localhost:${port}`;
 
   const server = app.listen(port, host, () => {

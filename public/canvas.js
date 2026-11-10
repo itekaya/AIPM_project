@@ -12,6 +12,8 @@ const MIN_IMAGE_SIDE = 40;
 const CELL = 8;           // occupancy grid cell size used to place tutor output
 const TEXT_WIDE = 380;    // blocks narrower than this are mildly penalised when placing
 const PLACE_GAP = 14;     // free space kept between a placed block and anything else
+const PALM_MS = 700;      // touches this soon after pen activity are treated as a resting palm
+const TOUCH_SLOP = 12;    // finger travel (px) before a touch starts scrolling the page
 
 export class Board {
   constructor({ scroller, sizer, canvas, onSelectionChange = () => {}, onMessage = () => {}, onChange = () => {} }) {
@@ -36,6 +38,8 @@ export class Board {
     this.nextId = 1;
     this.docHeight = 0;
     this.frame = 0;
+    this.touch = null;          // a finger scrolling the page: { id, y, top, moved }
+    this.lastPenTime = -Infinity;
 
     this.resize();
     this.docHeight = this.viewHeight + GROW_MARGIN;
@@ -53,6 +57,15 @@ export class Board {
         this.requestRender();
       }
     });
+    // iPadOS Scribble (Pencil handwriting-to-text) claims quick Pencil strokes that follow a short
+    // lift, before any pointer or touch event reaches the page, so a letter mid-word just vanishes.
+    // WebKit leaves the Pencil to the page when its touch events are cancelled. Pointer events still
+    // fire; only the touch events' default actions (Scribble, compatibility mouse events) are dropped.
+    for (const type of ["touchstart", "touchmove"]) {
+      canvas.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+    }
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("selectstart", (e) => e.preventDefault());
     scroller.addEventListener("scroll", () => this.requestRender());
     window.addEventListener("resize", () => this.resize());
     if (window.ResizeObserver) new ResizeObserver(() => this.resize()).observe(scroller);
@@ -197,7 +210,40 @@ export class Board {
     this.updateCursor(type);
   }
 
+  // Palm rejection: only the pen (or a mouse) writes. A finger scrolls the page, and any touch
+  // that arrives while the pen is active is ignored.
+  touchDown(e) {
+    e.preventDefault();
+    if (this.gesture || this.touch || performance.now() - this.lastPenTime < PALM_MS) return;
+    this.touch = { id: e.pointerId, y: e.clientY, top: this.scroller.scrollTop, moved: false };
+  }
+
+  touchMove(e) {
+    const t = this.touch;
+    if (!t || e.pointerId !== t.id) return;
+    if (this.gesture || performance.now() - this.lastPenTime < PALM_MS) {
+      this.touch = null;
+      return;
+    }
+    const dy = e.clientY - t.y;
+    if (!t.moved && Math.abs(dy) < TOUCH_SLOP) return;
+    t.moved = true;
+    this.scroller.scrollTop = t.top - dy;
+  }
+
+  touchEnd(e) {
+    if (this.touch && this.touch.id === e.pointerId) this.touch = null;
+  }
+
   pointerDown(e) {
+    if (e.pointerType === "pen") {
+      this.lastPenTime = performance.now();
+      this.touch = null;
+    }
+    if (e.pointerType === "touch") {
+      this.touchDown(e);
+      return;
+    }
     if (this.gesture) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     e.preventDefault();
@@ -241,6 +287,11 @@ export class Board {
   }
 
   pointerMove(e) {
+    if (e.pointerType === "touch") {
+      this.touchMove(e);
+      return;
+    }
+    if (e.pointerType === "pen") this.lastPenTime = performance.now();
     const g = this.gesture;
     if (!g) {
       const pt = this.toDoc(e);
@@ -295,6 +346,11 @@ export class Board {
   }
 
   pointerUp(e) {
+    if (e.pointerType === "touch") {
+      this.touchEnd(e);
+      return;
+    }
+    if (e.pointerType === "pen") this.lastPenTime = performance.now();
     const g = this.gesture;
     if (!g || e.pointerId !== g.pointerId) return;
     this.gesture = null;
@@ -331,9 +387,12 @@ export class Board {
       this.onMessage("Draw a closed loop around the passage to select it.");
       return;
     }
+    // Only one lasso at a time: the new loop replaces the previous one (undo brings it back).
     const previous = this.selection;
+    const previousIndex = previous ? this.strokes.indexOf(previous.stroke) : -1;
+    if (previous) this.strokes = this.strokes.filter((s) => s !== previous.stroke);
     this.selection = { stroke, polygon: stroke.points.map((p) => ({ x: p.x, y: p.y })), bounds: b };
-    this.undoStack.push({ type: "stroke", stroke, selectionWas: previous });
+    this.undoStack.push({ type: "stroke", stroke, selectionWas: previous, previousIndex });
     this.onSelectionChange(this.selection);
   }
 
@@ -383,7 +442,12 @@ export class Board {
       this.strokes = this.strokes.filter((s) => s !== a.stroke);
       if (this.selection?.stroke === a.stroke) {
         this.selection = null;
-        this.onSelectionChange(null);
+        // Restore the lasso this one replaced.
+        if (a.selectionWas && a.previousIndex >= 0) {
+          this.strokes.splice(Math.min(a.previousIndex, this.strokes.length), 0, a.selectionWas.stroke);
+          this.selection = a.selectionWas;
+        }
+        this.onSelectionChange(this.selection);
       }
     } else if (a.type === "erase") {
       const restored = [...a.removed].sort((x, y) => x.index - y.index);
@@ -609,9 +673,9 @@ export class Board {
   }
 
   // Removes the lasso loop (undoable), so the circled region is no longer attached.
-  dropSelection() {
+  dropSelection(only = null) {
     const sel = this.selection;
-    if (!sel) return;
+    if (!sel || (only && sel !== only)) return;
     const index = this.strokes.indexOf(sel.stroke);
     this.strokes = this.strokes.filter((s) => s !== sel.stroke);
     this.undoStack.push({ type: "erase", removed: [{ stroke: sel.stroke, index }], selectionWas: sel });

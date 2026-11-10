@@ -34,6 +34,23 @@ body {
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+  /* Resting a palm or long-pressing must not select text or open the callout menu. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* No page zoom anywhere: a resting palm plus another contact reads as a pinch (or a double tap)
+   and zooms the page, and the canvas cannot pinch back out. Panels and the textarea still scroll.
+   #board overrides this with touch-action: none. */
+* {
+  touch-action: pan-x pan-y;
+}
+
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 button {
