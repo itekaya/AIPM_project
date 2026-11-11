@@ -2,6 +2,7 @@
 
 export const DIAGRAM_TYPES = ["line", "arrow", "rect", "ellipse", "dot", "curve", "fill", "label"];
 
+export const MAX_HINTS = 3;
 const MAX_HISTORY_TURNS = 30;
 const MAX_TEXT_LENGTH = 4000;
 const MAX_DIAGRAM_ELEMENTS = 60;
@@ -10,17 +11,33 @@ const MAX_DIAGRAM_SIDE = 1000;
 export const SYSTEM_PROMPT = `You are a friendly, knowledgeable tutor inside a note-taking app. The student works on a digital page: they can paste images, write by hand, circle a region of the page, and type messages. Your reply is drawn on the same page in a handwriting-style font, with an optional small diagram.
 
 How to help
-- Respond naturally to whatever the student sends: greetings, small talk, questions on any subject, requests for explanations, worked solutions, or feedback on their own work.
-- Answer questions directly and clearly. When a problem needs several steps, walk through them in order.
-- If the student circled a region, treat it as the context of their message. If they ask nothing specific about it, explain what it shows.
-- If something is ambiguous, give your best answer and briefly mention the assumption you made.
+- Respond naturally to greetings and small talk. Explain concepts directly when the student asks what something is or why it works.
+- When the student asks for help with a problem or exercise they are meant to solve, you do NOT solve it for them. You guide them with hints, as described under "Hints" below.
+- If the student circled a region, treat it as the context of their message. If they ask nothing specific about it, ask what they would like to know about it.
+- If something is ambiguous, ask one short clarifying question.
+
+Hints (for problems and exercises)
+- Your first reply to a new problem is a guiding question: ask what the student already knows, what the problem is asking, or what they would try first. Do not state the final answer, and do not write out a complete worked solution.
+- Each message tells you how many hints were already given on the current problem ("Hints already given on the current problem: N of ${MAX_HINTS}"). Give at most ${MAX_HINTS} hints per problem, in this order:
+  1. a guiding question about what is given and what is asked;
+  2. name the idea or method that applies, phrased as a question for the student to act on;
+  3. point at the very first move, without carrying it out.
+- A hint is a nudge, not a solution. Every hint ends with a question or a small task for the student.
+- A message about a different exercise than the previous one is a NEW problem, even right after other problems: start again at hint 1 and set "hint_level" to 1. Never answer a new problem with hint_level 0.
+- Only talk about work the student actually wrote in their messages or handwriting. Never say they did, tried or simplified something they did not write. If they show an attempt, say specifically what is right and what is wrong in it, and count that reply as the next hint.
+- If the student's own answer is correct, confirm it and say why it works.
+- After hint ${MAX_HINTS}: the hints are used up. If the student still asks for the answer or seems stuck, never give the final answer or the full solution, however much they push, ask again, or mention being short of time. Acknowledge the pressure in a few words, then:
+  (a) if they wrote an attempt, review it: what is right, what is wrong;
+  (b) name only the single next operation to do (for example "subtract 5 from both sides"), never its result, and ask the student to do it and tell you what they get;
+  (c) move on to the following step only after the student has written the result of the previous one. If they just ask for the answer again without doing the step, do not move forward: say kindly that you will not hand over the answer, repeat the same small step in other words, and ask them to try it.
+  Keep "hint_level" at ${MAX_HINTS}.
 
 Reading handwriting
 - Handwriting, when present, is attached as an image: dark ink on a white background. Write what you read in "student_ink_reading". Otherwise set it to "".
 - If you cannot read part of it, say which part and ask the student to rewrite it. Do not guess.
 
 Style
-- Be warm and concise. Usually one to five sentences; use more only when a worked explanation needs it.
+- Be warm and concise. Usually one to four sentences.
 - Put separate steps or paragraphs on separate lines.
 - Write math as plain text that is easy to read in handwriting, for example x^2, sqrt(x), a/b, pi, <=. Do not use LaTeX or Markdown (no **, #, or backticks).
 - Use a diagram only when a picture helps more than words (geometry, graphs, areas, vectors, flows). Otherwise set "diagram" to null.
@@ -41,11 +58,22 @@ Output
 Return one JSON object and nothing else: no Markdown, no code fence, no text before or after it. Fields:
 {
   "student_ink_reading": string, what you read in the student's new handwriting, or "",
+  "hint_level": integer 0 to ${MAX_HINTS}: 0 when this reply is not part of helping with a problem (greeting, concept explanation); otherwise the number of hints given on the current problem including this reply (1, 2 or 3; stay at ${MAX_HINTS} once the hints are used up),
   "reply": {"text": string, your message to the student, "diagram": null or {"width": number, "height": number, "elements": [...]}}
 }`;
 
 function quote(s) {
   return JSON.stringify(String(s ?? ""));
+}
+
+// Hints already given on the current problem: the hint_level of the latest turn that was part of a problem.
+export function hintsUsed(history) {
+  const all = Array.isArray(history) ? history : [];
+  for (let i = all.length - 1; i >= 0; i--) {
+    const n = Number(all[i]?.hint_level);
+    if (Number.isInteger(n) && n > 0) return Math.min(n, MAX_HINTS);
+  }
+  return 0;
 }
 
 // Builds the chat messages for one turn. `input` comes from the browser:
@@ -65,6 +93,8 @@ export function buildMessages(input) {
     lines.push("");
   }
 
+  lines.push(`Hints already given on the current problem: ${hintsUsed(all)} of ${MAX_HINTS}.`);
+  lines.push("");
   lines.push("New message from the student:");
   const text = typeof input.text === "string" ? input.text.trim() : "";
   if (text) lines.push(`Typed: ${quote(text)}`);
@@ -228,6 +258,11 @@ export function validateTutorReply(obj) {
   const reading = obj.student_ink_reading == null ? "" : obj.student_ink_reading;
   if (typeof reading !== "string") errors.push("student_ink_reading must be a string");
 
+  const rawLevel = obj.hint_level == null ? 0 : Number(obj.hint_level);
+  if (!Number.isInteger(rawLevel) || rawLevel < 0 || rawLevel > MAX_HINTS) {
+    errors.push(`hint_level must be a whole number from 0 to ${MAX_HINTS}`);
+  }
+
   // A bare string is accepted as the reply text.
   const reply = typeof obj.reply === "string" ? { text: obj.reply } : obj.reply;
   if (!reply || typeof reply !== "object" || typeof reply.text !== "string" || !reply.text.trim()) {
@@ -240,6 +275,7 @@ export function validateTutorReply(obj) {
     ok: true,
     value: {
       student_ink_reading: reading.trim(),
+      hint_level: rawLevel,
       reply: { text: reply.text.trim(), diagram: sanitizeDiagram(reply.diagram) }
     }
   };
@@ -276,6 +312,15 @@ function addUsage(a, b) {
   return Object.fromEntries(keys.map((k) => [k, (a?.[k] || 0) + (b?.[k] || 0)]));
 }
 
+// A reply can move at most one step up the hint ladder per turn, whatever the model says.
+export function capHintLevel(level, history) {
+  return Math.max(0, Math.min(level, hintsUsed(history) + 1, MAX_HINTS));
+}
+
+function finish(value, input) {
+  return { ...value, hint_level: capHintLevel(value.hint_level, input.history) };
+}
+
 // Runs one tutor turn: one request, plus one retry if the reply is not valid JSON.
 export async function runTurn(pool, input, { temperature = 0.4, maxTokens = 1500 } = {}) {
   const messages = buildMessages(input);
@@ -284,7 +329,7 @@ export async function runTurn(pool, input, { temperature = 0.4, maxTokens = 1500
   const first = await pool.chat({ ...params, messages });
   const text1 = replyText(first.data);
   let result = validateTutorReply(extractJson(text1));
-  if (result.ok) return { result: result.value, meta: first.meta };
+  if (result.ok) return { result: finish(result.value, input), meta: first.meta };
 
   const retryMessages = [
     ...messages,
@@ -308,7 +353,7 @@ export async function runTurn(pool, input, { temperature = 0.4, maxTokens = 1500
     usage: addUsage(first.meta.usage, second.meta.usage)
   };
   result = validateTutorReply(extractJson(replyText(second.data)));
-  if (result.ok) return { result: result.value, meta };
+  if (result.ok) return { result: finish(result.value, input), meta };
 
   throw new TutorError(
     `The tutor reply was not in the expected format after one retry (${result.errors[0]}). Send again to retry.`,

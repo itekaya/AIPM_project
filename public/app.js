@@ -14,7 +14,7 @@ const regionChip = $("#region-chip");
 const inkChip = $("#ink-chip");
 const toolButtons = [...document.querySelectorAll("[data-tool]")];
 
-// history: [{ student, tutor, had_diagram }]; lastItem: the most recent block on the page.
+// history: [{ student, tutor, had_diagram, hint_level }]; lastItem: the most recent block on the page.
 const state = { history: [], lastItem: null, waiting: false, token: 0, startupNoticeShown: false };
 let toastTimer = 0;
 
@@ -235,7 +235,7 @@ function applyResult(r, { text, ink, selection, regionImage, anchor, meta }) {
     ink.length ? `(handwritten) ${r.student_ink_reading || "[unreadable]"}` : "",
     regionImage ? "[circled a region of the page]" : ""
   ].filter(Boolean).join(" ");
-  state.history.push({ student, tutor: r.reply.text, had_diagram: Boolean(r.reply.diagram) });
+  state.history.push({ student, tutor: r.reply.text, had_diagram: Boolean(r.reply.diagram), hint_level: r.hint_level || 0 });
 
   state.lastItem = board.addTutorReply(r.reply, ink.length ? r.student_ink_reading : "", anchor);
   // The circled region has been sent: remove its lasso so the next message does not resend it.

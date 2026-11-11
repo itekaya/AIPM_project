@@ -1,10 +1,20 @@
 // Provider and server settings. Model ids that start with PUT_ mark a provider as not configured.
 export default {
   providers: {
+    // Local model served by Ollama (OpenAI-compatible API), for testing without a hosted API.
+    // Needs a dummy key line in .env (LOCAL_API_KEY_1=ollama); Ollama ignores the value.
+    local: {
+      label: "Local",
+      endpoint: "http://127.0.0.1:11434/v1/chat/completions",
+      model: "gemma3:12b",        // accepts text and images
+      defaultRateLimitCooldownSeconds: 10,
+      extraHeaders: {},
+      extraBody: {}
+    },
     openrouter: {
       label: "OpenRouter",
       endpoint: "https://openrouter.ai/api/v1/chat/completions",
-      model: "poolside/laguna-xs-2.1:free",   // free chat model that accepts images
+      model: "google/gemma-4-31b-it:free",   // free chat model that accepts images
       defaultRateLimitCooldownSeconds: 60,
       extraHeaders: {},           // placeholder for any provider-specific headers
       extraBody: {}               // extra request fields sent only to this provider

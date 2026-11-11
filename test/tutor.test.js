@@ -1,7 +1,7 @@
 // Tests for reply extraction, validation, message building, input checks, and the JSON retry.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractJson, validateTutorReply, sanitizeDiagram, buildMessages, checkTurnInput, runTurn, SYSTEM_PROMPT } from "../tutor.js";
+import { extractJson, validateTutorReply, sanitizeDiagram, buildMessages, checkTurnInput, runTurn, hintsUsed, capHintLevel, MAX_HINTS, SYSTEM_PROMPT } from "../tutor.js";
 
 const reply = {
   student_ink_reading: "why is the area pi r^2",
@@ -58,9 +58,55 @@ test("sanitizeDiagram keeps valid elements and drops invalid ones", () => {
   assert.equal(sanitizeDiagram(null), null);
 });
 
-test("the system prompt is a normal helpful tutor, not answer-withholding", () => {
-  assert.match(SYSTEM_PROMPT, /Answer questions directly/);
-  assert.doesNotMatch(SYSTEM_PROMPT, /Do not state the answer/);
+test("the system prompt asks for a guiding question first, caps hints, and never gives the answer", () => {
+  assert.equal(MAX_HINTS, 3);
+  assert.match(SYSTEM_PROMPT, /first reply to a new problem is a guiding question/);
+  assert.match(SYSTEM_PROMPT, /at most 3 hints per problem/);
+  assert.match(SYSTEM_PROMPT, /never give the final answer or the full solution/);
+  assert.match(SYSTEM_PROMPT, /only the single next operation/);
+  assert.match(SYSTEM_PROMPT, /"hint_level"/);
+});
+
+test("hintsUsed follows the latest turn that was part of a problem", () => {
+  assert.equal(hintsUsed(undefined), 0);
+  assert.equal(hintsUsed([]), 0);
+  assert.equal(hintsUsed([{ hint_level: 1 }, { hint_level: 2 }]), 2);
+  assert.equal(hintsUsed([{ hint_level: 2 }, { hint_level: 0 }]), 2); // small talk does not reset
+  assert.equal(hintsUsed([{ hint_level: 3 }, { hint_level: 1 }]), 1); // a new problem restarts
+  assert.equal(hintsUsed([{ hint_level: 9 }]), 3);
+});
+
+test("capHintLevel lets a reply move up at most one step and never past the limit", () => {
+  assert.equal(capHintLevel(3, []), 1);
+  assert.equal(capHintLevel(2, [{ hint_level: 1 }]), 2);
+  assert.equal(capHintLevel(3, [{ hint_level: 1 }]), 2);
+  assert.equal(capHintLevel(3, [{ hint_level: 3 }]), 3);
+  assert.equal(capHintLevel(1, [{ hint_level: 3 }]), 1);
+  assert.equal(capHintLevel(0, [{ hint_level: 2 }]), 0);
+});
+
+test("hint_level is validated: whole number from 0 to 3, missing means 0", () => {
+  assert.equal(validateTutorReply({ reply: "hi" }).value.hint_level, 0);
+  assert.equal(validateTutorReply({ hint_level: "2", reply: "hi" }).value.hint_level, 2);
+  for (const bad of [4, -1, 1.5, "lots"]) {
+    const r = validateTutorReply({ hint_level: bad, reply: "hi" });
+    assert.equal(r.ok, false);
+    assert.ok(r.errors.some((e) => e.includes("hint_level")));
+  }
+});
+
+test("buildMessages tells the model how many hints were already given", () => {
+  const text = (input) => buildMessages(input)[1].content[0].text;
+  assert.match(text({ text: "help" }), /Hints already given on the current problem: 0 of 3\./);
+  const history = [{ student: "a", tutor: "b", hint_level: 1 }, { student: "c", tutor: "d", hint_level: 2 }];
+  assert.match(text({ text: "just tell me", history }), /Hints already given on the current problem: 2 of 3\./);
+});
+
+test("runTurn caps a hint_level that jumps ahead of the hints actually given", async () => {
+  const jumpy = { hint_level: 3, reply: { text: "What is given in the problem?", diagram: null } };
+  const pool = { async chat() { return { data: { choices: [{ message: { content: JSON.stringify(jumpy) } }] }, meta: { switches: [] } }; } };
+  const { result } = await runTurn(pool, { text: "solve 3x+5=20", history: [] });
+  assert.equal(result.hint_level, 1);
 });
 
 test("buildMessages sends typed text, history, and only the images that are present", () => {
