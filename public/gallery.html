@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Drawing gallery</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&family=Inter:wght@400;500;600&display=swap">
+  <style>
+    :root { color-scheme: light; --bg: #f6f6f8; --card: #fff; --line: #e3e3e8; --text: #1c1c1e; --soft: #6b6b73; --bad: #c0343a; --accent: #3451d1; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.45 Inter, system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    header { position: sticky; top: 0; z-index: 2; background: var(--card); border-bottom: 1px solid var(--line); padding: 12px 20px; }
+    h1 { font-size: 16px; margin: 0 0 8px; }
+    .runs { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+    .runs label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+    .runs small, .muted { color: var(--soft); }
+    .filters { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+    button { font: inherit; border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 3px 10px; cursor: pointer; }
+    button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    main { padding: 16px 20px 60px; }
+    .row { margin-bottom: 26px; }
+    .row h2 { font-size: 14px; margin: 0 0 2px; }
+    .row p.q { margin: 0 0 8px; color: var(--soft); max-width: 90ch; }
+    .cols { display: grid; grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr)); gap: 12px; }
+    .cell { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px; min-width: 0; }
+    .cell .head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--soft); margin-bottom: 6px; }
+    .cell canvas { max-width: 100%; height: auto; display: block; background: #fff; border-radius: 8px; background-image: radial-gradient(rgba(24,24,27,.11) 1px, transparent 1px); background-size: 26px 26px; }
+    .cell .reply { margin-top: 8px; font-size: 13px; white-space: pre-wrap; color: #333; max-height: 7.5em; overflow: auto; }
+    .none { color: var(--soft); padding: 28px 0; text-align: center; border: 1px dashed var(--line); border-radius: 8px; }
+    .bad { color: var(--bad); }
+    .empty { padding: 40px 0; color: var(--soft); }
+    code { background: #eee; padding: 1px 5px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Drawing gallery</h1>
+    <div class="runs" id="runs"></div>
+    <div class="filters" id="filters"></div>
+  </header>
+  <main id="main"><div class="empty">Loading…</div></main>
+  <script type="module" src="gallery.js"></script>
+</body>
+</html>

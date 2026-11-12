@@ -638,21 +638,25 @@ export class Board {
   // Places a tutor reply near the anchor, reshaping it (narrow beside content, wide below, diagram
   // beside or under the text) to fit the free space; its words then appear one by one.
   addTutorReply(reply, reading, anchor) {
-    const content = { reading, text: reply.text, diagram: reply.diagram };
+    const art = reply.drawing || reply.diagram;
+    const content = { reading, text: reply.text, diagram: art };
+    const artW = reply.drawing ? R.DRAWING.maxW : 320;
     const seed = this.nextId * 7919;
     const full = this.docWidth - 2 * MARGIN;
     const layouts = [];
     for (const wrap of [200, 260, 320, 380, R.TEXT.wrapWidth]) {
       if (wrap > full) continue;
       // Diagram under the text, then (when it fits) beside it.
-      layouts.push(R.layoutReply(this.ctx, content, Math.max(wrap, 320), seed, wrap));
-      if (reply.diagram && wrap + 28 + 320 <= full) layouts.push(R.layoutReply(this.ctx, content, wrap + 28 + 320, seed, wrap));
+      layouts.push(R.layoutReply(this.ctx, content, Math.max(wrap, artW), seed, wrap));
+      if (art && wrap + 28 + artW <= full) layouts.push(R.layoutReply(this.ctx, content, wrap + 28 + artW, seed, wrap));
     }
     if (!layouts.length) layouts.push(R.layoutReply(this.ctx, content, full, seed, full));
     const item = this.placeBlock(layouts, anchor, "reply");
-    const words = layouts.find((l) => l.ops === item.ops).words;
+    const chosen = layouts.find((l) => l.ops === item.ops);
+    const words = chosen.words;
     const msPerWord = Math.min(R.REVEAL.msPerWord, R.REVEAL.maxMs / Math.max(1, words));
-    item.reveal = { start: performance.now(), msPerWord, words };
+    const drawMs = reply.drawing ? Math.min(R.REVEAL.drawMaxMs, R.REVEAL.drawBaseMs + chosen.units * R.REVEAL.drawPerShapeMs) : 0;
+    item.reveal = { start: performance.now(), msPerWord, words, drawMs };
     this.requestRender();
     return item;
   }

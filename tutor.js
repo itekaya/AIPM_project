@@ -1,4 +1,5 @@
 // Tutor prompt, request building, JSON extraction and validation of the model reply.
+import { parseSvg, extractSvg } from "./svg.js";
 
 export const DIAGRAM_TYPES = ["line", "arrow", "rect", "ellipse", "dot", "curve", "fill", "label"];
 
@@ -40,26 +41,25 @@ Style
 - Be warm and concise. Usually one to four sentences.
 - Put separate steps or paragraphs on separate lines.
 - Write math as plain text that is easy to read in handwriting, for example x^2, sqrt(x), a/b, pi, <=. Do not use LaTeX or Markdown (no **, #, or backticks).
-- Use a diagram only when a picture helps more than words (geometry, graphs, areas, vectors, flows). Otherwise set "diagram" to null.
+- Use a drawing only when a picture helps more than words (anatomy, cells, organs, processes, cycles, geometry, graphs, flows). Otherwise set "svg" to null. Never draw the answer to a problem the student is meant to solve.
 
-Diagram format
-- "width" and "height" define the diagram's own box, for example 240 by 160. All coordinates are inside this box, with (0, 0) at the top left and y pointing down.
-- "elements" is a list of shapes, at most ${MAX_DIAGRAM_ELEMENTS}:
-  {"type": "line", "x1": 0, "y1": 0, "x2": 10, "y2": 10}
-  {"type": "arrow", "x1": 0, "y1": 0, "x2": 10, "y2": 10}   (arrowhead at x2, y2)
-  {"type": "rect", "x": 0, "y": 0, "w": 10, "h": 10}
-  {"type": "ellipse", "cx": 5, "cy": 5, "rx": 5, "ry": 3}
-  {"type": "dot", "x": 5, "y": 5}
-  {"type": "curve", "points": [[0, 0], [5, 8], [10, 0]]}   (drawn as a smooth curve through the points)
-  {"type": "fill", "points": [[0, 0], [10, 0], [10, 10]], "color": "teal"}   (closed shaded region, color "teal" or "red")
-  {"type": "label", "x": 5, "y": 5, "text": "short text"}   (x, y is the left end of the text, vertically centered; at most 25 characters)
+Drawing format
+- "svg" is one SVG document written as a string. Use single quotes for every attribute so the JSON stays valid, and no line breaks are needed. Start with <svg viewBox='0 0 400 300'> (width up to about 600, height up to about 450). (0, 0) is the top left and y points DOWN.
+- Allowed elements: path, line, polyline, polygon, rect, circle, ellipse, text, and g (grouping, with transform). Everything else is ignored.
+- Allowed attributes: fill, stroke, stroke-width, opacity, transform, and for text: x, y, font-size, text-anchor. Put marker-end='arrow' on a line, polyline or path to draw an arrowhead at its end.
+- Draw the big outline first, then the details. Use curves (path with C, Q or A commands) for organic shapes such as cells, organs and leaves, not only straight lines.
+- Fill closed shapes with light colors (for example fill='#cfe8ff') and give outlines a darker color. Colors can be hex values or common names.
+- Label the important parts with <text> (short, at most 25 characters, font-size 14 to 18), placed beside the part, with a thin line from the label to the part when needed. Do not let labels overlap the drawing or each other.
+- A smooth arch (a thrown ball's path, a parabola, a hill) is one path: M x0 y0 Q cx cy x1 y1 where the control point (cx, cy) sits above the middle of the two ends, so the curve rises and falls symmetrically. An S-shaped path is not an arch.
+- Keep it to about 40 shapes or fewer: a clear simple sketch is better than a crowded one.
+- For a graph: put the x-axis horizontally across the lower middle of the drawing and the y-axis vertically near the left or middle, both with marker-end='arrow' pointing right and up, and label them with tick labels. Compute at least 15 points of the curve from the formula, mapping each value to drawing coordinates, and draw them as one path starting with M. Remember y points down, so larger values need smaller y.
 
 Output
 Return one JSON object and nothing else: no Markdown, no code fence, no text before or after it. Fields:
 {
   "student_ink_reading": string, what you read in the student's new handwriting, or "",
   "hint_level": integer 0 to ${MAX_HINTS}: 0 when this reply is not part of helping with a problem (greeting, concept explanation); otherwise the number of hints given on the current problem including this reply (1, 2 or 3; stay at ${MAX_HINTS} once the hints are used up),
-  "reply": {"text": string, your message to the student, "diagram": null or {"width": number, "height": number, "elements": [...]}}
+  "reply": {"text": string, your message to the student, "svg": null or string, the SVG drawing}
 }`;
 
 function quote(s) {
@@ -271,12 +271,31 @@ export function validateTutorReply(obj) {
 
   if (errors.length) return { ok: false, errors };
 
+  // The drawing is SVG text from the model. It is parsed here into a safe drawing description;
+  // the SVG itself never reaches the browser. Some models put the <svg> block inside the message.
+  let text = reply.text.trim();
+  let svg = typeof reply.svg === "string" && reply.svg.trim() ? reply.svg : null;
+  // Inline <svg> blocks never belong in the message text, even when the svg field is also set.
+  for (let i = 0; i < 4; i++) {
+    const inline = extractSvg(text);
+    if (!inline) break;
+    if (!svg) svg = inline.svg;
+    text = inline.rest;
+  }
+  if (!text) return { ok: false, errors: ["reply.text must be a non-empty string"] };
+  const drawing = svg ? parseSvg(svg) : null;
+
   return {
     ok: true,
     value: {
       student_ink_reading: reading.trim(),
       hint_level: rawLevel,
-      reply: { text: reply.text.trim(), diagram: sanitizeDiagram(reply.diagram) }
+      reply: {
+        text,
+        diagram: sanitizeDiagram(reply.diagram),
+        drawing,
+        ...(svg && !drawing ? { drawing_error: "The drawing could not be read, so only the text is shown." } : {})
+      }
     }
   };
 }

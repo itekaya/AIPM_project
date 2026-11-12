@@ -24,7 +24,10 @@ export const FONTS = {
 export const GRID = 26;
 
 // Word-by-word reveal of tutor replies.
-export const REVEAL = { msPerWord: 70, maxMs: 9000, fadeMs: 260 };
+export const REVEAL = { msPerWord: 70, maxMs: 9000, fadeMs: 260, drawBaseMs: 900, drawPerShapeMs: 90, drawMaxMs: 4500 };
+
+// Largest size of a drawing (SVG illustration) on the page.
+export const DRAWING = { maxW: 380, maxH: 320, belowW: 440 };
 
 export const TEXT = {
   replySize: 27,
@@ -435,9 +438,10 @@ function opsBounds(ctx, ops) {
       ctx.font = fontFor(op);
       const w = ctx.measureText(op.text).width;
       ctx.restore();
-      const top = op.middle ? op.y - op.size * 0.6 : op.y;
-      add(op.x, top);
-      add(op.x + w, top + op.size * 1.2);
+      const left = op.align === "center" ? op.x - w / 2 : op.align === "right" ? op.x - w : op.x;
+      const top = op.baseline === "alphabetic" ? op.y - op.size * 0.85 : op.middle ? op.y - op.size * 0.6 : op.y;
+      add(left, top);
+      add(left + w, top + op.size * 1.2);
     }
   }
   if (minX === Infinity) return { x: 0, y: 0, w: 0, h: 0 };
@@ -497,6 +501,125 @@ export function buildDiagram(ctx, spec, maxW, maxH, seed) {
   return { w: b.w, h: b.h, ops: all };
 }
 
+function hexToRgba(hex, alpha) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function cubicPoint(p0, p1, p2, p3, t) {
+  const u = 1 - t;
+  return [0, 1].map((k) => u * u * u * p0[k] + 3 * u * u * t * p1[k] + 3 * u * t * t * p2[k] + t * t * t * p3[k]);
+}
+
+// Samples a path's commands into polylines (one per subpath) for filling.
+function flattenCmds(cmds, s) {
+  const subs = [];
+  let cur = null, start = null, pts = null;
+  const flush = () => {
+    if (pts && pts.length > 2) subs.push(pts);
+    pts = null;
+  };
+  for (const c of cmds) {
+    if (c[0] === "M") {
+      flush();
+      cur = start = [c[1] * s, c[2] * s];
+      pts = [cur];
+    } else if (c[0] === "L" && cur) {
+      cur = [c[1] * s, c[2] * s];
+      pts.push(cur);
+    } else if (c[0] === "C" && cur) {
+      const p1 = [c[1] * s, c[2] * s], p2 = [c[3] * s, c[4] * s], p3 = [c[5] * s, c[6] * s];
+      const n = Math.max(6, Math.min(24, Math.ceil((Math.hypot(p1[0] - cur[0], p1[1] - cur[1]) + Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) + Math.hypot(p3[0] - p2[0], p3[1] - p2[1])) / 8)));
+      for (let i = 1; i <= n; i++) pts.push(cubicPoint(cur, p1, p2, p3, i / n));
+      cur = p3;
+    } else if (c[0] === "Z") {
+      cur = start;
+    }
+  }
+  flush();
+  return subs;
+}
+
+// Converts a drawing description from the server (parsed SVG) into hand-drawn operations that fit
+// in maxW x maxH. Each shape's operations share a shape index (pi) so the page can draw them one
+// shape after another; pn is the number of shapes plus texts.
+export function buildDrawing(ctx, spec, maxW, maxH, seed) {
+  const r = rng(seed);
+  const s = Math.min(maxW / spec.width, maxH / spec.height, 1.6);
+  const amp = Math.min(1.8, 0.7 + s * 0.9);
+  const all = [];
+  let pi = 0;
+
+  for (const shape of spec.shapes) {
+    const tag = (op) => {
+      op.pi = pi;
+      if (shape.opacity < 1) op.alpha = shape.opacity;
+      all.push(op);
+    };
+    if (shape.fill) {
+      const alpha = Math.max(0.12, Math.min(0.6, 0.5 * shape.fillOpacity));
+      for (const pts of flattenCmds(shape.cmds, s)) tag({ t: "fill", pts: wobblePoints(r, pts, 1.2), color: hexToRgba(shape.fill, alpha), sharp: true });
+    }
+    if (shape.stroke) {
+      const color = shape.stroke === "ink" ? null : shape.stroke;
+      const width = Math.max(1.4, Math.min(3.4, shape.strokeWidth * s * 0.9));
+      let cur = null, start = null, run = null;
+      const flushRun = () => {
+        if (run && run.length > 1) tag({ t: "path", pts: wobblePoints(r, catmullRom(run, 5), 0.8), width, color });
+        run = null;
+      };
+      const line = (a, b) => tag({ t: "path", pts: wobbleLine(r, a[0], a[1], b[0], b[1], amp, 0), width, color });
+      for (const c of shape.cmds) {
+        if (c[0] === "M") {
+          flushRun();
+          cur = start = [c[1] * s, c[2] * s];
+        } else if (c[0] === "L" && cur) {
+          flushRun();
+          const p = [c[1] * s, c[2] * s];
+          line(cur, p);
+          cur = p;
+        } else if (c[0] === "C" && cur) {
+          const p1 = [c[1] * s, c[2] * s], p2 = [c[3] * s, c[4] * s], p3 = [c[5] * s, c[6] * s];
+          const len = Math.hypot(p1[0] - cur[0], p1[1] - cur[1]) + Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) + Math.hypot(p3[0] - p2[0], p3[1] - p2[1]);
+          const n = Math.max(4, Math.min(20, Math.ceil(len / 12)));
+          if (!run) run = [cur];
+          for (let i = 1; i <= n; i++) run.push(cubicPoint(cur, p1, p2, p3, i / n));
+          cur = p3;
+        } else if (c[0] === "Z" && cur && start) {
+          flushRun();
+          if (Math.hypot(cur[0] - start[0], cur[1] - start[1]) > 0.8) line(cur, start);
+          cur = start;
+        }
+      }
+      flushRun();
+      if (shape.arrow) {
+        const bx = shape.arrow.x * s, by = shape.arrow.y * s;
+        for (const side of [-1, 1]) {
+          const a = shape.arrow.angle + Math.PI + side * (0.45 + (r() - 0.5) * 0.1);
+          tag({ t: "path", pts: wobbleLine(r, bx, by, bx + Math.cos(a) * 11, by + Math.sin(a) * 11, 0.6), width, color });
+        }
+      }
+    }
+    pi++;
+  }
+
+  for (const t of spec.texts) {
+    const size = Math.max(14, Math.min(26, t.size * s * 1.2));
+    const op = { t: "text", x: t.x * s, y: t.y * s, text: t.text, size, color: t.fill === "ink" ? COLORS.tutor : t.fill, align: t.anchor === "middle" ? "center" : t.anchor === "end" ? "right" : "left", baseline: "alphabetic", halo: true };
+    op.pi = pi++;
+    all.push(op);
+  }
+  for (const op of all) {
+    op.late = true;
+    op.pn = pi;
+  }
+
+  const box = { t: "box", pts: [[0, 0], [spec.width * s, spec.height * s]] };
+  const b = opsBounds(ctx, [...all, box]);
+  shiftOps(all, -b.x, -b.y);
+  return { w: b.w, h: b.h, ops: all, units: pi };
+}
+
 // Lays out a tutor reply: an optional "Read as" line, the wrapped text, and an optional diagram
 // placed to the right of the text when there is room, otherwise below it.
 // `words` is the number of words revealed one by one.
@@ -522,10 +645,13 @@ export function layoutReply(ctx, { reading, text, diagram }, availableWidth, see
 
   if (diagram) {
     const gap = 28;
+    const isDrawing = Array.isArray(diagram.shapes);
     const besideRoom = availableWidth - wrap - gap;
     const beside = besideRoom >= 180;
-    const maxW = beside ? Math.min(320, besideRoom) : Math.min(320, availableWidth);
-    const d = buildDiagram(ctx, diagram, maxW, 240, seed);
+    const maxW = isDrawing
+      ? (beside ? Math.min(DRAWING.maxW, besideRoom) : Math.min(DRAWING.belowW, availableWidth))
+      : (beside ? Math.min(320, besideRoom) : Math.min(320, availableWidth));
+    const d = isDrawing ? buildDrawing(ctx, diagram, maxW, DRAWING.maxH, seed) : buildDiagram(ctx, diagram, maxW, 240, seed);
     const dx = beside ? wrap + gap : 0;
     const dy = beside ? y : textBottom + 14;
     shiftOps(d.ops, dx, dy);
@@ -534,7 +660,7 @@ export function layoutReply(ctx, { reading, text, diagram }, availableWidth, see
     w = Math.max(w, dx + d.w);
     h = Math.max(h, dy + d.h);
   }
-  return { w, h, ops, words: main.words };
+  return { w, h, ops, words: main.words, units: diagram?.shapes ? diagram.shapes.length + diagram.texts.length : 0 };
 }
 
 // A message the student typed: plain text on a soft rounded card.
@@ -565,14 +691,24 @@ function pathFromPoints(ctx, pts, closed) {
 // True while the item's words are still appearing (or its diagram is fading in).
 export function isRevealing(item, now) {
   const rv = item.reveal;
-  return Boolean(rv) && now < rv.start + rv.words * rv.msPerWord + REVEAL.fadeMs;
+  return Boolean(rv) && now < rv.start + rv.words * rv.msPerWord + (rv.drawMs || 0) + REVEAL.fadeMs;
 }
 
 // Draws one text op; with `shown` words visible (fractional: the next word is fading in).
 function drawText(ctx, op, shown) {
   ctx.fillStyle = op.color || COLORS.tutor;
   ctx.font = fontFor(op);
-  ctx.textBaseline = op.middle ? "middle" : "top";
+  ctx.textBaseline = op.baseline || (op.middle ? "middle" : "top");
+  ctx.textAlign = op.align || "left";
+  if (op.halo) {
+    // A paper-colored outline keeps a label readable where it crosses the drawing.
+    ctx.save();
+    ctx.lineWidth = 5;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+    ctx.strokeText(op.text, op.x, op.y);
+    ctx.restore();
+  }
   if (op.w0 === undefined || shown === Infinity) {
     ctx.fillText(op.text, op.x, op.y);
     return;
@@ -598,26 +734,49 @@ export function drawTutorItem(ctx, item, now = performance.now()) {
   const rv = item.reveal;
   const shown = rv ? (now - rv.start) / rv.msPerWord : Infinity;
   const lateAlpha = rv ? Math.max(0, Math.min(1, (shown - rv.words) * rv.msPerWord / REVEAL.fadeMs)) : 1;
+  // Drawings appear shape by shape once the words are done.
+  const drawStart = rv ? rv.start + rv.words * rv.msPerWord : 0;
+  const progress = rv && rv.drawMs ? Math.max(0, Math.min(1, (now - drawStart) / rv.drawMs)) : 1;
 
   ctx.save();
   ctx.translate(item.x, item.y);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const op of item.ops) {
-    if (op.late && lateAlpha <= 0) continue;
-    ctx.globalAlpha = op.late ? lateAlpha : 1;
+    let alpha = 1;
+    let frac = 1;
+    if (op.late) {
+      if (op.pn) {
+        const k = progress >= 1 ? 1 : progress * op.pn - op.pi;
+        if (k <= 0) continue;
+        frac = Math.min(1, k);
+        alpha = frac;
+      } else {
+        if (lateAlpha <= 0) continue;
+        alpha = lateAlpha;
+      }
+    }
+    ctx.globalAlpha = alpha * (op.alpha ?? 1);
     if (op.t === "card") {
       ctx.fillStyle = op.color;
       roundRect(ctx, op.x, op.y, op.w, op.h, op.r);
       ctx.fill();
     } else if (op.t === "fill") {
       ctx.fillStyle = op.color;
-      pathFromPoints(ctx, op.pts, true);
+      if (op.sharp) {
+        ctx.beginPath();
+        ctx.moveTo(op.pts[0][0], op.pts[0][1]);
+        for (const p of op.pts.slice(1)) ctx.lineTo(p[0], p[1]);
+        ctx.closePath();
+      } else pathFromPoints(ctx, op.pts, true);
       ctx.fill();
     } else if (op.t === "path") {
-      ctx.strokeStyle = COLORS.tutor;
+      ctx.strokeStyle = op.color || COLORS.tutor;
       ctx.lineWidth = op.width || 2;
-      pathFromPoints(ctx, op.pts, false);
+      ctx.globalAlpha = op.alpha ?? (op.late && !op.pn ? alpha : 1);
+      // While a drawing is being revealed, a stroke is drawn from its start to the fraction shown.
+      const pts = frac < 1 ? op.pts.slice(0, Math.max(2, Math.ceil(frac * op.pts.length))) : op.pts;
+      pathFromPoints(ctx, pts, false);
       ctx.stroke();
     } else if (op.t === "dot") {
       ctx.fillStyle = COLORS.tutor;

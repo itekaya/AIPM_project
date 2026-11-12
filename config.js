@@ -42,6 +42,6 @@ export default {
 
   // Request settings shared by all providers.
   temperature: 0.4,
-  maxTokens: 1500,
+  maxTokens: 3500,                // drawings are SVG text, so replies can be long
   requestTimeoutSeconds: 90
 };
