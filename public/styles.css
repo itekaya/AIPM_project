@@ -1245,3 +1245,130 @@ svg {
   border: 1px solid var(--border);
   padding: 4px 8px;
 }
+
+/* ---------- source chips, slide picker and viewer, mode switch (Phase 3) ---------- */
+.source-row {
+  position: absolute;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: auto;
+}
+.source-chip {
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  cursor: pointer;
+}
+.source-chip:hover {
+  background: var(--accent);
+  color: #fff;
+}
+.slide-picker {
+  position: fixed;
+  top: 72px;
+  right: 12px;
+  bottom: 120px;
+  z-index: 30;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  overflow: hidden;
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.slide-picker[hidden] {
+  display: none;
+}
+.slide-picker select {
+  font: inherit;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.picker-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  overflow-y: auto;
+}
+.thumb {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  overflow: hidden;
+}
+.thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.thumb span {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.85);
+  padding: 0 4px;
+  border-radius: 4px;
+}
+.viewer {
+  width: min(980px, 94vw);
+}
+.viewer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.viewer-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.viewer-body img {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+}
+.mode-switch {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+  font-size: 12px;
+}
+.mode-switch button {
+  font: inherit;
+  padding: 4px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.mode-switch button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+.mode-switch button.disabled {
+  opacity: 0.5;
+}

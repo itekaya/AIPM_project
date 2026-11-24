@@ -8,6 +8,9 @@ import { S } from "./strings.js";
 import { uploadBlob } from "./api.js";
 import { startShell } from "./shell.js";
 import { createPageView } from "./pageController.js";
+import { createSourceChips } from "./sourceChips.js";
+import { createSlideViewer } from "./slideViewer.js";
+import { createSlidePicker } from "./slidePicker.js";
 
 const $ = (sel) => document.querySelector(sel);
 const toastEl = $("#toast");
@@ -19,8 +22,9 @@ const regionChip = $("#region-chip");
 const inkChip = $("#ink-chip");
 const toolButtons = [...document.querySelectorAll("[data-tool]")];
 
-// history: [{ student, tutor, had_diagram }]; lastItem: the most recent block on the page.
-const state = { history: [], lastItem: null, waiting: false, token: 0, cancel: null, startupNoticeShown: false };
+// lastItem: the most recent block on the page. The conversation itself lives in the database (per notebook).
+const state = { lastItem: null, waiting: false, token: 0, cancel: null, startupNoticeShown: false };
+let sourceChips = null;   // created further down; Board renders before that
 const SEND_ICON = sendBtn.innerHTML;
 const STOP_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>';
 let toastTimer = 0;
@@ -83,6 +87,7 @@ const board = new Board({
   onSelectionChange,
   onMessage: (t) => showMessage(t),
   uploadImage: uploadBlob,
+  onRender: () => sourceChips?.sync(),
   onChange() {
     updateComposer();
     pageView.markDirty();
@@ -185,11 +190,12 @@ document.fonts?.ready.then(() => board.requestRender());
 // Page loading and autosave. History (the tutor conversation) is stored inside the page document.
 const pageView = createPageView({
   board,
-  getExtra: () => ({ history: state.history }),
+  getExtra: () => ({}),
   onMessage: (t) => showMessage(t),
-  onPageLoaded(doc) {
-    state.history = Array.isArray(doc.history) ? doc.history : [];
+  onPageLoaded(doc, page) {
     state.lastItem = null;
+    slidePicker.reset();
+    setMode(page?.mode === "explain" ? "explain" : "ask");
     state.token++; // an answer still pending for the previous page is dropped
     if (state.waiting) setWaiting(false);
     promptEl.value = "";
@@ -197,6 +203,30 @@ const pageView = createPageView({
     updateComposer();
   }
 });
+
+// ---------- course slides: chips, picker, viewer, mode switch ----------
+
+const slideViewer = createSlideViewer({
+  getCourseId: () => pageView.getCourseId(),
+  async onInsert(img) {
+    if (await board.insertImage(img)) showMessage(S.slideAdded);
+  }
+});
+const slidePicker = createSlidePicker({ panelEl: $("#slide-picker"), getCourseId: () => pageView.getCourseId(), viewer: slideViewer });
+sourceChips = createSourceChips({
+  board,
+  overlayEl: $("#overlay"),
+  tooltip: S.openSlide,
+  onOpen: (src) => slideViewer.open({ documentId: src.documentId, page: src.page || 1 })
+});
+$("#slides-btn").addEventListener("click", () => slidePicker.toggle());
+$("#slide-picker-close").addEventListener("click", () => slidePicker.toggle());
+
+function setMode(mode) {
+  for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+}
+$("#mode-explain").addEventListener("click", () => showMessage(S.explainComingSoon));
+setMode("ask");
 
 ensureAccess().then(() => {
   keyPanel.poll();
@@ -207,7 +237,6 @@ ensureAccess().then(() => {
 
 function clearAll() {
   board.clear();
-  state.history = [];
   state.lastItem = null;
   state.token++;
   if (state.waiting) setWaiting(false);
@@ -246,7 +275,8 @@ async function send() {
   promptEl.value = "";
   autosize();
 
-  const body = { text, inkImage, regionImage, history: state.history };
+  const regionSources = selection ? board.selectionSources() : [];
+  const body = { pageId: pageView.getPageId(), text, inkImage, regionImage, regionSources };
   const token = ++state.token;
   const controller = new AbortController();
 
@@ -300,15 +330,8 @@ async function send() {
 function applyResult(r, { text, ink, selection, regionImage, anchor, meta }) {
   for (const stroke of ink) stroke.sent = true;
 
-  const student = [
-    text,
-    ink.length ? `(handwritten) ${r.student_ink_reading || "[unreadable]"}` : "",
-    regionImage ? "[circled a region of the page]" : ""
-  ].filter(Boolean).join(" ");
-  state.history.push({ student, tutor: r.reply.text, had_diagram: Boolean(r.reply.diagram) });
-
   state.lastItem = board.addTutorReply(r.reply, ink.length ? r.student_ink_reading : "", anchor);
-  pageView.markDirty(); // history changed (and the strokes are now marked as sent)
+  pageView.markDirty(); // the new reply (and the strokes, now marked as sent) must be saved
   // The stop button stays until the reply is fully written.
   const item = state.lastItem;
   setTimeout(() => {

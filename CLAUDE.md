@@ -21,6 +21,7 @@ Current state: a local single-user app (runs on the developer's computer; the ac
 
 ### Key product ideas
 - Spatial, pen-first interaction instead of a chat transcript: the page *is* the conversation.
+- **Course-grounded Ask mode:** each message retrieves the course's own slides/lecture notes/exercises, the tutor uses the course's notation and cites where things were covered; tappable **source chips** under a reply open the original slide, and slides can be inserted onto the page (circling an inserted slide gives the tutor exact context).
 - Multimodal input: typed text + handwriting (sent as an image crop) + circled region (sent as an image crop, including images and strokes under it) + pasted images.
 - The tutor "writes" its answer with playback animation and draws diagrams from a small JSON diagram language, so output feels like a human tutor at a whiteboard.
 - Transparency about misreading: each reply to handwriting shows a small "Read as ..." line.
@@ -44,20 +45,23 @@ Current state: a local single-user app (runs on the developer's computer; the ac
 ```
 server.js            Express server, .env/env loading, access code, per-IP rate limits, API routes
 keyPool.js           Key pool: ordered keys across providers, model roles, failover, per-(key, model) cooldowns, token usage, chat() and embed()
-tutor.js             Tutor user message, reply/diagram validation + sanitizing, runTurn(llm, ...) (the system prompt text is prompts/tutor.js)
+tutor.js             Tutor user message, reply/diagram/sources validation + sanitizing, runTurn(deps, ...) which grounds the turn in the course and stores it (the system prompt text is prompts/tutor.js)
 config.js            Providers (endpoint, model, extraBody, maxImages), model roles (`models`), jobs, port/host, rate limits, temperature, maxTokens, timeouts
-lib/                 ids.js, db.js (openDb/migrate/tx), migrations.js (append-only), storage.js, blobs.js, courses.js (repository + validatePageDoc),
+lib/                 turns.js (conversation turns per notebook), grounding.js (buildContext for the tutor), ids.js, db.js (openDb/migrate/tx), migrations.js (append-only), storage.js, blobs.js, courses.js (repository + validatePageDoc),
                      documents.js (documents / doc_pages / slide_notes / exercises repository),
                      knowledge/ (lectures.js, exerciseKnowledge.js, courseMap.js, chunks.js, consolidate.js job `consolidate_course`), search/ (text.js, bm25.js, vectors.js, retrieve.js),
                      ingest/ (detect.js filename types, labels.js exercise labels, pdf.js + pdfWorker.js mupdf in a worker, convert.js LibreOffice, extract.js job `ingest_document`, exercises.js job `pair_exercises`),
                      json.js (replyText/extractJson), llm.js (callJson/callText/embed, cache, call log, usageSummary), jobs.js (JobRunner)
 prompts/             One versioned prompt module per prompt (tutor, doc_classify, slide_extract, slide_extract_text, doc_pairing, lecture_notes_map, lecture_notes_reduce, exercise_knowledge, course_map; slideExtractShared.js holds the shared slide output spec and validation) + README.md table (id, version, role, feature)
-routes/              courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list), documents.js (course files: upload, list, type, delete, retry, page notes, exercises), knowledge.js (consolidate, course map, lecture notes, search)
+routes/              slides.js (course documents and page images for the slide picker/viewer), courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list), documents.js (course files: upload, list, type, delete, retry, page notes, exercises), knowledge.js (consolidate, course map, lecture notes, search)
 scripts/ensure-deps.js   `prestart` hook: runs npm install if node_modules is missing
 .env.example         Template for API keys (GROQ_API_KEY_n, OPENROUTER_API_KEY_n, PROVIDER_ORDER, ACCESS_CODE)
 public/
   index.html         Page shell: toolbar, canvas, composer (message box), key panel
-  app.js             App wiring: toolbar, paste, composer, history, send flow, applying results
+  app.js             App wiring: toolbar, paste, composer, mode switch, slide picker/viewer/chips, send flow, applying results
+  sourceChips.js     Chips under replies that cite course material (DOM in #overlay)
+  slideViewer.js     Modal showing one course page (prev/next, Insert on page)
+  slidePicker.js     Side panel with page thumbnails of the course documents
   canvas.js          `Board` class: document model, input handling, tools, undo, placement of tutor output
   render.js          All drawing: ink strokes, paper, text/handwriting layout, diagrams, graphs, playback animation, image crops
   mathexpr.js        Safe formula parser/compiler for function graphs (no eval); shared by browser AND server
@@ -71,7 +75,7 @@ public/
   shell.js           Hash router (#/, #/c/<id>, #/p/<id>), course list and course views
   pageController.js  Page load, autosave, breadcrumb (not named pageView.js: ad blockers block URLs containing "pageview")
   styles.css         All styling
-test/                keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi, search, knowledge tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
+test/                keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi, search, knowledge, grounding tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
 IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
 spike/handwriting/   Phase S throwaway spike (not part of the app; scripts, README, FINDINGS.md)
 plan/                Decision-complete specs: architecture.md (shared target architecture) + phase-<X>.md per phase
@@ -85,13 +89,13 @@ plan/                Decision-complete specs: architecture.md (shared target arc
 
 ### 4.1 Request flow (one tutor turn)
 
-1. **Browser (`app.js` `send()`)** collects: typed text, pending (unsent) ink strokes → `board.inkCrop()` PNG data URL, the lasso selection → `board.regionCrop()` data URL, and `state.history` (`[{student, tutor, had_diagram}]`, text only; loaded from and saved in the page doc).
+1. **Browser (`app.js` `send()`)** collects: typed text, pending (unsent) ink strokes → `board.inkCrop()` PNG data URL, the lasso selection → `board.regionCrop()` data URL, `regionSources` (`board.selectionSources()`: inserted course slides under the lasso) and the current `pageId`. The conversation is not sent: it lives in the `turns` table per notebook.
 2. The typed text is shown on the page immediately as a "user note"; the board shows a waiting indicator at the anchor position.
-3. `POST /api/tutor` with body `{ text, inkImage, regionImage, history }` and the access code header.
+3. `POST /api/tutor` with body `{ pageId, text, inkImage, regionImage, regionSources }` and the access code header (the old body with `history` and no `pageId` still works, ungrounded).
 4. **Server (`server.js`)**: `requireCode` → `limitTutor` (per-IP window) → `checkTurnInput` → `runTurn(llm, input, {temperature, maxTokens})` from `tutor.js`.
-5. **`tutor.js`**: `buildMessages` builds the user message (history as quoted text, images as `image_url` parts) and calls `llm.callJson(tutorPrompt, input, {cache: false})` (`lib/llm.js`: system prompt from `prompts/tutor.js` → `pool.chat(..., {role: "tutor"})` → `replyText` → `extractJson` (tolerates code fences, `<think>` blocks) → one retry on invalid output → `validateTutorReply` + `sanitizeDiagram` (clamp sizes, limit elements to 90, whitelist element types/colors, validate graph formulas with `compileFormula`). Returns `{ result, meta }`.
+5. **`tutor.js`** `runTurn(deps, input)`: with a `pageId` it loads the page (404 if unknown), builds course context with `lib/grounding.js` `buildContext` (skipped when the course has no chunks: optional `tutor_query` call on the `fast` role when an image is sent, pinned slides from `regionSources`, `retrieve()`, a short course map; excerpts labelled S1..Sn within `tutor.contextChars`), reads `recentTurns(notebook)`, and calls `llm.callJson(tutorPrompt, ...)` (`cache: false`; prompt v2 asks for `reply.sources` labels; `validateTutorReply` keeps only labels that were offered, unique, max 3, then `sanitizeDiagram`). Labels are mapped to refs `{label, documentId, page, title, documentTitle, level, exerciseId}` and the turn is stored with `addTurn`. Returns `{ result, meta }`.
 6. **`keyPool.js`** walks the role's candidates and their keys, calls the provider, classifies failures and fails over (see 4.3), and tracks token usage. `lib/llm.js` also writes one `llm_calls` row per request.
-7. Response `{ result: { student_ink_reading, reply: { text, diagram } }, meta }` returns to the browser. `applyResult` pushes to history, then `board.addTutorReply(...)` lays out and places the reply and starts the write-on animation. The lasso that was sent is dropped (undo restores it).
+7. Response `{ result: { student_ink_reading, reply: { text, diagram, sources: [ref] } }, meta }` returns to the browser. `applyResult` calls `board.addTutorReply(...)`, which reserves a chip row (`CHIP_ROW` 30 px) under replies with sources, lays out and places the reply and starts the write-on animation; `sourceChips.sync()` (called from `Board.onRender`) shows the chips once writing finishes. The lasso that was sent is dropped (undo restores it).
 8. On failure: the typed message is removed from the page and put back in the message box; an error toast explains. The send button doubles as a **stop** button while waiting/writing.
 
 ### 4.2 Reply schema and diagram language
@@ -99,7 +103,7 @@ plan/                Decision-complete specs: architecture.md (shared target arc
 The model must return a single JSON object:
 ```
 { "student_ink_reading": string,
-  "reply": { "text": string, "diagram": null | { "width", "height", "elements": [...] } } }
+  "reply": { "text": string, "diagram": null | { "width", "height", "elements": [...] }, "sources": ["S2", "S1"] } }   // sources: labels of the course excerpts used (0 to 3); the server turns them into refs
 ```
 Text conventions (defined in `SYSTEM_PROMPT` in `tutor.js`, interpreted in `render.js`): `x^2`, `a_1` render raised/lowered (`parseMath`); a line `[[formula]]` is drawn larger in a frame; a line `[[diagram]]` marks where the diagram is drawn during playback (text before it is written first, the rest after).
 
@@ -128,7 +132,7 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - **`Board` (`canvas.js`)** is the heart of the frontend: owns the document model (`images`, `strokes`, `tutorItems`, `selection`, `undoStack`), a single `<canvas>` inside a scroller whose height grows as content grows, and a `requestAnimationFrame` render loop. Tools: **Pen (P)**, **Move (M)** (drags/resizes images only), **Eraser (E)** (whole-stroke), **Lasso (S)** (a single loop at a time, movable by dragging). Input via Pointer Events with pen pressure; touch is for scrolling with palm rejection (`PALM_MS`, `TOUCH_SLOP`) so Apple Pencil on iPad works. Undo (Ctrl+Z) covers strokes, erases, images, lasso moves, clears.
 - **Placement of tutor output (`canvas.js` `bestPlacement`/`occupancy`)**: builds a coarse occupancy grid of the page, asks `render.js` for several layouts of the same reply (narrow/wide, diagram beside/under text), and picks the lowest-cost spot near the anchor (the student's writing, the lasso, or the previous reply), favouring below/beside, gaps next to images, staying in the visible area, and not growing the page.
 - **`render.js`** is pure drawing/layout (stateless w.r.t. the board): ink stroke smoothing/pressure outlines, paper and empty hint, text wrapping and math markup, formula frames, `buildDiagram` (hand-wobbled "pen" ops for each element, graphs, angles), `layoutReply` (text + diagram → ops with a schedule), `scheduleWriting` (timing; capped by `WRITE.maxMs`), `drawTutorItem` (progressive playback), and `renderInkCrop` / `renderRegionCrop` (images sent to the model). Tuning constants: `WRITE`, `TEXT`, `DIAGRAM`, `COLORS`, `FONTS`.
-- **`app.js`** wires DOM events (toolbar, shortcuts, paste, composer autosize, send/stop), keeps conversation `history`, and bridges `Board` ↔ server.
+- **`app.js`** wires DOM events (toolbar, shortcuts, paste, composer autosize, send/stop), the **Ask | Explain** switch (Explain disabled until Phase 5), the slide picker/viewer and source chips, and bridges `Board` ↔ server. `Board.insertImage` adds a stored slide (same placement/undo as a paste); `Board.selectionSources()` lists inserted slides under the lasso.
 - **`mathexpr.js`** is imported by both `tutor.js` (server-side validation) and the browser (graph plotting): a tokenizer + safe evaluator with whitelisted functions (`sin, cos, tan, exp, ln, log, sqrt, abs`) and constants (`pi, e`). No `eval`.
 - **`keyPanel.js`** polls key status and shows token usage; **`access.js`** manages the access-code dialog.
 
@@ -136,7 +140,7 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 
 ### 4.6 Persistence
 - `lib/storage.js` `openStorage({dataDir})` -> `{db, dataDir}`; `createApp({storage})` (tests omit it and get a temp one). Schema is `lib/migrations.js` (id 1: courses, notebooks, pages, blobs; never edit shipped migrations, append). Ids come from `newId(prefix)`.
-- Page doc (`pages.doc`): `{v:1, strokes, images:[{blob sha}], items:[{kind, ops, content}], history}` from `Board.serialize(extra)` / `Board.load(doc)`. `validatePageDoc` limits sizes and requires image blobs to exist. Saved replies redraw instantly (no `write`).
+- Page doc (`pages.doc`): `{v:1, strokes, images:[{blob sha, source?}], items:[{kind, ops, content}]}` (`content.sources` holds a reply's refs; old docs may still carry an ignored `history`) from `Board.serialize(extra)` / `Board.load(doc)`. `validatePageDoc` limits sizes and requires image blobs to exist. Saved replies redraw instantly (no `write`).
 - Autosave in `pageController.js`: debounce 1.5 s, one request at a time, `PUT /api/pages/:id {rev, doc}`; stale rev -> 409 -> page reloads; network error -> retry every 5 s; flush before switching page and (keepalive) when the tab hides. The tutor history is `doc.history`.
 - Pasted images upload via `POST /api/blobs` (sha256 file in `data/files`) before being saved with the page.
 
@@ -170,7 +174,7 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 
 ## 5. Configuration summary
 
-- `config.js`: `dataDir` ("data"), providers (`openrouter`: free image-capable model, `maxImages` 8, `embeddingsEndpoint`; `groq`: `qwen/qwen3.8-27b` with `reasoning_effort: "none"`, `maxImages` 3, no embeddings), `models` (roles `tutor`, `vision_bulk`, `reasoning`, `fast`, `embed`: ordered `{provider, model?, extraBody?, maxImages?}` candidates; defaults use each provider's default model; `embed: []`), `jobs` (`concurrency` 2, `maxAttempts` 3), `ingest` (`batchPages` 4, `textOnlyFastPath` true, `textOnlyMinChars` 200, `figurePathOps` 40, `renderChunk` 20, `maxUploadMb` 300, `libreOfficePath` ""), `port` 3000, `host` 127.0.0.1, `openBrowserOnStart`, `rateLimit` (600 s window, 60 tutor msgs, 10 access attempts), `temperature` 0.4, `maxTokens` 3000, `requestTimeoutSeconds` 90, `rateLimitErrorPatterns`.
+- `config.js`: `dataDir` ("data"), providers (`openrouter`: free image-capable model, `maxImages` 8, `embeddingsEndpoint`; `groq`: `qwen/qwen3.8-27b` with `reasoning_effort: "none"`, `maxImages` 3, no embeddings), `models` (roles `tutor`, `vision_bulk`, `reasoning`, `fast`, `embed`: ordered `{provider, model?, extraBody?, maxImages?}` candidates; defaults use each provider's default model; `embed: []`), `tutor` (`contextChars` 9000, `maxSources` 8), `jobs` (`concurrency` 2, `maxAttempts` 3), `ingest` (`batchPages` 4, `textOnlyFastPath` true, `textOnlyMinChars` 200, `figurePathOps` 40, `renderChunk` 20, `maxUploadMb` 300, `libreOfficePath` ""), `port` 3000, `host` 127.0.0.1, `openBrowserOnStart`, `rateLimit` (600 s window, 60 tutor msgs, 10 access attempts), `temperature` 0.4, `maxTokens` 3000, `requestTimeoutSeconds` 90, `rateLimitErrorPatterns`.
 - Env/`.env`: `<PROVIDER>_API_KEY_<n>`, `PROVIDER_ORDER`, `ACCESS_CODE`, `PORT`.
 
 ---
@@ -186,7 +190,7 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - Tutor is a generic helpful assistant for now (no pedagogy-specific persona such as Socratic hinting). Replies are warm and concise.
 - Whole response arrives first, then is "played back" as handwriting (no streaming).
 - Handwriting is sent as an image (not stroke data); the model's reading is echoed back to the user.
-- The conversation history sent to the model is text only (max 30 turns); the circled region image is sent each message while a lasso exists.
+- The conversation history is stored per notebook in the `turns` table (migration 5) and read by the server (max 30 turns, text only, shared by the pages of a notebook); "Clear page" no longer resets it. The circled region image is sent each message while a lasso exists.
 - Local persistence in `data/` (SQLite + content-addressed files); undo history and lasso are not saved. No accounts, no analytics. Token counts are in-memory and reset on restart.
 - Images move only with the Move tool so writing/circling over an image never drags it.
 - Course knowledge is extracted **once at upload time**; per-page notes (`slide_notes`) are the base layer that later phases (lecture notes, course map, search, exams) build on. Pages with a good text layer and no figures skip the vision model to save free-tier quota.

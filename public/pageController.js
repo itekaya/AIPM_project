@@ -24,6 +24,7 @@ export function createPageView({ board, getExtra = () => ({}), onPageLoaded = ()
   };
 
   let pageId = null;
+  let courseId = null;
   let rev = 0;
   let nav = { prevId: null, nextId: null, notebookId: null };
   let savedTitle = "";
@@ -121,6 +122,7 @@ export function createPageView({ board, getExtra = () => ({}), onPageLoaded = ()
     board.resize();
     board.load(page.doc);
     pageId = id;
+    courseId = page.courseId;
     rev = page.rev;
     nav = { prevId: data.prevId, nextId: data.nextId, notebookId: page.notebookId };
     savedTitle = page.title;
@@ -132,7 +134,7 @@ export function createPageView({ board, getExtra = () => ({}), onPageLoaded = ()
     els.next.disabled = !data.nextId;
     setStatus(S.saved, "saved");
     rememberPage(id);
-    onPageLoaded(page.doc);
+    onPageLoaded(page.doc, page);
   }
 
   // ---------- breadcrumb controls ----------
@@ -187,5 +189,5 @@ export function createPageView({ board, getExtra = () => ({}), onPageLoaded = ()
   });
   window.addEventListener("pagehide", () => save({ keepalive: true }));
 
-  return { open, leave, flush, markDirty };
+  return { open, leave, flush, markDirty, getCourseId: () => courseId, getPageId: () => pageId };
 }

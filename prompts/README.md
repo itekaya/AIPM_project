@@ -4,7 +4,8 @@ One module per prompt in this folder (`prompts/<id>.js`, default export). See `p
 
 | id | version | role | feature | used by |
 |---|---|---|---|---|
-| tutor | 1 | tutor | tutor | tutor.js runTurn |
+| tutor | 2 | tutor | tutor | tutor.js runTurn (v2: course context + sources) |
+| tutor_query | 1 | fast | query | lib/grounding.js |
 | doc_classify | 1 | fast | classify | lib/ingest/extract.js (classify stage) |
 | slide_extract | 1 | vision_bulk | ingest | lib/ingest/extract.js (pages with figures; shares prompts/slideExtractShared.js) |
 | slide_extract_text | 1 | fast | ingest | lib/ingest/extract.js (text-only pages; shares prompts/slideExtractShared.js) |

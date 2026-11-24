@@ -17,11 +17,12 @@ const PLACE_GAP = 14;     // free space kept between a placed block and anything
 const VIEW_TOP = 76;      // floating toolbar height: page above this is hidden behind it
 const VIEW_BOTTOM = 120;  // message box height at the bottom of the screen
 const OFFSCREEN_COST = 6; // placement cost per pixel of a reply that would need scrolling to see
+const CHIP_ROW = 30;      // height reserved under a reply for its source chips
 const PALM_MS = 700;     // touches this soon after pen activity are treated as a resting palm
 const TOUCH_SLOP = 12;    // finger travel (px) before a touch starts scrolling the page
 
 export class Board {
-  constructor({ scroller, sizer, canvas, onSelectionChange = () => {}, onMessage = () => {}, onChange = () => {}, uploadImage = null }) {
+  constructor({ scroller, sizer, canvas, onSelectionChange = () => {}, onMessage = () => {}, onChange = () => {}, onRender = () => {}, uploadImage = null }) {
     this.scroller = scroller;
     this.sizer = sizer;
     this.canvas = canvas;
@@ -29,6 +30,7 @@ export class Board {
     this.onSelectionChange = onSelectionChange;
     this.onMessage = onMessage;
     this.onChange = onChange;   // called when the drawing changes (strokes added, erased, undone)
+    this.onRender = onRender;   // called after every render (the source chips follow the items)
     this.uploadImage = uploadImage; // async (blob) -> { sha, url }; stores pasted images on the server
 
     this.images = [];
@@ -158,6 +160,7 @@ export class Board {
     if (this.eraserPos && (this.tool === "eraser" || this.gesture?.type === "erase")) {
       R.drawEraserCursor(ctx, this.eraserPos, ERASER_RADIUS);
     }
+    this.onRender();
     if (animating) this.requestRender();
   }
 
@@ -565,6 +568,55 @@ export class Board {
     if (this.uploadImage) this.storeImage(item, blob);
   }
 
+  // Adds an image that is already stored on the server (a course slide). Same placement and undo as a paste.
+  async insertImage({ sha, url, naturalW, naturalH, source }) {
+    const img = new Image();
+    img.src = url;
+    try {
+      await img.decode();
+    } catch {
+      this.onMessage(S.imageUnreadable);
+      return null;
+    }
+    let w = naturalW || img.naturalWidth;
+    let h = naturalH || img.naturalHeight;
+    const maxW = Math.min(640, this.docWidth - 4 * MARGIN);
+    if (w > maxW) {
+      h = (h * maxW) / w;
+      w = maxW;
+    }
+    const x = 2 * MARGIN;
+    const y = this.findFreeY(x, this.scroller.scrollTop + 80, w, h);
+    const item = { id: this.nextId++, kind: "image", img, blob: sha, x, y, w, h, source };
+    this.images.push(item);
+    this.undoStack.push({ type: "paste", image: item });
+    this.ensureHeight(y + h);
+    this.scrollIntoView({ x, y: y - 30, w, h: h + 30 });
+    this.requestRender();
+    this.onChange();
+    return item;
+  }
+
+  // Course slides under the lasso: unique { documentId, page } of inserted slides that the loop
+  // overlaps and whose center or at least one polygon vertex lies inside the loop.
+  selectionSources() {
+    const sel = this.selection;
+    if (!sel) return [];
+    const seen = new Set();
+    const out = [];
+    for (const im of this.images) {
+      if (!im.source || !R.rectsOverlap(im, sel.bounds)) continue;
+      const centerIn = pointInPolygon({ x: im.x + im.w / 2, y: im.y + im.h / 2 }, sel.polygon);
+      const vertexIn = sel.polygon.some((p) => inside(p, im));
+      if (!centerIn && !vertexIn) continue;
+      const key = `${im.source.documentId}:${im.source.page}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ documentId: im.source.documentId, page: im.source.page });
+    }
+    return out;
+  }
+
   // Uploads a pasted image. It is saved with the page only once it has a blob sha.
   async storeImage(item, blob) {
     item.uploading = true;
@@ -764,7 +816,8 @@ export class Board {
   // Places a tutor reply near the anchor, reshaping it (narrow beside content, wide below, diagram
   // beside or under the text) to fit the free space; it is then written out as handwriting.
   addTutorReply(reply, reading, anchor) {
-    const content = { mode: "ask", reading, text: reply.text, diagram: reply.diagram };
+    const sources = Array.isArray(reply.sources) ? reply.sources : [];
+    const content = { mode: "ask", reading, text: reply.text, diagram: reply.diagram, sources };
     const seed = this.nextId * 7919;
     const full = this.docWidth - 2 * MARGIN;
     const layouts = [];
@@ -782,6 +835,8 @@ export class Board {
       }
     }
     if (!layouts.length) layouts.push(R.layoutReply(this.ctx, content, full, seed, full));
+    // Room under the reply for its source chips.
+    if (sources.length) for (const l of layouts) l.h += CHIP_ROW;
     const item = this.placeBlock(layouts, anchor, "reply");
     item.content = content;
     const total = R.scheduleWriting(this.ctx, item.ops);

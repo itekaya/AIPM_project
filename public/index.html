@@ -56,6 +56,9 @@
       </div>
       <span class="dock-divider" aria-hidden="true"></span>
       <div class="dock-group" role="group">
+        <button type="button" class="icon-btn" id="slides-btn" data-tip="Course slides" aria-label="Course slides">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
+        </button>
         <button type="button" class="icon-btn" id="undo" data-tip="Undo (Ctrl+Z)" aria-label="Undo">
           <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
         </button>
@@ -72,6 +75,16 @@
       </button>
     </div>
   </header>
+
+  <aside id="slide-picker" class="slide-picker" aria-label="Course slides" hidden>
+    <div class="key-head">
+      <h2>Course slides</h2>
+      <button type="button" class="icon-btn small" id="slide-picker-close" aria-label="Close">×</button>
+    </div>
+    <select aria-label="Document"></select>
+    <p class="picker-note"></p>
+    <div class="thumbs"></div>
+  </aside>
 
   <aside id="key-panel" class="key-panel" aria-label="API keys" hidden>
     <div class="key-head">
@@ -102,6 +115,10 @@
         </span>
       </div>
       <div class="composer-row">
+        <div class="mode-switch" role="group" aria-label="Mode">
+          <button type="button" data-mode="ask" id="mode-ask" aria-pressed="true">Ask</button>
+          <button type="button" data-mode="explain" id="mode-explain" class="disabled" title="Explain mode is coming soon.">Explain</button>
+        </div>
         <textarea id="prompt" rows="1" inputmode="text" enterkeyhint="send" placeholder="Ask anything, or write on the page and press send" aria-label="Message"></textarea>
         <button type="submit" id="send" class="send-btn" aria-label="Send">
           <svg viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>

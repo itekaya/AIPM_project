@@ -162,4 +162,7 @@ Return only the JSON object.
 **CLEAR** after this phase. Phase 4A is a new server subsystem (exams).
 
 ## Deviations
-(none yet)
+- `runTurn(deps, input, opts)` keeps accepting a bare llm as first argument so older tests and callers work; grounding only happens when `deps.storage` and `input.pageId` are present.
+- `buildContext` also returns `regionPages` (for the prompt line about the circled slides) and `queryMeta`.
+- The region-sources line in the student turn is `[circled: <documentTitle> p.<page>]` as specified; pinned dedupe compares a retrieved chunk's page range with the pinned page.
+- `pageController.onPageLoaded(doc, page)` now also receives the page object (for `page.mode`); it exposes `getCourseId()` and `getPageId()`.

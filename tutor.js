@@ -2,6 +2,9 @@
 import { compileFormula } from "./public/mathexpr.js";
 import { replyText, extractJson } from "./lib/json.js";
 import basePrompt, { MAX_DIAGRAM_ELEMENTS } from "./prompts/tutor.js";
+import { getPage } from "./lib/courses.js";
+import { recentTurns, addTurn } from "./lib/turns.js";
+import { buildContext } from "./lib/grounding.js";
 
 export { replyText, extractJson };
 export const SYSTEM_PROMPT = basePrompt.system;
@@ -19,9 +22,19 @@ function quote(s) {
 }
 
 // Builds the chat messages for one turn. `input` comes from the browser:
-// { text, inkImage, regionImage, history: [{ student, tutor, had_diagram }] }
+// { text, inkImage, regionImage, history: [{ student, tutor, had_diagram }], context?: { courseTitle, mapText, sources, regionPages } }
 export function buildUserContent(input) {
   const lines = [];
+  const ctx = input.context;
+  if (ctx?.courseTitle) lines.push(`Course: ${quote(ctx.courseTitle)}`);
+  if (ctx?.mapText) lines.push("Course map (topics):", ctx.mapText, "");
+  if (ctx?.sources?.length) {
+    lines.push("Course material:");
+    for (const src of ctx.sources) {
+      const where = `${src.ref.documentTitle}${src.ref.page ? `, page ${src.ref.page}` : ""}`;
+      lines.push(`[${src.label}] ${where} (${src.ref.level}): ${src.ref.title || ""}`, src.text, "");
+    }
+  }
   const all = Array.isArray(input.history) ? input.history : [];
   const history = all.slice(-MAX_HISTORY_TURNS);
 
@@ -40,6 +53,7 @@ export function buildUserContent(input) {
   if (text) lines.push(`Typed: ${quote(text)}`);
   let n = 0;
   if (input.regionImage) lines.push(`Image ${++n} is the region of the page the student circled.`);
+  if (ctx?.regionPages?.length) lines.push(`The circled region shows these course pages: ${ctx.regionPages.join(", ")}`);
   if (input.inkImage) lines.push(`Image ${++n} is the student's new handwriting.`);
   if (!text && !input.inkImage) lines.push("(No typed text or handwriting. Respond to the circled region.)");
   lines.push("");
@@ -200,7 +214,7 @@ export function sanitizeDiagram(d) {
 }
 
 // Validates a parsed reply. Returns { ok: true, value } or { ok: false, errors }.
-export function validateTutorReply(obj) {
+export function validateTutorReply(obj, input = null) {
   const errors = [];
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
     return { ok: false, errors: ["the reply is not a JSON object"] };
@@ -217,11 +231,19 @@ export function validateTutorReply(obj) {
 
   if (errors.length) return { ok: false, errors };
 
+  // Source labels must be ones that were offered in the prompt; unique, at most 3.
+  const known = new Set((input?.context?.sources || []).map((x) => x.label));
+  const sources = [];
+  for (const l of Array.isArray(reply.sources) ? reply.sources : []) {
+    if (typeof l === "string" && /^S\d+$/.test(l) && known.has(l) && !sources.includes(l)) sources.push(l);
+    if (sources.length >= 3) break;
+  }
+
   return {
     ok: true,
     value: {
       student_ink_reading: reading.trim(),
-      reply: { text: reply.text.trim(), diagram: sanitizeDiagram(reply.diagram) }
+      reply: { text: reply.text.trim(), diagram: sanitizeDiagram(reply.diagram), sources }
     }
   };
 }
@@ -244,6 +266,11 @@ export function checkTurnInput(input) {
   if (input.inkImage != null && !dataUrl.test(input.inkImage)) return "inkImage must be a base64 PNG, JPEG or WebP data URL.";
   if (input.regionImage != null && !dataUrl.test(input.regionImage)) return "regionImage must be a base64 PNG, JPEG or WebP data URL.";
   if (input.history != null && !Array.isArray(input.history)) return "history must be a list.";
+  if (input.pageId != null && typeof input.pageId !== "string") return "pageId must be a string.";
+  if (input.regionSources != null) {
+    if (!Array.isArray(input.regionSources) || input.regionSources.length > 6) return "regionSources must be a list of at most 6 slides.";
+    if (!input.regionSources.every((r) => r && typeof r.documentId === "string" && Number.isInteger(r.page))) return "regionSources entries need a documentId and a page number.";
+  }
   if (!input.text?.trim() && !input.inkImage && !input.regionImage) {
     return "Type a message, write on the page, or circle something before sending.";
   }
@@ -253,11 +280,43 @@ export function checkTurnInput(input) {
 // The prompt module plus the pieces that live here (user message and reply validation).
 export const tutorPrompt = { ...basePrompt, user: buildUserContent, validate: validateTutorReply };
 
+// The student's side of a turn as stored in the conversation, built like the browser used to.
+function studentLine({ text, ink, reading, region, regionPages }) {
+  return [
+    text?.trim(),
+    ink ? `(handwritten) ${reading || "[unreadable]"}` : "",
+    region ? "[circled a region of the page]" : "",
+    regionPages?.length ? `[circled: ${regionPages.join(", ")}]` : ""
+  ].filter(Boolean).join(" ");
+}
+
 // Runs one tutor turn through the LLM layer (one retry on invalid JSON happens there).
-export async function runTurn(llm, input, { temperature, maxTokens } = {}) {
+// deps is { llm, storage, pool, logger, config }; a bare llm (old call style) is accepted for tests.
+// With input.pageId the turn is grounded in the course and stored; without it, the body's history is used.
+export async function runTurn(deps, input, { temperature, maxTokens } = {}) {
+  const llm = deps.llm || deps;
+  let full = input;
+  let page = null;
+  if (deps.llm && deps.storage && input.pageId) {
+    page = getPage(deps.storage.db, input.pageId);
+    if (!page) throw new TutorError("This page no longer exists. Go back to the course and open it again.", { status: 404 });
+    const { courseId, notebookId, courseTitle } = page.page;
+    const context = await buildContext(deps, { courseId, text: input.text, inkImage: input.inkImage, regionImage: input.regionImage, regionSources: input.regionSources });
+    full = { ...input, history: recentTurns(deps.storage.db, notebookId, { mode: "ask" }), context: { ...context, courseTitle } };
+  }
   try {
-    const { value, meta } = await llm.callJson(tutorPrompt, input, { cache: false, feature: "tutor", temperature, maxTokens });
-    return { result: value, meta };
+    const { value, meta } = await llm.callJson(tutorPrompt, full, { cache: false, feature: "tutor", temperature, maxTokens, courseId: page?.page.courseId });
+    const labelled = new Map((full.context?.sources || []).map((x) => [x.label, x]));
+    const sources = value.reply.sources.map((l) => ({ label: l, ...labelled.get(l).ref }));
+    const result = { student_ink_reading: value.student_ink_reading, reply: { ...value.reply, sources } };
+    if (page) {
+      addTurn(deps.storage.db, {
+        notebookId: page.page.notebookId, pageId: page.page.id, mode: "ask", hadDiagram: Boolean(value.reply.diagram), sources,
+        student: studentLine({ text: input.text, ink: Boolean(input.inkImage), reading: value.student_ink_reading, region: Boolean(input.regionImage), regionPages: full.context?.regionPages }),
+        tutor: value.reply.text
+      });
+    }
+    return { result, meta };
   } catch (err) {
     if (err?.code === "invalid_output") {
       throw new TutorError(

@@ -19,6 +19,7 @@ import { createIngestHandler } from "./lib/ingest/extract.js";
 import { createPairHandler } from "./lib/ingest/exercises.js";
 import { createConsolidateHandler } from "./lib/knowledge/consolidate.js";
 import { knowledgeRouter } from "./routes/knowledge.js";
+import { slidesRouter } from "./routes/slides.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -130,7 +131,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
 
     const started = Date.now();
     try {
-      const { result, meta } = await runTurn(llm, req.body, {
+      const { result, meta } = await runTurn({ llm, storage, pool, logger, config }, req.body, {
         temperature: config.temperature,
         maxTokens: config.maxTokens
       });
@@ -150,6 +151,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents"], requireCode);
   app.use(jobsRouter({ runner }));
   app.use(documentsRouter({ storage, runner, config, findSoffice: ingestDeps.convert?.findSoffice }));
+  app.use(slidesRouter({ storage }));
   app.use(knowledgeRouter({ storage, llm, pool, runner, logger }));
   app.use(coursesRouter({ storage }));
   app.use(blobsRouter({ storage, requireCode }));

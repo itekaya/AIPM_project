@@ -69,6 +69,14 @@ export const S = {
   noResults: "Nothing found.",
   levels: { slide: "Slide", lecture: "Lecture", exercise: "Exercise" },
 
+  // course slides and modes (Phase 3)
+  modes: { ask: "Ask", explain: "Explain" },
+  explainComingSoon: "Explain mode is coming soon.",
+  openSlide: "Open the slide",
+  insertSlide: "Insert on page",
+  slideAdded: "Slide added. Circle part of it and ask.",
+  noSlides: "No slides yet. Add course files in the course view.",
+
   // empty states
   noCourses: "No courses yet. Create one to start.",
 
@@ -92,7 +100,7 @@ export const S = {
   enterAccessCode: "Enter the access code, then send again.",
   serverHttp: (status) => `The server returned HTTP ${status}. Send again to retry.`,
   serverUnreachable: "The server is not reachable. Check that npm start is still running, then send again.",
-  pageCleared: "Page cleared and conversation reset. Undo restores the drawing.",
+  pageCleared: "Page cleared. Undo restores it.",
   pageLoadFailed: "This page could not be opened. Go back to the course and try again.",
   courseLoadFailed: "This course could not be opened.",
   notFoundCourse: "This course no longer exists.",
