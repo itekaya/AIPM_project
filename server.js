@@ -17,6 +17,8 @@ import { jobsRouter } from "./routes/jobs.js";
 import { documentsRouter } from "./routes/documents.js";
 import { createIngestHandler } from "./lib/ingest/extract.js";
 import { createPairHandler } from "./lib/ingest/exercises.js";
+import { createConsolidateHandler } from "./lib/knowledge/consolidate.js";
+import { knowledgeRouter } from "./routes/knowledge.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -91,7 +93,8 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   const llm = createLlm({ pool, storage, logger });
   const runner = new JobRunner({ storage, llm, pool, logger, concurrency: config.jobs?.concurrency, maxAttempts: config.jobs?.maxAttempts, now });
   runner.register("ingest_document", createIngestHandler({ config, getRunner: () => runner, ...ingestDeps }));
-  runner.register("pair_exercises", createPairHandler());
+  runner.register("pair_exercises", createPairHandler({ getRunner: () => runner }));
+  runner.register("consolidate_course", createConsolidateHandler());
   const app = express();
   app.disable("x-powered-by");
   // Behind a host's proxy (Render), the client IP comes from X-Forwarded-For.
@@ -147,6 +150,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents"], requireCode);
   app.use(jobsRouter({ runner }));
   app.use(documentsRouter({ storage, runner, config, findSoffice: ingestDeps.convert?.findSoffice }));
+  app.use(knowledgeRouter({ storage, llm, pool, runner, logger }));
   app.use(coursesRouter({ storage }));
   app.use(blobsRouter({ storage, requireCode }));
 

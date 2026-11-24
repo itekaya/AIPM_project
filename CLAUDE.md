@@ -48,10 +48,11 @@ tutor.js             Tutor user message, reply/diagram validation + sanitizing, 
 config.js            Providers (endpoint, model, extraBody, maxImages), model roles (`models`), jobs, port/host, rate limits, temperature, maxTokens, timeouts
 lib/                 ids.js, db.js (openDb/migrate/tx), migrations.js (append-only), storage.js, blobs.js, courses.js (repository + validatePageDoc),
                      documents.js (documents / doc_pages / slide_notes / exercises repository),
+                     knowledge/ (lectures.js, exerciseKnowledge.js, courseMap.js, chunks.js, consolidate.js job `consolidate_course`), search/ (text.js, bm25.js, vectors.js, retrieve.js),
                      ingest/ (detect.js filename types, labels.js exercise labels, pdf.js + pdfWorker.js mupdf in a worker, convert.js LibreOffice, extract.js job `ingest_document`, exercises.js job `pair_exercises`),
                      json.js (replyText/extractJson), llm.js (callJson/callText/embed, cache, call log, usageSummary), jobs.js (JobRunner)
-prompts/             One versioned prompt module per prompt (tutor, doc_classify, slide_extract, slide_extract_text, doc_pairing; slideExtractShared.js holds the shared slide output spec and validation) + README.md table (id, version, role, feature)
-routes/              courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list), documents.js (course files: upload, list, type, delete, retry, page notes, exercises)
+prompts/             One versioned prompt module per prompt (tutor, doc_classify, slide_extract, slide_extract_text, doc_pairing, lecture_notes_map, lecture_notes_reduce, exercise_knowledge, course_map; slideExtractShared.js holds the shared slide output spec and validation) + README.md table (id, version, role, feature)
+routes/              courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list), documents.js (course files: upload, list, type, delete, retry, page notes, exercises), knowledge.js (consolidate, course map, lecture notes, search)
 scripts/ensure-deps.js   `prestart` hook: runs npm install if node_modules is missing
 .env.example         Template for API keys (GROQ_API_KEY_n, OPENROUTER_API_KEY_n, PROVIDER_ORDER, ACCESS_CODE)
 public/
@@ -61,6 +62,8 @@ public/
   render.js          All drawing: ink strokes, paper, text/handwriting layout, diagrams, graphs, playback animation, image crops
   mathexpr.js        Safe formula parser/compiler for function graphs (no eval); shared by browser AND server
   materials.js       "Materials" panel of the course view (drop zone, document list with type select and reading progress, polls while jobs run)
+  markdown.js        Tiny safe Markdown -> HTML (escapes first; LaTeX stays text in span.tex)
+  courseMap.js       Course view panels "Course map" (topics + weights, lecture notes modal, glossary, formulas) and "Search"
   keyPanel.js        "API keys" status panel (polls /api/keys/status)
   access.js          Access-code prompt and storage (sent as a header)
   api.js             fetch wrapper (access header, ApiError, 401 retry), uploadBlob
@@ -68,7 +71,7 @@ public/
   shell.js           Hash router (#/, #/c/<id>, #/p/<id>), course list and course views
   pageController.js  Page load, autosave, breadcrumb (not named pageView.js: ad blockers block URLs containing "pageview")
   styles.css         All styling
-test/                keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
+test/                keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi, search, knowledge tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
 IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
 spike/handwriting/   Phase S throwaway spike (not part of the app; scripts, README, FINDINGS.md)
 plan/                Decision-complete specs: architecture.md (shared target architecture) + phase-<X>.md per phase
@@ -146,7 +149,7 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - `JobRunner({storage, llm, pool, logger, concurrency, maxAttempts, now})`; `register(kind, handler)` before `start()`; `enqueue(kind, {courseId, payload})` (same `payload.dedupeKey` + kind + course returns the active job); `cancel`, `status`, `listActive(courseId)`, `runOnce()`/`drain()` for tests, `recover()` (running → pending/queued; called by `start()`).
 - Handler: `{group?, role?, stages, plan(ctx, stage) → [{key, input}] (sync, idempotent), run(ctx, task) → result, finish(ctx) → result}`; `ctx.addTasks(stage, list)` adds tasks for a later stage. Stages run in order with up to `config.jobs.concurrency` tasks in flight; one job per (course, group) works at a time (group defaults to the kind).
 - Failures: a task is retried up to `maxAttempts` (backoff 2 s, 10 s); a `keys_unavailable` error pauses the job (30 s to 15 min, until `pool.nextAvailableAt(role)`) without using an attempt; `no_role`/`no_keys`/`not_configured` fail the job. A job is `done` even if some tasks failed (`failed` count), and `failed` if every task failed or plan/finish throws.
-- `GET /api/jobs/:id`, `POST /api/jobs/:id/cancel`, `GET /api/courses/:id/jobs?active=1` (behind the access code). `createApp` creates the runner and returns it; only `main()` starts it. Job kinds registered in `createApp`: `ingest_document`, `pair_exercises` (both group `knowledge`; see 4.9).
+- `GET /api/jobs/:id`, `POST /api/jobs/:id/cancel`, `GET /api/courses/:id/jobs?active=1` (behind the access code). `createApp` creates the runner and returns it; only `main()` starts it. Job kinds registered in `createApp`: `ingest_document`, `pair_exercises`, `consolidate_course` (all group `knowledge`; see 4.9 and 4.10).
 
 ### 4.9 Course ingestion (Phase 2A: `lib/ingest/*`, `lib/documents.js`, `routes/documents.js`)
 - **Upload:** `POST /api/courses/:id/documents` (raw body, headers `X-Filename` URI-encoded, optional `X-Doc-Type`; limit `ingest.maxUploadMb`). PDF, PNG/JPG, and PPTX/DOCX (PPT/ODP/DOC/ODT too) only when LibreOffice is found (`convert.js`), else 415 with an "export to PDF" message. The file is stored as a blob (dedupe by sha per course: a second upload returns `duplicate: true`), a `documents` row is created with a type from the file name (`detect.js`; `type_source` `filename` when confident, `auto` otherwise, `user` for `X-Doc-Type`/PATCH) and job `ingest_document` is queued.
@@ -156,6 +159,14 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - **Endpoints** (all behind the access code, routed under `/api/courses` and `/api/documents`): list documents (with job progress and `pagesDone`), `PATCH /api/documents/:id` (`type`, `title`), `DELETE`, `POST /:id/retry`, `GET /:id/pages/:n` (image URL + notes), `GET /api/courses/:id/exercises`.
 - **UI:** `public/materials.js` shows the drop zone and document list in the course view and polls every 2 s while anything is queued or processing.
 - Tables (migration 3): `documents`, `doc_pages`, `slide_notes`, `exercises`. Blobs now also accept `pdf`, `pptx`, `docx`; `POST /api/blobs` still accepts only images.
+
+### 4.10 Course knowledge and retrieval (Phase 2B: `lib/knowledge/*`, `lib/search/*`, `routes/knowledge.js`)
+- **Layers:** per-page `slide_notes` (2A) -> `lecture_notes` per slides/notes document (map call per window of 40 pages, a remainder up to 55 stays in one window, then one reduce call for overview + key points) -> `exercises.knowledge` (batches of 5: topics, type, difficulty, steps, minutes) -> one `course_maps` row (topics with stable ids `t1..tn`, weights, glossary, formulas) -> `chunks` (slide, lecture, exercise level) -> optional embeddings.
+- **Job `consolidate_course`** (stages `lectures`, `exercises`, `map`, `chunks`, `embed`; group `knowledge`; queued at the end of `pair_exercises`, or of `ingest_document` when the course has no exercise files; `POST /api/courses/:id/consolidate` runs it by hand). Each stage hashes its input and skips unchanged work, so a rerun after one upload is cheap and a rerun with nothing new makes no model call. The embed stage plans no tasks without a configured `embed` role.
+- **Topic ids** survive map rebuilds: new topic names are matched to old ones by normalized+stemmed name (`matchTopicIds`). **Weights** (`computeWeights`): 0.6 exam share + 0.3 exercise share + 0.1 slide share (0.75/0.25 without past exams, slide share only without exercises), normalized to sum 1. `compactMap(map)` gives a short text of the map for prompts (used from Phase 3).
+- **Chunks** have deterministic ids (`slide:<doc>:<page>:<n>`, `lecture:<doc>:<section>:<n>`, `exercise:<id>:0`) and a content hash; a changed text clears only that chunk's embedding. Pages of exercise-type documents are not indexed as slides (their exercise chunks cover them).
+- **`retrieve(deps, courseId, {query, k, levels, topicIds, documentIds, excludeExerciseIds})`** (`lib/search/retrieve.js`): BM25 (accent-folded, FR+EN stopwords, light stemmer) over the filtered chunks, plus cosine over embeddings when the `embed` role is configured and chunks carry the current embed model; fused with reciprocal-rank fusion; at most 1 slide chunk per page and 2 lecture chunks per section. An embedding failure falls back to lexical. Chunks are cached per course in memory (invalidated by a count/max-updated_at stamp and at the end of consolidation). `llm.embed` caches each text's vector in `llm_cache`.
+- **Endpoints:** `POST /api/courses/:id/consolidate`, `GET /api/courses/:id/map`, `GET /api/courses/:id/lectures/:docId` (Markdown), `POST /api/courses/:id/search`. Tables (migration 4): `lecture_notes`, `course_maps`, `chunks`, plus `exercises.knowledge/knowledge_hash/topic_id`.
 
 ## 5. Configuration summary
 
@@ -179,6 +190,7 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - Local persistence in `data/` (SQLite + content-addressed files); undo history and lasso are not saved. No accounts, no analytics. Token counts are in-memory and reset on restart.
 - Images move only with the Move tool so writing/circling over an image never drags it.
 - Course knowledge is extracted **once at upload time**; per-page notes (`slide_notes`) are the base layer that later phases (lecture notes, course map, search, exams) build on. Pages with a good text layer and no figures skip the vision model to save free-tier quota.
+- Retrieval is hybrid BM25 + optional embeddings; without an embed role the app still works lexically. Topic ids are kept stable across map rebuilds by name.
 - Original files, converted PDFs and rendered page images are kept as content-addressed blobs; deleting a document removes its rows but not its files.
 
 ---

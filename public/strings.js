@@ -54,6 +54,21 @@ export const S = {
   stageClassify: "Detecting type…",
   stageExtract: (d, t) => `Reading pages ${d}/${t}`,
 
+  // course map and search (Phase 2B)
+  courseMap: "Course map",
+  rebuildMap: "Rebuild",
+  mapNotBuilt: "The course map appears after your files have been read.",
+  mapBuilding: (stage, d, t) => `Building the course map (${{ lectures: "lecture notes", exercises: "exercises", map: "topics", chunks: "search index", embed: "embeddings" }[stage] || stage || "starting"}, ${d}/${t})…`,
+  topicWeight: "How much this topic weighs in exams and exercises",
+  prerequisites: "Builds on",
+  lecture: "Lecture notes",
+  glossary: (n) => `Glossary (${n})`,
+  formulas: (n) => `Formulas (${n})`,
+  search: "Search",
+  searchPlaceholder: "Search the course, for example: Bayes theorem",
+  noResults: "Nothing found.",
+  levels: { slide: "Slide", lecture: "Lecture", exercise: "Exercise" },
+
   // empty states
   noCourses: "No courses yet. Create one to start.",
 

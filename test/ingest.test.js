@@ -68,7 +68,7 @@ function setup({ ingest, model = fakeModel(), pdf = realPdf } = {}) {
   const make = () => {
     const runner = new JobRunner({ storage, llm, pool, logger: quietLogger, concurrency: 2, maxAttempts: 3 });
     runner.register("ingest_document", createIngestHandler({ config, getRunner: () => runner, pdf }));
-    runner.register("pair_exercises", createPairHandler());
+    runner.register("pair_exercises", createPairHandler({ getRunner: () => runner }));
     return runner;
   };
   const { course } = createCourse(storage.db, { title: "Analysis" });

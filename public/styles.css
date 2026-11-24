@@ -1087,3 +1087,161 @@ svg {
   padding: 3px 10px;
   font-size: 12px;
 }
+
+/* ---------- course map and search (Phase 2B) ---------- */
+.course-map,
+.course-search {
+  margin: 0 0 28px;
+}
+.course-map h2,
+.course-search h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.topics {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+.topic {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.topic p {
+  margin: 4px 0;
+  font-size: 14px;
+}
+.topic-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.weight {
+  flex: 0 0 120px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  overflow: hidden;
+}
+.weight-bar {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.weight-pct {
+  font-size: 12px;
+  color: var(--muted);
+}
+.topic-lectures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.course-map details {
+  margin: 8px 0;
+  font-size: 14px;
+}
+.course-map dt {
+  font-weight: 600;
+  margin-top: 6px;
+}
+.course-map dd {
+  margin: 0 0 0 12px;
+  color: var(--muted);
+}
+.search-row {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+}
+.search-row input {
+  flex: 1;
+  font: inherit;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.result {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+.result p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.badge.exercise {
+  background: rgba(183, 121, 31, 0.12);
+  color: var(--warn);
+}
+.badge.lecture {
+  background: rgba(34, 160, 107, 0.12);
+  color: var(--ok);
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 15, 30, 0.4);
+}
+.modal {
+  position: relative;
+  width: min(760px, 92vw);
+  max-height: 86vh;
+  overflow: auto;
+  padding: 20px 24px;
+  background: var(--bg);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.modal-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.md h2,
+.md h3,
+.md h4 {
+  margin: 16px 0 6px;
+}
+.md p,
+.md li {
+  line-height: 1.5;
+}
+.md .tex {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.92em;
+  color: #3b4a8f;
+}
+.md table {
+  border-collapse: collapse;
+  margin: 8px 0;
+}
+.md th,
+.md td {
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+}

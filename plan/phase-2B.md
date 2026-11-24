@@ -218,4 +218,8 @@ retrieve({ storage, llm, pool }, courseId, { query, k = 8, levels, topicIds, doc
 **CLEAR** after this phase. Phase 3 works mostly on the tutor and the page UI (different files).
 
 ## Deviations
-(none yet)
+- Slide chunks are not created for pages of exercise-type documents (exercises, solutions, exams): their exercise chunks cover them and indexing both would return duplicates.
+- `pair_exercises` now takes `{getRunner}` (`createPairHandler({getRunner})`) so its `finish` can enqueue `consolidate_course`; `createConsolidateHandler()` takes no arguments.
+- The `map` task is skipped when the course has neither lecture notes nor exercises. Slide share in weights is a topic's covered pages divided by the course's total slide pages.
+- `course_map` topics keep `slideRefs` as page ranges `{documentId, pageFrom, pageTo}` as written in this phase's spec (architecture §12 shows single pages).
+- Extra helpers: `documents.js` gained `getExercisesByIds`, `setExerciseKnowledge`, `setExerciseTopic`; `chunks.js` exports `chunkIdsNeedingEmbedding`; `retrieve.js` exports `currentEmbedModel` and `invalidateCourse`. A knowledge API test was added to `test/knowledge.test.js`.

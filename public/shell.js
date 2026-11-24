@@ -3,6 +3,7 @@
 import { api } from "./api.js";
 import { S } from "./strings.js";
 import { renderMaterials } from "./materials.js";
+import { renderCourseMap, renderSearch } from "./courseMap.js";
 
 const LAST_PAGE_KEY = "tutor-last-page";
 
@@ -396,6 +397,8 @@ async function renderCourse(root, courseId, go) {
         h("h1", {}, tree.course.title),
         addNotebook),
       renderMaterials(courseId),
+      renderCourseMap(courseId),
+      renderSearch(courseId),
       formSlot,
       errorEl,
       sections)

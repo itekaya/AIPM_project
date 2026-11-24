@@ -9,5 +9,9 @@ One module per prompt in this folder (`prompts/<id>.js`, default export). See `p
 | slide_extract | 1 | vision_bulk | ingest | lib/ingest/extract.js (pages with figures; shares prompts/slideExtractShared.js) |
 | slide_extract_text | 1 | fast | ingest | lib/ingest/extract.js (text-only pages; shares prompts/slideExtractShared.js) |
 | doc_pairing | 1 | reasoning | pairing | lib/ingest/exercises.js (pair stage) |
+| lecture_notes_map | 1 | reasoning | consolidate | lib/knowledge/lectures.js |
+| lecture_notes_reduce | 1 | reasoning | consolidate | lib/knowledge/lectures.js |
+| exercise_knowledge | 1 | reasoning | consolidate | lib/knowledge/exerciseKnowledge.js |
+| course_map | 1 | reasoning | consolidate | lib/knowledge/courseMap.js |
 
 Rule: bump `version` whenever you change a prompt's text or validate(); add a row for every new prompt.
