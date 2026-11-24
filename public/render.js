@@ -15,7 +15,8 @@ export const COLORS = {
   hint: "rgba(24, 24, 27, 0.38)",
   hintStrong: "rgba(24, 24, 27, 0.72)",
   note: "#f2f2f5",
-  noteText: "#3a3a40"
+  noteText: "#3a3a40",
+  classmate: "#5b4bb7"   // Explain-mode replies: a different ink so they do not look like the tutor
 };
 
 export const FONTS = {
@@ -876,7 +877,7 @@ export function buildDiagram(ctx, spec, maxW, maxH, seed) {
 
 // Lays out a tutor reply: an optional "Read as" line, the wrapped text, and an optional diagram
 // placed to the right of the text when there is room, otherwise below it.
-export function layoutReply(ctx, { reading, text, diagram }, availableWidth, seed, wrapWidth = TEXT.wrapWidth, diagramH = DIAGRAM.maxH) {
+export function layoutReply(ctx, { reading, text, diagram }, availableWidth, seed, wrapWidth = TEXT.wrapWidth, diagramH = DIAGRAM.maxH, { ink } = {}) {
   const wrap = Math.min(wrapWidth, Math.max(160, availableWidth));
   const ops = [];
   let y = 0;
@@ -944,7 +945,7 @@ export function layoutReply(ctx, { reading, text, diagram }, availableWidth, see
       y += f.h + 16;
       w = Math.max(w, f.w);
     } else {
-      const main = textOps(ctx, b.para.join("\n"), { x: 0, y, size: TEXT.replySize, lineHeight: TEXT.replyLine, color: COLORS.tutor, maxWidth: wrap, write: true });
+      const main = textOps(ctx, b.para.join("\n"), { x: 0, y, size: TEXT.replySize, lineHeight: TEXT.replyLine, color: ink || COLORS.tutor, maxWidth: wrap, write: true });
       ops.push(...main.ops);
       y += main.h + 12;
       w = Math.max(w, main.w);

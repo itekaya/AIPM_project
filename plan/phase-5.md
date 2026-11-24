@@ -196,4 +196,8 @@ Pass criterion for the phase: (a) ≥ 6/7, (b) 10/10, (c) ≥ 2/3.
 **CLEAR** after this phase. Phase 6 builds a separate review screen.
 
 ## Deviations
-(none yet)
+- The 10 evaluation samples are in one file, `test/fixtures/explain/samples.json` (an array), and their reference texts are shorter (60-100 words) than the 150-300 words asked for.
+- `explainTurn` returns `{ result, sessionId }`; `finishSession` also returns `score` and `topicsToReview`.
+- Beliefs: besides the `wrong_drawing` belief, the probe's misconception is stored as an unresolved belief for its target when none is open, so the classmate stays consistent across turns.
+- The Ask|Explain switch is wired through `switchMode()` in `app.js`; Finish shows the summary as a normal tutor reply (Ask ink).
+- `node scripts/eval-explain.js` and the Explain UI have not been run against real models or a browser; they need your manual check.

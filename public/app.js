@@ -5,13 +5,14 @@ import { KeyPanel } from "./keyPanel.js";
 import { accessHeaders, ensureAccess, onAccessDenied } from "./access.js";
 import { FONTS } from "./render.js";
 import { S } from "./strings.js";
-import { uploadBlob } from "./api.js";
+import { api, uploadBlob } from "./api.js";
 import { startShell } from "./shell.js";
 import { createPageView } from "./pageController.js";
 import { createSourceChips } from "./sourceChips.js";
 import { createSlideViewer } from "./slideViewer.js";
 import { createSlidePicker } from "./slidePicker.js";
 import { createExamPage } from "./examPage.js";
+import { createExplainMode } from "./explainMode.js";
 
 const $ = (sel) => document.querySelector(sel);
 const toastEl = $("#toast");
@@ -24,7 +25,7 @@ const inkChip = $("#ink-chip");
 const toolButtons = [...document.querySelectorAll("[data-tool]")];
 
 // lastItem: the most recent block on the page. The conversation itself lives in the database (per notebook).
-const state = { examLocked: false, lastItem: null, waiting: false, token: 0, cancel: null, startupNoticeShown: false };
+const state = { mode: "ask", examLocked: false, lastItem: null, waiting: false, token: 0, cancel: null, startupNoticeShown: false };
 let sourceChips = null;   // created further down; Board renders before that
 const SEND_ICON = sendBtn.innerHTML;
 const STOP_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>';
@@ -197,7 +198,7 @@ const pageView = createPageView({
     state.lastItem = null;
     slidePicker.reset();
     examPage.open(doc, page);
-    setMode(page?.mode === "explain" ? "explain" : "ask");
+    switchMode(page?.mode === "explain" ? "explain" : "ask", { save: false });
     state.token++; // an answer still pending for the previous page is dropped
     if (state.waiting) setWaiting(false);
     promptEl.value = "";
@@ -244,7 +245,40 @@ $("#slide-picker-close").addEventListener("click", () => slidePicker.toggle());
 function setMode(mode) {
   for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
 }
-$("#mode-explain").addEventListener("click", () => showMessage(S.explainComingSoon));
+const explainMode = createExplainMode({
+  pickerEl: $("#explain-picker"),
+  finishBtn: $("#explain-finish"),
+  promptEl,
+  getPageId: () => pageView.getPageId(),
+  getCourseId: () => pageView.getCourseId(),
+  showMessage,
+  defaultPlaceholder: promptEl.placeholder,
+  onChange: updateComposer
+});
+
+// Switches Ask / Explain for the current page and remembers it with the page.
+async function switchMode(mode, { save = true } = {}) {
+  state.mode = mode;
+  setMode(mode);
+  await explainMode.setActive(mode === "explain");
+  if (save && pageView.getPageId()) api(`/api/pages/${pageView.getPageId()}`, { method: "PATCH", body: { mode } }).catch(() => {});
+}
+$("#mode-ask").addEventListener("click", () => switchMode("ask"));
+$("#mode-explain").addEventListener("click", () => switchMode("explain"));
+$("#explain-finish").addEventListener("click", async () => {
+  const anchor = nextAnchor(null);
+  setWaiting(true, anchor);
+  try {
+    const result = await explainMode.finish();
+    setWaiting(false);
+    state.lastItem = board.addTutorReply(result.reply, "", anchor);   // teacher voice: the normal ink color
+    pageView.markDirty();
+    updateComposer();
+  } catch (e) {
+    setWaiting(false);
+    showMessage(e.message, "error");
+  }
+});
 setMode("ask");
 
 ensureAccess().then(() => {
@@ -275,8 +309,14 @@ function nextAnchor(inkCrop) {
 
 async function send() {
   if (state.waiting) return;
+  const explain = state.mode === "explain";
+  if (explain && !explainMode.hasSession()) {
+    showMessage(S.explainPickTopic);
+    return;
+  }
   const text = promptEl.value.trim();
-  const selection = board.selection;
+  const selection = explain ? null : board.selection;
+  if (explain && board.selection) showMessage(S.explainNoRegion);
   const ink = board.pendingInk();
   if (!text && !selection && !ink.length) {
     showMessage(S.nothingToSend);
@@ -296,7 +336,7 @@ async function send() {
   autosize();
 
   const regionSources = selection ? board.selectionSources() : [];
-  const body = { pageId: pageView.getPageId(), text, inkImage, regionImage, regionSources };
+  const body = explain ? { pageId: pageView.getPageId(), text, inkImage } : { pageId: pageView.getPageId(), text, inkImage, regionImage, regionSources };
   const token = ++state.token;
   const controller = new AbortController();
 
@@ -320,7 +360,7 @@ async function send() {
   setWaiting(true, anchor);
 
   try {
-    const res = await fetch("/api/tutor", {
+    const res = await fetch(explain ? "/api/explain" : "/api/tutor", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...accessHeaders() },
       body: JSON.stringify(body),
@@ -339,7 +379,7 @@ async function send() {
       fail(data?.error || S.serverHttp(res.status));
       return;
     }
-    applyResult(data.result, { text, ink, selection, regionImage, anchor, meta: data.meta });
+    applyResult(data.result, { text, ink, selection, regionImage, anchor, meta: data.meta, mode: explain ? "explain" : "ask" });
   } catch {
     if (token !== state.token) return;
     setWaiting(false);
@@ -347,10 +387,10 @@ async function send() {
   }
 }
 
-function applyResult(r, { text, ink, selection, regionImage, anchor, meta }) {
+function applyResult(r, { text, ink, selection, regionImage, anchor, meta, mode = "ask" }) {
   for (const stroke of ink) stroke.sent = true;
 
-  state.lastItem = board.addTutorReply(r.reply, ink.length ? r.student_ink_reading : "", anchor);
+  state.lastItem = board.addTutorReply(r.reply, ink.length ? r.student_ink_reading : "", anchor, { mode });
   pageView.markDirty(); // the new reply (and the strokes, now marked as sent) must be saved
   // The stop button stays until the reply is fully written.
   const item = state.lastItem;

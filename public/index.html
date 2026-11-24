@@ -103,6 +103,7 @@
 
   <footer class="composer-wrap">
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="explain-picker" class="explain-picker" hidden></div>
     <form id="composer" class="composer" autocomplete="off">
       <div id="attachments" class="attachments" hidden>
         <span class="chip" id="region-chip" hidden>
@@ -120,8 +121,9 @@
       <div class="composer-row">
         <div class="mode-switch" role="group" aria-label="Mode">
           <button type="button" data-mode="ask" id="mode-ask" aria-pressed="true">Ask</button>
-          <button type="button" data-mode="explain" id="mode-explain" class="disabled" title="Explain mode is coming soon.">Explain</button>
+          <button type="button" data-mode="explain" id="mode-explain" title="Teach the AI what you just learned">Explain</button>
         </div>
+        <button type="button" id="explain-finish" class="btn small" hidden>Finish</button>
         <textarea id="prompt" rows="1" inputmode="text" enterkeyhint="send" placeholder="Ask anything, or write on the page and press send" aria-label="Message"></textarea>
         <button type="submit" id="send" class="send-btn" aria-label="Send">
           <svg viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>

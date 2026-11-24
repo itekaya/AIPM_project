@@ -869,9 +869,10 @@ export class Board {
 
   // Places a tutor reply near the anchor, reshaping it (narrow beside content, wide below, diagram
   // beside or under the text) to fit the free space; it is then written out as handwriting.
-  addTutorReply(reply, reading, anchor) {
+  addTutorReply(reply, reading, anchor, { mode = "ask" } = {}) {
     const sources = Array.isArray(reply.sources) ? reply.sources : [];
-    const content = { mode: "ask", reading, text: reply.text, diagram: reply.diagram, sources };
+    const ink = mode === "explain" ? R.COLORS.classmate : undefined;
+    const content = { mode, reading, text: reply.text, diagram: reply.diagram, sources };
     const seed = this.nextId * 7919;
     const full = this.docWidth - 2 * MARGIN;
     const layouts = [];
@@ -881,14 +882,14 @@ export class Board {
     for (const wrap of [200, 260, 320, 380, 440, 520, 620]) {
       if (wrap > full) continue;
       for (const dh of diagramHeights) {
-        layouts.push(R.layoutReply(this.ctx, content, Math.max(wrap, 420), seed, wrap, dh));
+        layouts.push(R.layoutReply(this.ctx, content, Math.max(wrap, 420), seed, wrap, dh, { ink }));
         // Beside: give the diagram as much of the remaining width as it can use.
         if (reply.diagram && wrap + 32 + R.DIAGRAM.minBeside <= full) {
-          layouts.push(R.layoutReply(this.ctx, content, Math.min(full, wrap + 32 + R.DIAGRAM.maxW), seed, wrap, dh));
+          layouts.push(R.layoutReply(this.ctx, content, Math.min(full, wrap + 32 + R.DIAGRAM.maxW), seed, wrap, dh, { ink }));
         }
       }
     }
-    if (!layouts.length) layouts.push(R.layoutReply(this.ctx, content, full, seed, full));
+    if (!layouts.length) layouts.push(R.layoutReply(this.ctx, content, full, seed, full, undefined, { ink }));
     // Room under the reply for its source chips.
     if (sources.length) for (const l of layouts) l.h += CHIP_ROW;
     const item = this.placeBlock(layouts, anchor, "reply");
