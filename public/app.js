@@ -4,7 +4,7 @@ import { Board } from "./canvas.js";
 import { KeyPanel } from "./keyPanel.js";
 import { accessHeaders, ensureAccess, onAccessDenied } from "./access.js";
 import { FONTS } from "./render.js";
-import { S } from "./strings.js";
+import { S, applyStrings } from "./strings.js";
 import { api, uploadBlob } from "./api.js";
 import { startShell } from "./shell.js";
 import { createPageView } from "./pageController.js";
@@ -15,6 +15,7 @@ import { createExamPage } from "./examPage.js";
 import { createExplainMode } from "./explainMode.js";
 import { createReviewMode } from "./reviewMode.js";
 
+applyStrings();   // fills the static HTML from strings.js before anything reads it
 const $ = (sel) => document.querySelector(sel);
 const toastEl = $("#toast");
 const composer = $("#composer");
@@ -52,7 +53,7 @@ function updateComposer() {
   if (sendBtn.dataset.mode !== mode) {
     sendBtn.dataset.mode = mode;
     sendBtn.innerHTML = busy ? STOP_ICON : SEND_ICON;
-    sendBtn.setAttribute("aria-label", busy ? "Stop" : "Send");
+    sendBtn.setAttribute("aria-label", busy ? S.stopLabel : S.sendLabel);
   }
   const checkBtn = $("#check-work");
   checkBtn.hidden = state.mode === "explain";

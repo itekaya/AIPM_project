@@ -1702,3 +1702,92 @@ svg {
 @keyframes check-pulse {
   50% { opacity: 0.25; }
 }
+
+/* ---------- onboarding, usage (Phase 8) ---------- */
+
+.welcome {
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+}
+.welcome h2 {
+  margin: 0 0 6px;
+}
+.welcome-pitch {
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+.welcome-steps {
+  margin: 0 0 18px;
+  padding-left: 20px;
+  line-height: 1.7;
+}
+.checklist {
+  margin: 0 0 24px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #fff;
+}
+.checklist[hidden] {
+  display: none;
+}
+.checklist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.checklist ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.checklist li {
+  padding: 3px 0;
+}
+.checklist li.done {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.checklist .check {
+  display: inline-block;
+  width: 1.2em;
+  color: var(--ok);
+}
+.key-tabs,
+.usage-windows {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+.key-tab {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.key-tab[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.usage-table {
+  width: 100%;
+  margin: 8px 0;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.usage-table th,
+.usage-table td {
+  padding: 3px 4px;
+  text-align: right;
+}
+.usage-table th:first-child,
+.usage-table td:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}

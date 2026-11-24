@@ -1,0 +1,10 @@
+[
+  {
+    "question": "What is the definition of a limit of a sequence?",
+    "expected": [{ "filename": "Lecture 2 - Sequences.pdf", "page": 7 }]
+  },
+  {
+    "question": "Quelle est la condition de convergence de la série géométrique ?",
+    "expected": [{ "documentId": "d_PUT_DOCUMENT_ID_HERE", "page": 14 }, { "filename": "Cours 3.pdf", "page": 15 }]
+  }
+]

@@ -7,6 +7,7 @@ import { renderCourseMap, renderSearch } from "./courseMap.js";
 import { renderExamsPanel, renderExam } from "./exams.js";
 import { renderAttempt } from "./attempt.js";
 import { renderCardsPanel } from "./cardsPanel.js";
+import { renderWelcome, renderChecklist } from "./onboarding.js";
 
 const LAST_PAGE_KEY = "tutor-last-page";
 
@@ -293,7 +294,7 @@ async function renderCourses(root, go) {
       h("header", { class: "view-head" }, h("h1", {}, S.appName), newBtn),
       formSlot,
       errorEl,
-      courses.length ? list : h("p", { class: "view-note" }, S.noCourses))
+      courses.length ? list : renderWelcome(() => newBtn.click()))
   );
 }
 
@@ -409,6 +410,7 @@ async function renderCourse(root, courseId, go) {
         h("a", { class: "btn", href: "#/" }, "← ", S.courses),
         h("h1", {}, tree.course.title),
         addNotebook),
+      renderChecklist(courseId, { firstPageId: tree.notebooks?.[0]?.pages?.[0]?.id ?? null }),
       renderMaterials(courseId),
       renderCourseMap(courseId),
       renderExamsPanel(courseId),

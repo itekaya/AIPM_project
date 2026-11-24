@@ -1,5 +1,7 @@
 // Key status panel: polls GET /api/keys/status and shows each key's state.
 import { accessHeaders } from "./access.js";
+import { createUsageView } from "./usage.js";
+import { S } from "./strings.js";
 
 const POLL_MS = 4000;
 
@@ -26,6 +28,16 @@ export class KeyPanel {
       if (e.key === "Escape") this.setOpen(false);
     });
 
+    // Tabs: Keys (live status) and Usage (token and cost summary).
+    const usage = createUsageView(root.querySelector('[data-tabpane="usage"]'));
+    for (const tab of root.querySelectorAll("[data-tab]")) {
+      tab.addEventListener("click", () => {
+        for (const t of root.querySelectorAll("[data-tab]")) t.setAttribute("aria-selected", String(t === tab));
+        for (const pane of root.querySelectorAll("[data-tabpane]")) pane.hidden = pane.dataset.tabpane !== tab.dataset.tab;
+        if (tab.dataset.tab === "usage") usage.load();
+      });
+    }
+
     this.poll();
     setInterval(() => this.poll(), POLL_MS);
     setInterval(() => this.renderKeys(), 1000);
@@ -43,7 +55,7 @@ export class KeyPanel {
         // Waiting for the access code; not a server problem.
         this.root.classList.remove("offline");
         this.dot.dataset.state = "warn";
-        this.noticeEl.textContent = "Enter the access code to see the key status.";
+        this.noticeEl.textContent = S.keyPanel.needCode;
         return;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -54,7 +66,7 @@ export class KeyPanel {
     } catch {
       this.root.classList.add("offline");
       this.dot.dataset.state = "error";
-      this.noticeEl.textContent = "The server is not reachable. Check that npm start is still running.";
+      this.noticeEl.textContent = S.keyPanel.offline;
     }
   }
 
@@ -92,13 +104,13 @@ export class KeyPanel {
         li.className = `key state-${k.state.replace(/\s+/g, "-")}`;
         const name = document.createElement("span");
         name.className = "key-name";
-        name.textContent = `${k.providerLabel}, key ${k.number}`;
+        name.textContent = S.keyPanel.key(k.providerLabel, k.number);
         const state = document.createElement("span");
         state.className = "key-state";
         let text = k.state;
         if (k.state === "exhausted" && k.availableAt) {
           const left = k.availableAt - now;
-          text = left > 0 ? `rate-limited, ${formatRemaining(left)}` : "ready";
+          text = left > 0 ? S.keyPanel.rateLimited(formatRemaining(left)) : "ready";
         }
         state.textContent = text;
         const head = document.createElement("div");
@@ -106,12 +118,12 @@ export class KeyPanel {
         head.append(name, state);
         const model = document.createElement("div");
         model.className = "key-model";
-        model.textContent = k.model ? `Model: ${k.model}` : "No model set in config.js";
+        model.textContent = k.model ? S.keyPanel.model(k.model) : S.keyPanel.noModel;
         li.append(head, model);
         for (const l of k.limited || []) {
           const lim = document.createElement("div");
           lim.className = "key-model";
-          lim.textContent = `${l.model}: rate-limited, ${formatRemaining(Math.max(0, l.remainingSeconds * 1000 - (now - this.status.now)))}`;
+          lim.textContent = S.keyPanel.limitedModel(l.model, formatRemaining(Math.max(0, l.remainingSeconds * 1000 - (now - this.status.now))));
           li.append(lim);
         }
         li.append(usageLine(k.usage));
@@ -121,7 +133,7 @@ export class KeyPanel {
     if (!s.keys.length) {
       const li = document.createElement("li");
       li.className = "key empty";
-      li.textContent = "No keys loaded";
+      li.textContent = S.keyPanel.none;
       this.list.append(li);
     }
     this.renderTotal(s.keys);
@@ -131,7 +143,7 @@ export class KeyPanel {
     const sum = { requests: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 };
     for (const k of keys) for (const f of Object.keys(sum)) sum[f] += k.usage?.[f] || 0;
     this.totalEl.textContent = keys.length
-      ? `Total since server start: ${fmt(sum.totalTokens)} tokens in ${fmt(sum.requests)} ${sum.requests === 1 ? "request" : "requests"}`
+      ? S.keyPanel.total(fmt(sum.totalTokens), String(sum.requests))
       : "";
   }
 
@@ -156,7 +168,7 @@ function usageLine(u) {
   const el = document.createElement("div");
   el.className = "key-usage";
   if (!u || !u.requests) {
-    el.textContent = "No tokens used yet";
+    el.textContent = S.keyPanel.noTokens;
     return el;
   }
   const total = document.createElement("strong");
@@ -164,7 +176,7 @@ function usageLine(u) {
   const parts = [`${fmt(u.promptTokens)} in`, `${fmt(u.completionTokens)} out`, `${fmt(u.requests)} ${u.requests === 1 ? "request" : "requests"}`];
   el.append(total, ` · ${parts.join(" · ")}`);
   if (u.unreported) {
-    el.title = `${u.unreported} ${u.unreported === 1 ? "response" : "responses"} did not report token usage`;
+    el.title = S.keyPanel.unreported(u.unreported);
     el.append(" *");
   }
   return el;

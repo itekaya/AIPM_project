@@ -1,3 +1,5 @@
+import { S } from "./strings.js";
+
 // Access code: asked once when the server requires one, kept in this browser, and sent with each API request.
 const STORAGE_KEY = "tutor-access-code";
 
@@ -39,7 +41,7 @@ async function check(value) {
     const data = await res.json().catch(() => null);
     return data?.error || `The server returned HTTP ${res.status}.`;
   } catch {
-    return "The server is not reachable. Try again in a moment.";
+    return S.access.unreachable;
   }
 }
 
@@ -49,12 +51,17 @@ function showDialog(message) {
     overlay.className = "access-overlay";
     overlay.innerHTML = `
       <form class="access-card" autocomplete="off">
-        <h2>Access code</h2>
-        <p class="access-sub">This tutor is in a small test. Enter the code you received to continue.</p>
-        <input class="access-input" type="password" name="code" aria-label="Access code" placeholder="Code" required>
+        <h2></h2>
+        <p class="access-sub"></p>
+        <input class="access-input" type="password" name="code" required>
         <p class="access-error" role="alert"></p>
-        <button class="access-btn" type="submit">Continue</button>
+        <button class="access-btn" type="submit"></button>
       </form>`;
+    overlay.querySelector("h2").textContent = S.access.title;
+    overlay.querySelector(".access-sub").textContent = S.access.sub;
+    overlay.querySelector("input").setAttribute("aria-label", S.access.codeLabel);
+    overlay.querySelector("input").setAttribute("placeholder", S.access.placeholder);
+    overlay.querySelector("button").textContent = S.access.submit;
     const form = overlay.querySelector("form");
     const input = overlay.querySelector("input");
     const errorEl = overlay.querySelector(".access-error");
@@ -96,7 +103,7 @@ export function askForCode(message) {
 // Called when the server answers 401: forget the stored code and ask again.
 export function onAccessDenied() {
   store("");
-  return askForCode("Enter the access code to continue.");
+  return askForCode(S.access.again);
 }
 
 // At startup: ask for a code only if the server requires one and the stored code is missing or wrong.

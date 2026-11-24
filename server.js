@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import defaultConfig from "./config.js";
 import { KeyPool } from "./keyPool.js";
 import { runTurn, checkTurnInput } from "./tutor.js";
-import { createLlm } from "./lib/llm.js";
+import { createLlm, pruneCache } from "./lib/llm.js";
 import { JobRunner } from "./lib/jobs.js";
 import { openStorage, openTestStorage } from "./lib/storage.js";
 import { coursesRouter } from "./routes/courses.js";
@@ -25,6 +25,7 @@ import { createExamHandler } from "./lib/exams/job.js";
 import { createGradeHandler } from "./lib/exams/grade.js";
 import { explainRouter } from "./routes/explain.js";
 import { reviewRouter } from "./routes/review.js";
+import { usageRouter } from "./routes/usage.js";
 import { cardsRouter } from "./routes/cards.js";
 import { createCardsHandler } from "./lib/cardsJob.js";
 
@@ -98,7 +99,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   // Tests omit storage and get a throwaway data folder; main() passes the real one.
   storage = storage || openTestStorage();
   const pool = new KeyPool({ env, config, envFileFound, fetchImpl, now, logger });
-  const llm = createLlm({ pool, storage, logger });
+  const llm = createLlm({ pool, storage, logger, config });
   const runner = new JobRunner({ storage, llm, pool, logger, concurrency: config.jobs?.concurrency, maxAttempts: config.jobs?.maxAttempts, now });
   runner.register("ingest_document", createIngestHandler({ config, getRunner: () => runner, ...ingestDeps }));
   runner.register("pair_exercises", createPairHandler({ getRunner: () => runner }));
@@ -158,11 +159,12 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   });
 
   // Storage API: courses, notebooks, pages (behind the access code), blobs and /files.
-  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain", "/api/review", "/api/cards", "/api/train"], requireCode);
+  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain", "/api/review", "/api/cards", "/api/train", "/api/usage"], requireCode);
   app.use(jobsRouter({ runner }));
   app.use(documentsRouter({ storage, runner, config, findSoffice: ingestDeps.convert?.findSoffice }));
   app.use(slidesRouter({ storage }));
   app.use(examsRouter({ storage, runner }));
+  app.use(usageRouter({ storage, config }));
   app.use(reviewRouter({ storage, llm, pool, logger, config, limit: limitTutor }));
   app.use(cardsRouter({ storage, runner, llm, config }));
   app.use(explainRouter({ storage, llm, pool, logger, config }));
@@ -211,6 +213,12 @@ function main() {
   const port = Number(process.env.PORT) || Number(defaultConfig.port) || 3000;
   const host = process.env.HOST || (hosted ? "0.0.0.0" : defaultConfig.host || "127.0.0.1");
   const storage = openStorage({ dataDir: path.resolve(ROOT, defaultConfig.dataDir || "data") });
+  try {
+    const removed = pruneCache(storage);
+    if (removed) console.log(`Removed ${removed} unused cache rows.`);
+  } catch (err) {
+    console.error("Could not prune the cache:", err.message);
+  }
   const { app, pool, runner } = createApp({ config: defaultConfig, env, envFileFound: found || keysFromProcess, trustProxy: hosted, storage });
   runner.start();
   const url = hosted ? `http://${host}:${port}` : `http://localhost:${port}`;

@@ -12,3 +12,6 @@ data/
 # Phase S spike: user handwriting
 spike/handwriting/samples/
 spike/handwriting/results/
+
+# Evaluation outputs
+eval/results/

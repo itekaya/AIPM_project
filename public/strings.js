@@ -210,6 +210,125 @@ export const S = {
   checkWorkTooMany: (n) => `That is too many lines to check at once (the limit is ${n}). Circle a smaller part.`,
   checkWorkBusy: "Checking…",
 
+  // usage view and onboarding (Phase 8)
+  usage: {
+    today: "Today",
+    week: "7 days",
+    all: "All time",
+    none: "No model calls yet.",
+    free: "free/unknown",
+    featureHead: ["Feature", "Calls", "Cached", "In", "Out", "Cost"],
+    modelHead: ["Model", "Calls", "In", "Out", "Cost"],
+    summary: (calls, cachedPct, inTok, outTok, cost) => `${calls.toLocaleString("en-US")} calls (${cachedPct}% from the cache), ${inTok.toLocaleString("en-US")} tokens in, ${outTok.toLocaleString("en-US")} out, estimated cost ${cost}`
+  },
+  onboarding: {
+    welcomeTitle: (app) => `Welcome to ${app}`,
+    pitch: "Your course, your handwriting, a tutor that knows both.",
+    steps: ["Create a course.", "Drop in your slides, exercises and past exams.", "Ask questions on a page, explain topics, take a mock exam, review cards."],
+    createFirst: "Create my first course",
+    title: "Getting started",
+    dismiss: "Hide",
+    items: {
+      upload: "Upload course material",
+      map: "Wait for the course map",
+      ask: "Ask the tutor on a page",
+      explain: "Try Explain mode",
+      quiz: "Take a quick quiz",
+      cards: "Review flashcards"
+    }
+  },
+
+  // key panel, access code and composer buttons (Phase 8 sweep)
+  keyPanel: {
+    needCode: "Enter the access code to see the key status.",
+    offline: "The server is not reachable. Check that npm start is still running.",
+    model: (m) => `Model: ${m}`,
+    noModel: "No model set in config.js",
+    none: "No keys loaded",
+    total: (tokens, requests) => `Total since server start: ${tokens} tokens in ${requests} ${requests === "1" ? "request" : "requests"}`,
+    noTokens: "No tokens used yet",
+    key: (provider, n) => `${provider}, key ${n}`,
+    rateLimited: (when) => `rate-limited, ${when}`,
+    limitedModel: (m, when) => `${m}: rate-limited, ${when}`,
+    unreported: (n) => `${n} ${n === 1 ? "response" : "responses"} did not report token usage`
+  },
+  access: {
+    title: "Access code",
+    sub: "This tutor is in a small test. Enter the code you received to continue.",
+    placeholder: "Code",
+    codeLabel: "Access code",
+    submit: "Continue",
+    unreachable: "The server is not reachable. Try again in a moment.",
+    again: "Enter the access code to continue."
+  },
+  stopLabel: "Stop",
+  sendLabel: "Send",
+
+  // text bound to static HTML through data-s / data-s-attr (see applyStrings)
+  ui: {
+    canvas: "Writing canvas",
+    location: "Location",
+    backToCourse: "Back to the course",
+    pageTitle: "Page title",
+    untitledPage: "Untitled page",
+    prevPage: "Previous page",
+    nextPage: "Next page",
+    addPageLabel: "Add a page after this one",
+    addPageTip: "Add page",
+    tools: "Tools",
+    penTip: "Pen (P)",
+    pen: "Pen",
+    moveTip: "Move images (M)",
+    move: "Move",
+    eraserTip: "Eraser (E)",
+    eraser: "Eraser",
+    lassoTip: "Lasso (S)",
+    lasso: "Lasso",
+    courseSlides: "Course slides",
+    undoTip: "Undo (Ctrl+Z)",
+    undo: "Undo",
+    clearTip: "Clear page",
+    apiKeys: "API keys",
+    close: "Close",
+    document: "Document",
+    apiKeysSub: "Requests use the first available key. Token counts are reported by the provider.",
+    removeRegion: "Remove circled region",
+    mode: "Mode",
+    ask: "Ask",
+    explain: "Explain",
+    explainTip: "Teach the AI what you just learned",
+    finish: "Finish",
+    checkWork: "Check my work",
+    message: "Message",
+    messagePlaceholder: "Ask anything, or write on the page and press send",
+    send: "Send",
+    circledRegion: "Circled region",
+    handwriting: "Handwriting",
+    tabKeys: "Keys",
+    tabUsage: "Usage",
+    reviewTitle: "Review",
+  },
+
   // empty-page hint text is drawn on the canvas by render.js
   composerPlaceholder: "Ask anything, or write on the page and press send"
 };
+
+// Looks up "key" or "group.key" in S; undefined when missing.
+export function lookupString(key) {
+  return String(key).split(".").reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), S);
+}
+
+// Fills static HTML from S: data-s="ui.pen" sets the text; data-s-attr="aria-label:ui.pen;data-tip:ui.penTip" sets attributes.
+export function applyStrings(root = document) {
+  for (const el of root.querySelectorAll("[data-s]")) {
+    const v = lookupString(el.dataset.s);
+    if (typeof v === "string") el.textContent = v;
+  }
+  for (const el of root.querySelectorAll("[data-s-attr]")) {
+    for (const pair of el.dataset.sAttr.split(";")) {
+      const [attr, key] = pair.split(":").map((x) => x.trim());
+      const v = lookupString(key);
+      if (attr && typeof v === "string") el.setAttribute(attr, v);
+    }
+  }
+}

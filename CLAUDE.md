@@ -17,7 +17,7 @@ This document is also meant to be handed to another LLM for brainstorming about 
 
 Work is saved locally: **courses -> notebooks -> pages**, autosaved to a SQLite database in `data/` (pasted images are files there). No accounts. The page and its tutor conversation survive refresh and restart; undo history and the lasso do not.
 
-Current state: a local single-user app (runs on the developer's computer; the access code still works when reached over Wi-Fi). The tutor is a general helpful tutor (any subject), with a strong emphasis on math/science explanations with diagrams and function graphs.
+Current state (all roadmap phases built): a local single-user app (runs on the developer's computer; the access code still works when reached over Wi-Fi). The tutor is a general helpful tutor (any subject), with a strong emphasis on math/science explanations with diagrams and function graphs.
 
 ### Key product ideas
 - Spatial, pen-first interaction instead of a chat transcript: the page *is* the conversation.
@@ -59,7 +59,7 @@ lib/                 review/ (steps.js, check.js, review.js: Check my work), fsr
                      ingest/ (detect.js filename types, labels.js exercise labels, pdf.js + pdfWorker.js mupdf in a worker, convert.js LibreOffice, extract.js job `ingest_document`, exercises.js job `pair_exercises`),
                      json.js (replyText/extractJson), llm.js (callJson/callText/embed, cache, call log, usageSummary), jobs.js (JobRunner)
 prompts/             One versioned prompt module per prompt (review_read, review_check, cards_generate, cards_from_mistakes, train_grade, explain_analyze, explain_classmate, explain_leak_check, explain_summary, shared.js = diagram and math rules shared with the tutor, exam_read, exam_grade, exam_profile, exam_generate, exam_solve, exam_judge, exam_repair, tutor, doc_classify, slide_extract, slide_extract_text, doc_pairing, lecture_notes_map, lecture_notes_reduce, exercise_knowledge, course_map; slideExtractShared.js holds the shared slide output spec and validation) + README.md table (id, version, role, feature)
-routes/              review.js (POST /api/review), cards.js (review summary, due queue, card CRUD, generate, review, train grade), explain.js (Explain sessions, turns, finish), exams.js (profile, generate, list, preview, delete), slides.js (course documents and page images for the slide picker/viewer), courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list), documents.js (course files: upload, list, type, delete, retry, page notes, exercises), knowledge.js (consolidate, course map, lecture notes, search)
+routes/              usage.js (GET /api/usage), review.js (POST /api/review), cards.js (review summary, due queue, card CRUD, generate, review, train grade), explain.js (Explain sessions, turns, finish), exams.js (profile, generate, list, preview, delete), slides.js (course documents and page images for the slide picker/viewer), courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list), documents.js (course files: upload, list, type, delete, retry, page notes, exercises), knowledge.js (consolidate, course map, lecture notes, search)
 scripts/ensure-deps.js   `prestart` hook: runs npm install if node_modules is missing
 .env.example         Template for API keys (GROQ_API_KEY_n, OPENROUTER_API_KEY_n, PROVIDER_ORDER, ACCESS_CODE)
 public/
@@ -76,6 +76,8 @@ public/
   materials.js       "Materials" panel of the course view (drop zone, document list with type select and reading progress, polls while jobs run)
   markdown.js        Tiny safe Markdown -> HTML (escapes first; LaTeX goes through latex.js into span.tex)
   latex.js           latexToPlain(): readable plain text from LaTeX (used by markdown.js now, by render.js for exam questions in 4B)
+  onboarding.js      Welcome card and per-course Getting started checklist
+  usage.js           Usage tab of the key panel
   cardsPanel.js      Course view "Review cards" panel (due counts, links to review.html, generate, card browser/editor)
   review.html + review.js  Standalone phone-first review page: `review.html#c=<courseId>` (cards) and `&mode=train` (spoken quiz)
   explainMode.js     Explain mode UI: topic picker (topics by weakest mastery), Finish button, composer placeholder
@@ -92,7 +94,9 @@ public/
   styles.css         All styling
 test/                mathexpr, strokeLines, reviewCheck, review, fsrs, cards, keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi, search, knowledge, grounding, slots, latex, exams, grading, explain tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
 IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
-eval/review.js       Manual accuracy evaluation of Check my work on the Phase S samples (network, not in npm test)
+eval/                Manual evaluations (network, not in npm test): lib.js, retrieval.js, exams.js, explain.js, review.js, README.md
+docs/user-test-plan.md  Protocol for the user tests
+scripts/export-usage.js Anonymised usage counts for user tests
 spike/handwriting/   Phase S throwaway spike (not part of the app; scripts, README, FINDINGS.md)
 plan/                Decision-complete specs: architecture.md (shared target architecture) + phase-<X>.md per phase
 ```
@@ -204,7 +208,7 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - **One turn = separate calls with separated knowledge:** (1) handwriting is read with `tutor_query` (role `fast`); (2) `explain_analyze` (role `reasoning`) sees the true course material (`retrieve()`, up to 10 chunks / 9000 chars) and the whole explanation, updates the state and picks the next probe (strategy `question`, `wrong_drawing`, `ask_example` or `wrap_up`); (3) `explain_classmate` (role `tutor`) sees only the topic, the conversation, the probe plan and its own beliefs, **never the material or the corrections**; (4) `explain_leak_check` (role `fast`) compares the reply (and diagram labels) with the hidden facts; on a leak the classmate answers once more with "Do NOT say or hint at", and a second leak falls back to `templateQuestion` (French or English).
 - **Finish:** `explain_summary` writes the teacher-voice feedback (reply drawn with the normal tutor ink), `updateMastery` is called when the session has a `topic_id`, the session closes and the picker shows again. Explain replies are drawn in `COLORS.classmate` and saved with `content.mode = "explain"`.
 - **Endpoints:** `POST/GET /api/explain/sessions`, `POST /api/explain`, `POST /api/explain/:sessionId/finish`. A turn without an active session is a 400 ("Pick a topic to explain first."); a lasso is ignored in Explain mode. The Ask | Explain switch saves `pages.mode` (PATCH `/api/pages/:id`).
-- **Evaluation:** `node scripts/eval-explain.js` (real network, not part of `npm test`) runs the 10 samples of `test/fixtures/explain/samples.json`: (a) first probe targets a flaw >= 6/7, (b) no leaks 10/10, (c) no false errors on correct samples >= 2/3.
+- **Evaluation:** `node eval/explain.js` (real network, not part of `npm test`) runs the 10 samples of `test/fixtures/explain/samples.json`: (a) first probe targets a flaw >= 6/7, (b) no leaks 10/10, (c) no false errors on correct samples >= 2/3.
 
 ### 4.13 Flashcards and train mode (Phase 6: `lib/fsrs.js`, `lib/cards.js`, `lib/cardsJob.js`, `routes/cards.js`, `public/review.*`)
 - **Scheduler:** `lib/fsrs.js` is FSRS-5 with the default weights, pure functions (`initCard`, `schedule(card, rating, now, {retention, maxIntervalDays})`, `retrievability`). A new card rated Again is `learning` and due in 10 min; same-day reviews use the short-term stability formula. Tables (migration 9): `cards`, `card_reviews`.
@@ -219,16 +223,24 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - **Annotations:** `render.js` `buildAnnotation` (`tick`, `underline`, `circle`, `margin_note`) is generated by code from the statuses, not by the model (so the diagram language is unchanged). `Board.addAnnotations` adds them as page items of kind `annotation` (written on one after another, saved with the page, one undo step for the whole review); margin notes go right of the solution (`bestPlacement` with `minX`), or below it when there is no room. A model-judged `ok` draws nothing (a false tick is worse than none). The overall comment is a normal reply item with `content.mode = "review"`.
 - **Evaluation:** `node eval/review.js` (needs the Phase S samples with `errorSteps` in their truth files): recall >= 0.7, false-alarm rate <= 0.1, location accuracy >= 0.8.
 
+### 4.15 Polish, usage and evaluation (Phase 8)
+- **Strings:** all UI text lives in `public/strings.js`. Static HTML is bound with `data-s="key"` (text) and `data-s-attr="aria-label:key;data-tip:key2"` (attributes), keys like `ui.pen`; `applyStrings()` runs first in `app.js`. `test/strings.test.js` checks that every bound key exists and that no string is empty.
+- **Usage view:** `GET /api/usage?since=<ms>&courseId=` returns `usageReport` (by feature, by model, totals, cached share, estimated cost from `config.pricing`, null when no used model has a price). The key panel has Keys and Usage tabs (`public/usage.js`).
+- **Prompt routing:** `config.promptRoles[promptId]` overrides the role of a prompt (it wins over the role a caller asks for); `createLlm` takes `config`.
+- **Cache housekeeping:** migration 11 adds `llm_cache.last_used_at` (touched on every hit); `pruneCache` (180 days) runs in `main()` at startup.
+- **Onboarding:** `public/onboarding.js` shows a welcome card when there are no courses and a dismissible "Getting started" checklist in each course view, ticked from `GET /api/courses/:id/progress`.
+- **Evaluation:** `eval/` (`retrieval.js`, `exams.js`, `explain.js`, `review.js`, shared `lib.js`; `npm run eval:*`), see `eval/README.md`; `docs/user-test-plan.md` is the user-test protocol; `scripts/export-usage.js` exports anonymised counts only.
+
 ## 5. Configuration summary
 
-- `config.js`: `dataDir` ("data"), providers (`openrouter`: free image-capable model, `maxImages` 8, `embeddingsEndpoint`; `groq`: `qwen/qwen3.8-27b` with `reasoning_effort: "none"`, `maxImages` 3, no embeddings), `models` (roles `tutor`, `vision_bulk`, `reasoning`, `fast`, `embed`: ordered `{provider, model?, extraBody?, maxImages?}` candidates; defaults use each provider's default model; `embed: []`), `cards` (`newPerDay` 20, `retention` 0.9, `maxIntervalDays` 365, `perTopic` 8), `exams` (`solves` 3, `maxRegenerations` 2, `duplicateJaccard` 0.6, `duplicateCosine` 0.92), `tutor` (`contextChars` 9000, `maxSources` 8), `jobs` (`concurrency` 2, `maxAttempts` 3), `ingest` (`batchPages` 4, `textOnlyFastPath` true, `textOnlyMinChars` 200, `figurePathOps` 40, `renderChunk` 20, `maxUploadMb` 300, `libreOfficePath` ""), `port` 3000, `host` 127.0.0.1, `openBrowserOnStart`, `rateLimit` (600 s window, 60 tutor msgs, 10 access attempts), `temperature` 0.4, `maxTokens` 3000, `requestTimeoutSeconds` 90, `rateLimitErrorPatterns`.
+- `config.js`: `dataDir` ("data"), providers (`openrouter`: free image-capable model, `maxImages` 8, `embeddingsEndpoint`; `groq`: `qwen/qwen3.8-27b` with `reasoning_effort: "none"`, `maxImages` 3, no embeddings), `models` (roles `tutor`, `vision_bulk`, `reasoning`, `fast`, `embed`: ordered `{provider, model?, extraBody?, maxImages?}` candidates; defaults use each provider's default model; `embed: []`), `promptRoles` (prompt id -> role override, default none), `pricing` (optional USD per million tokens, for the Usage view), `cards` (`newPerDay` 20, `retention` 0.9, `maxIntervalDays` 365, `perTopic` 8), `exams` (`solves` 3, `maxRegenerations` 2, `duplicateJaccard` 0.6, `duplicateCosine` 0.92), `tutor` (`contextChars` 9000, `maxSources` 8), `jobs` (`concurrency` 2, `maxAttempts` 3), `ingest` (`batchPages` 4, `textOnlyFastPath` true, `textOnlyMinChars` 200, `figurePathOps` 40, `renderChunk` 20, `maxUploadMb` 300, `libreOfficePath` ""), `port` 3000, `host` 127.0.0.1, `openBrowserOnStart`, `rateLimit` (600 s window, 60 tutor msgs, 10 access attempts), `temperature` 0.4, `maxTokens` 3000, `requestTimeoutSeconds` 90, `rateLimitErrorPatterns`.
 - Env/`.env`: `<PROVIDER>_API_KEY_<n>`, `PROVIDER_ORDER`, `ACCESS_CODE`, `PORT`.
 
 ---
 
 ## 6. Testing
 
-`npm test` runs `test/keyPool.test.js`, `test/tutor.test.js`, `test/server.test.js`, `test/access.test.js`, `test/db.test.js`, `test/courses.test.js`, `test/pagesApi.test.js`, `test/roles.test.js`, `test/llm.test.js`, `test/jobs.test.js`, `test/labels.test.js`, `test/ingest.test.js`, `test/documentsApi.test.js`, `test/search.test.js`, `test/knowledge.test.js`, `test/grounding.test.js`, `test/slots.test.js`, `test/latex.test.js`, `test/exams.test.js`, `test/grading.test.js`, `test/explain.test.js`, `test/fsrs.test.js`, `test/cards.test.js`, `test/mathexpr.test.js`, `test/strokeLines.test.js`, `test/reviewCheck.test.js`, `test/review.test.js` with the Node test runner (`scripts/eval-explain.js` is a manual evaluation) (mocked providers, no network). Frontend code (`public/*`) has no automated tests besides `mathexpr` being exercised through `tutor.test.js`. Add or update tests when changing server logic, validation, or the diagram schema, and register new test files in the `npm test` script in `package.json`.
+`npm test` runs `test/keyPool.test.js`, `test/tutor.test.js`, `test/server.test.js`, `test/access.test.js`, `test/db.test.js`, `test/courses.test.js`, `test/pagesApi.test.js`, `test/roles.test.js`, `test/llm.test.js`, `test/jobs.test.js`, `test/labels.test.js`, `test/ingest.test.js`, `test/documentsApi.test.js`, `test/search.test.js`, `test/knowledge.test.js`, `test/grounding.test.js`, `test/slots.test.js`, `test/latex.test.js`, `test/exams.test.js`, `test/grading.test.js`, `test/explain.test.js`, `test/fsrs.test.js`, `test/cards.test.js`, `test/mathexpr.test.js`, `test/strokeLines.test.js`, `test/reviewCheck.test.js`, `test/review.test.js`, `test/usage.test.js`, `test/strings.test.js` with the Node test runner (the scripts in `eval/` are manual evaluations) (mocked providers, no network). Frontend code (`public/*`) has no automated tests besides `mathexpr` being exercised through `tutor.test.js`. Add or update tests when changing server logic, validation, or the diagram schema, and register new test files in the `npm test` script in `package.json`.
 
 ---
 
@@ -256,6 +268,7 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 Several of these are now planned in `plan/` (persistence, pedagogical "Explain" mode, course grounding, mock exams, flashcards, in-place annotation of the student's work, evaluation). The rest remain open starting points:
 - Export of pages to PDF/image.
 - Streaming the answer and writing as it arrives; reducing latency on free models.
+- Real-user validation: the protocol is in `docs/user-test-plan.md`; Phase S and the Phase 7 evaluation on real handwriting samples have not been run.
 - Better handwriting recognition (send stroke data or higher-res crops, or a dedicated OCR/math-OCR step).
 - Student-facing controls: reply length, language, "show me a hint only", voice input/output.
 - Richer diagram language (3D, circuits, chemistry structures, tables) or letting the tutor write LaTeX-quality math.

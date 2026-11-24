@@ -110,4 +110,7 @@ Write the protocol with these decisions:
 Last phase (n/a).
 
 ## Deviations
-(none yet)
+- The strings sweep covers all static HTML, the key panel, the access dialog and the composer buttons (`S.ui`, `S.keyPanel`, `S.access`); a few dynamic strings elsewhere in `public/*.js` (e.g. status words such as "ready") remain inline.
+- `usageReport` lives in `lib/llm.js` next to `usageSummary` (not in the route), and pricing keys match on the model id because `llm_calls` stores only the model id.
+- `scripts/eval-explain.js` is a one-line stub importing `eval/explain.js`.
+- `eval/review.js` was already created in Phase 7.

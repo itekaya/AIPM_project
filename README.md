@@ -1,12 +1,12 @@
 # Tutor canvas
 
-A handwriting canvas that runs in a laptop browser. Type a message, write on the page, paste an image, or circle part of the page, then press send. A tutor replies on the page in handwriting-style text that appears word by word, sometimes with a small diagram.
+Your course, your handwriting, a tutor that knows both. Tutor canvas is a notebook page in your browser: you type, write with a pen (mouse, finger or Apple Pencil), paste images or circle part of the page, and the tutor answers **on the page** in handwriting, sometimes with a diagram drawn stroke by stroke. Upload your slides, exercise sheets and past exams, and the tutor, the mock exams and the flashcards all use your own course.
 
-Nothing is saved. Refreshing the page clears everything.
+Everything runs on your computer. Work is saved in the `data/` folder; there are no accounts.
 
-## Quick start
+## Install
 
-Requires [Node.js](https://nodejs.org) 20 or newer and at least one free API key from [OpenRouter](https://openrouter.ai/keys) or [Groq](https://console.groq.com/keys).
+Requires [Node.js](https://nodejs.org) 20 or newer and at least one API key from [OpenRouter](https://openrouter.ai/keys) or [Groq](https://console.groq.com/keys) (free tiers work).
 
 ```
 git clone <repo-url>
@@ -14,98 +14,86 @@ cd AIPM_project
 cp .env.example .env        # on Windows (cmd): copy .env.example .env
 ```
 
-Open `.env` and replace at least one `PUT_..._KEY_HERE` with a real key (one key from either provider is enough), then:
+Open `.env`, replace at least one `PUT_..._KEY_HERE` with a real key, then:
 
 ```
 npm start
 ```
 
-Open http://localhost:3000. The first run installs dependencies automatically. `.env` is ignored by git, so your keys are never committed.
+Open http://localhost:3000. The first run installs dependencies automatically. `.env` is ignored by git, so your keys are never committed. `npm test` runs the automated tests (no network, no real keys).
 
-## Setup details
+## Keys
 
-1. In `.env`, any number of keys per provider is allowed. To add one, add a new numbered line (for example `GROQ_API_KEY_4=...`) and restart the server. Values that are empty or start with `PUT_` are ignored. `PROVIDER_ORDER=openrouter,groq` sets which provider is tried first.
+- Any number of keys per provider: add numbered lines such as `GROQ_API_KEY_4=...` and restart. Empty values and values starting with `PUT_` are ignored. `PROVIDER_ORDER=openrouter,groq` sets which provider is tried first. Keys can also come from environment variables with the same names (`.env` wins).
+- Optional `ACCESS_CODE=...` asks for a code in the browser, useful if you open the app from another device on your Wi-Fi (set `host` in `config.js` to allow that; locally it listens on 127.0.0.1 only).
+- The **API keys** button (top right) shows each key's state, and the **Usage** tab shows calls, cache savings, tokens and an estimated cost per feature and model (today, 7 days, all time).
 
-2. The model ids in `config.js` are already set (a free OpenRouter model and a Groq model), and both must accept images. Change them there if a model is retired. A provider whose model starts with `PUT_` is not called, and the key panel shows "OpenRouter model not set in config.js".
+## Choosing models
 
-   `extraBody` adds request fields for one provider only. Groq is set to `reasoning_effort: "none"` so that `qwen/qwen3.8-27b` answers without a thinking phase that would use up the token limit.
+Models are set per **role** in `config.models` in `config.js`; each role is an ordered list of `{ provider, model? }` candidates, and the first usable one is tried first (the next on rate limits). No code changes are needed to switch models.
 
-3. Optionally, add provider error text that should count as a quota error to `rateLimitErrorPatterns` in `config.js`.
+| Role | Used for | Needs |
+|---|---|---|
+| `tutor` | replies, reading handwriting | image input |
+| `vision_bulk` | reading slide pages with figures | image input, cheap |
+| `reasoning` | course map, exam generation and grading, Explain analysis, flashcards | long context, strong reasoning |
+| `fast` | classification, quick judgements, spoken-answer grading | text only, low latency |
+| `embed` | optional search embeddings | an embeddings endpoint; search works without it |
+
+**Free setup (default):** the models already in `config.js` (a free OpenRouter model and Groq's `qwen/qwen3.8-27b`). Add several keys per provider to ride out rate limits.
+
+**Cheap paid setup (example):** keep the roles, set a stronger model on the heavy ones, for instance
+```js
+reasoning: [{ provider: "openrouter", model: "<a strong reasoning model>" }, { provider: "groq" }],
+embed: [{ provider: "openrouter", model: "<an embedding model>" }]
+```
+A model id that starts with `PUT_` counts as not configured.
+
+Two more knobs in `config.js`:
+- `promptRoles`: route one prompt to another role, e.g. `{ exam_solve: "fast" }` sends the three independent solves of exam questions to a cheaper model. Prompt ids are listed in `prompts/README.md`.
+- `pricing`: prices in USD per million tokens, e.g. `{ "groq/qwen/qwen3.8-27b": { inputPerMillion: 0.3, outputPerMillion: 0.6 } }`. Only used for the cost estimate in the Usage tab; unlisted models show as free/unknown.
+
+## First course walkthrough
+
+1. Press **Create my first course** on the welcome card and give it a name.
+2. In the course view, drop your files into **Materials**: slides, exercise sheets, solutions, past exams, notes (PDF, PNG, JPG; PowerPoint and Word only if LibreOffice is installed, otherwise export to PDF first). Each file is read page by page in the background; progress is shown and survives a restart.
+3. Wait for the **Course map** (topics and weights). The **Getting started** checklist at the top of the course ticks as you go.
+4. Open a page and ask: type, write, or circle something and press send. Replies cite the slides they used (tap a chip to open the slide). The slide picker (screen icon) inserts a slide onto the page.
+5. Try the other modes (below).
+
+## Features
+
+- **Ask:** the grounded tutor. Pen (P), Move (M) for images, Eraser (E), Lasso (S); Ctrl+Z undoes. Send includes the typed text, new handwriting and the circled region.
+- **Explain:** switch to Explain, pick a topic and teach it. An AI classmate who does not know the topic asks pointed questions (it never gives the answer); **Finish** gives a teacher's summary and updates your mastery.
+- **Check my work:** circle a worked solution (or just write it) and press the check button. Steps verified by calculation get a green tick; a wrong step gets a red underline and a short margin note; an orange "?" marks what could not be decided. It points at the mistake and never gives the corrected result.
+- **Mock exams:** in the **Exams** panel generate a full exam, a topic exam or a quiz in the style of your past exams. Every question is solved independently several times and checked; unverifiable questions are dropped. Take the exam on a page (handwriting zones, optional timer); it is graded with partial credit and feeds your weak topics.
+- **Flashcards:** the **Review cards** panel makes cards from your course and from your mistakes, scheduled with FSRS. **Review cards** is a phone-friendly page; **Train (audio)** speaks the question, listens to your spoken answer and grades it.
+
+## Your data
+
+Courses, notebooks, pages (strokes, replies, conversation), pasted images and uploaded files are saved automatically in `data/` (`app.db` plus `files/`), which git ignores. Pages autosave about 1.5 s after each change (the top-left shows "Saved"). **Back up** by copying `data/` (stop the server first); **reset** by deleting it. Undo history and the lasso are not saved. Cached model answers that have not been used for 180 days are removed at startup.
+
+## Evaluation and user tests
+
+`eval/` has manual scripts for retrieval quality, exam generation, Explain mode and Check my work (`npm run eval:retrieval`, `eval:exams`, `eval:explain`, `eval:review`); see `eval/README.md`. `docs/user-test-plan.md` is the protocol for comparing the product with a copy-paste chatbot workflow, and `node scripts/export-usage.js` writes anonymised usage counts for it.
 
 ## Troubleshooting
 
 - `Cannot find module 'express'`: run `npm install`, then `npm start` again.
-- `EADDRINUSE` / port 3000 in use: change `port` in `config.js`.
+- Port 3000 in use (`EADDRINUSE`): change `port` in `config.js`.
 - The page says keys are missing: check that `.env` exists in the project folder (not just `.env.example`) and contains a real key.
-- Replies fail with 429 on a free model: the model is often busy for everyone; add more keys or retry.
+- **Rate limits (HTTP 429):** free models are often busy for everyone. The request moves to the next key or model right away; add more keys, or wait (the key panel shows when a key is ready again). Long jobs (reading files, building exams) pause and resume by themselves.
+- **PowerPoint or Word files are refused:** install LibreOffice (or set `ingest.libreOfficePath` in `config.js`), or export the file to PDF.
+- **Audio train mode:** needs `speechSynthesis` for the spoken question and `SpeechRecognition` for the spoken answer. Chrome and Edge support both; Safari supports speaking and, on recent versions, recognition; Firefox has no recognition, so you type your answers instead. Press **Start** first (browsers require a click before speaking).
+- A scanned PDF reads slowly or poorly: it has no text layer, so every page goes through the vision model; use the original export when you can.
 
-## Run
+## How key switching works
 
-```
-npm start
-```
-
-If `node_modules` is missing, this runs `npm install` first. It then starts the server at http://localhost:3000. To open the browser automatically, set `openBrowserOnStart: true` in `config.js`. The port is also set there.
-
-The server starts without `.env` or model ids. The page then says what is missing.
-
-`npm test` runs the tests. They need no network access and no real keys.
-
-## Your data
-
-Courses, notebooks, pages (strokes, replies, conversation) and pasted images are saved automatically in the `data/` folder (`app.db` plus `files/`), which is not committed to git. Pages autosave about 1.5 s after each change; the top-left shows "Saved". Back up by copying `data/`; reset by deleting it (stop the server first). Undo history and the lasso are not saved. The course list is at `#/`; the last page you used reopens on start.
-
-## Course materials
-
-Open a course and use the **Materials** panel to drop in slides, exercise sheets, solutions, past exams or notes (PDF, PNG, JPG; PowerPoint and Word only if LibreOffice is installed, otherwise export them to PDF first). Each file is read page by page in the background (progress is shown; it survives a restart and waits when the free API keys are rate limited), its type is detected from the name or by the model (you can change it in the list), and exercise sheets are matched with their solutions. Pages that are plain text skip the vision model to save quota. Limit: `ingest.maxUploadMb` in `config.js` (300 MB). After reading, the app builds lecture notes, a course map with topic weights, exercise analysis and a search index (the **Course map** and **Search** panels in the course view; **Rebuild** reruns it). Search works without embeddings; to add them set `models.embed` in `config.js`. Which models read the pages is set per role in `config.models` (`vision_bulk` for pages with figures, `fast` for text pages).
-
-## Use
-
-- Type in the message box at the bottom and press Enter (Shift+Enter for a new line). Anything works, including a plain "hello".
-- Pen (P) writes, Move (M) drags images, Eraser (E) removes whole strokes, and Lasso (S) circles a region. Undo is also Ctrl+Z. A pen's eraser button erases with any tool.
-- Paste an image with Ctrl+V (Cmd+V on a Mac). To move an image, pick the Move tool and drag it. The other tools write on an image as usual. Drag its bottom-right corner to resize it.
-- Send includes everything pending: the typed text, any handwriting written since the last send, and the circled region (shown as chips above the message box). Ctrl+Enter also sends while the page has focus. Remove the circled region with the x on its chip.
-- The conversation is kept until you press Clear (trash icon), which also clears the page.
-- The API keys button in the top-right shows each key's state and the tokens it has used since the server started (total, input, output, and number of requests), as reported by the provider in each response. Its dot is green when a key is usable. The server log also prints the tokens used by each request.
-
-## Key switching
-
-- All keys go into one ordered list: by `PROVIDER_ORDER`, then by key number. Each request uses the earliest available key. A key stays in use until it fails. There is no round-robin.
-- Key messages explain the failure in plain words (what the HTTP code means, and the provider's own message). Note that a 429 on a free OpenRouter model is often the model being busy for everyone, not your key running out.
-- A rate-limit or quota error (HTTP 429, or a response body matching `rateLimitErrorPatterns`) marks the key as rate-limited (shown as "rate-limited" in the panel), and the same request is retried right away on the next key. The cooldown comes from the `Retry-After` header when present. Otherwise, it is the time until the next UTC midnight if the error mentions a daily limit, or `defaultRateLimitCooldownSeconds`.
-- HTTP 401, 402 or 403 marks the key as invalid until the server restarts.
-- A 5xx or network error is retried once on the same key, then the request moves to the next key. The key is not marked, so the next request tries it again.
-- When its cooldown ends, an exhausted key becomes available again and is preferred over later keys.
-- If no key is available, the error says when the earliest one becomes available.
-- Keys are never logged or sent to the browser. Logs and the UI use labels such as "OpenRouter key 2". The panel in the bottom-right corner polls `GET /api/keys/status` and shows each key's state. Each tutor response includes `meta` with the provider, the key number, and any switches made during the request.
-
-## Decisions where the specification left room
-
-- Other 4xx errors (for example 404 "No endpoints found that support image input", or 400 for an unknown model id) mean the provider rejected the request itself, so the remaining keys of that provider are skipped for this request and the next provider is tried. The keys are not marked. If every provider rejects the request, the provider's message is shown.
-- Images only move with the Move tool, so that circling or writing over an image never moves it by accident.
-- Tutor replies are placed by scanning the free space around what you wrote (a coarse grid of the page) and trying several shapes of the same reply, narrow or wide and with the diagram beside or under the text. The spot closest to your writing wins, favouring below or beside it, gaps next to images, and not making the page longer.
-- Token counts are kept in memory and reset when the server restarts. A response without a `usage` field counts as a request with no tokens and is marked with * in the panel.
-- Pen strokes are smoothed and drawn as a filled outline with rounded ends. With a pen, the width follows pressure; with a mouse, the line thins slightly when drawing fast.
-- The tutor is a normal, helpful assistant for now. The reply schema is `{ student_ink_reading, reply: { text, diagram } }`.
-- The conversation history is sent as text with each request. The circled region is sent as an image with every message while the lasso loop is on the page.
-- After the full response arrives, the reply is played back as handwriting, in order: the text is written letter by letter, and the diagram is drawn stroke by stroke (shaded areas fade in last) at the point where the tutor wrote a `[[diagram]]` line (after the first paragraph if it wrote none), so the text that refers to the drawing comes after it.
-- Replies are placed near the question and inside the visible part of the page when possible (text column width and diagram size are chosen to fit); the page scrolls only when nothing fits, and only as far as needed. The pace is set by `WRITE` in `public/render.js`; replies longer than `WRITE.maxMs` are written faster.
-- While the tutor is answering or writing, the send button becomes a stop button. Stopping before the answer arrives puts your message back in the box; stopping during the writing keeps what is already on the page.
-- The tutor writes `x^2` and `a_1` as raised and lowered text, frames key formulas written as `[[...]]` on their own line, and draws diagrams with several pen and shading colors, dashed and thick lines.
-- Function graphs are computed on the page from the formulas the tutor gives (`public/mathexpr.js`, a small safe formula reader; no code is evaluated): axes, ticks, curves, marked points and shaded areas land at exact positions. Angle marks and polygons are built from the points the tutor gives, and labels are moved off lines and other labels automatically.
-- With the Lasso or Move tool, press inside a lasso loop (or on its line) and drag to move it to another spot. Undo moves it back.
-- If a request fails, the typed message is removed from the page and put back into the message box.
-- Above each reply to handwriting, a small line shows what the tutor read ("Read as ..."), so misreadings are visible.
-- Locally, the server listens on 127.0.0.1 only. Change `host` in `config.js` to allow access from other devices. When `PORT` is set, it listens on 0.0.0.0.
-- Keys are read from `.env`, and also from environment variables named like `GROQ_API_KEY_1`. Values in `.env` win.
-- Fonts (Caveat and Inter) load from Google Fonts. Without network access, the browser falls back to local fonts.
+- All keys form one ordered list: by `PROVIDER_ORDER`, then by key number; each request uses the earliest available key for its role. A key stays in use until it fails; there is no round-robin.
+- A rate-limit or quota error (HTTP 429, or a body matching `rateLimitErrorPatterns`) puts only that model on that key on cooldown and the request retries at once on the next key or model. The cooldown comes from `Retry-After`, else the next UTC midnight for daily limits, else `defaultRateLimitCooldownSeconds`.
+- HTTP 401, 402 or 403 marks the key invalid until restart. A 5xx or network error is retried once, then moves on without marking the key. Other 4xx errors mean the provider rejected the request for that model, so the next candidate is tried.
+- If nothing is available the error says when the earliest slot is ready. Keys are never logged or sent to the browser; logs and the UI use labels like "OpenRouter key 2". Token counts are in memory and reset on restart (the Usage tab reads the persistent call log).
 
 ## Files
 
-- `server.js`: Express server, `.env` and environment loading, access code, per-visitor limits, `/api/tutor`, `/api/keys/status` and `/api/access`
-- `keyPool.js`: key pool and provider requests
-- `tutor.js`: system prompt, request building, JSON extraction and validation
-- `config.js`: provider endpoints, model ids, model roles (`models`), and settings. Choosing models: `tutor` and `vision_bulk` need image input; `reasoning` needs long context and good reasoning; `fast` is text-only and cheap; `embed` is optional (search works without it). Set `model` on a candidate to switch to a paid model, no code change
-- `public/`: `index.html`, `app.js` (composer and conversation), `canvas.js` (board, input, tools), `render.js` (drawing and crops), `keyPanel.js`, `access.js` (access code prompt), `api.js`, `strings.js`, `shell.js` (course list, course view, router), `materials.js` (course files panel), `pageController.js` (page loading and autosave), `styles.css`
-- `test/`: key pool, tutor, server, and access tests
-- `lib/` (database, migrations, blobs, courses and documents repositories, `ingest/` for PDF reading, types, exercises), `routes/` (courses, blobs, jobs, documents), `prompts/`
+See `CLAUDE.md` for the architecture and the file-by-file layout, `IMPLEMENTATION_PLAN.md` and `plan/` for the roadmap and specs, and `prompts/README.md` for every prompt.

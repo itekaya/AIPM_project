@@ -28,6 +28,13 @@ export default {
     fast: [{ provider: "groq" }, { provider: "openrouter" }],          // classification and quick judgements; text only, low latency
     embed: []                                                          // optional search embeddings, e.g. [{ provider: "openrouter", model: "PUT_EMBEDDING_MODEL" }]
   },
+  // Route one prompt to another role (and so to other models) without code changes, for example the three
+  // independent exam solves to a cheaper model: promptRoles: { exam_solve: "fast" }. The prompt ids are in prompts/README.md.
+  promptRoles: {},
+  // Optional prices in USD per million tokens, used only for the Usage view. Keys are "<provider>/<model>" or just the model id;
+  // free models can be left out (their cost is shown as free/unknown). Example:
+  // pricing: { "groq/qwen/qwen3.8-27b": { inputPerMillion: 0.3, outputPerMillion: 0.6 } }
+  pricing: {},
   exams: { solves: 3, maxRegenerations: 2, duplicateJaccard: 0.6, duplicateCosine: 0.92 },   // mock exam generation and checking
   tutor: { contextChars: 9000, maxSources: 8 },   // course excerpts given to the tutor per message
   cards: { newPerDay: 20, retention: 0.9, maxIntervalDays: 365, perTopic: 8 },   // flashcards: new cards per day, FSRS target retention, cards per topic
