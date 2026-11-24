@@ -32,7 +32,7 @@ const defaultConfig = {
 };
 
 export async function startApp({ config = defaultConfig, env = { GROQ_API_KEY_1: "dummy" }, fetchImpl, storage = makeStorage(), ...rest } = {}) {
-  const { app, pool } = createApp({ config, env, fetchImpl, storage, logger: quietLogger, ...rest });
+  const { app, pool, llm, runner } = createApp({ config, env, fetchImpl, storage, logger: quietLogger, ...rest });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
   });
@@ -40,6 +40,8 @@ export async function startApp({ config = defaultConfig, env = { GROQ_API_KEY_1:
     base: `http://127.0.0.1:${server.address().port}`,
     app,
     pool,
+    llm,
+    runner,
     storage,
     close() {
       server.close();

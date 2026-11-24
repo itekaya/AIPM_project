@@ -101,7 +101,7 @@ Courses, notebooks, pages (strokes, replies, conversation) and pasted images are
 - `server.js`: Express server, `.env` and environment loading, access code, per-visitor limits, `/api/tutor`, `/api/keys/status` and `/api/access`
 - `keyPool.js`: key pool and provider requests
 - `tutor.js`: system prompt, request building, JSON extraction and validation
-- `config.js`: provider endpoints, model ids, and settings
+- `config.js`: provider endpoints, model ids, model roles (`models`), and settings. Choosing models: `tutor` and `vision_bulk` need image input; `reasoning` needs long context and good reasoning; `fast` is text-only and cheap; `embed` is optional (search works without it). Set `model` on a candidate to switch to a paid model, no code change
 - `public/`: `index.html`, `app.js` (composer and conversation), `canvas.js` (board, input, tools), `render.js` (drawing and crops), `keyPanel.js`, `access.js` (access code prompt), `api.js`, `strings.js`, `shell.js` (course list, course view, router), `pageController.js` (page loading and autosave), `styles.css`
 - `test/`: key pool, tutor, server, and access tests
 - `lib/` (database, migrations, blobs, courses repository), `routes/` (courses, blobs)

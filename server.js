@@ -8,9 +8,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import defaultConfig from "./config.js";
 import { KeyPool } from "./keyPool.js";
 import { runTurn, checkTurnInput } from "./tutor.js";
+import { createLlm } from "./lib/llm.js";
+import { JobRunner } from "./lib/jobs.js";
 import { openStorage, openTestStorage } from "./lib/storage.js";
 import { coursesRouter } from "./routes/courses.js";
 import { blobsRouter } from "./routes/blobs.js";
+import { jobsRouter } from "./routes/jobs.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -82,6 +85,8 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   // Tests omit storage and get a throwaway data folder; main() passes the real one.
   storage = storage || openTestStorage();
   const pool = new KeyPool({ env, config, envFileFound, fetchImpl, now, logger });
+  const llm = createLlm({ pool, storage, logger });
+  const runner = new JobRunner({ storage, llm, pool, logger, concurrency: config.jobs?.concurrency, maxAttempts: config.jobs?.maxAttempts, now });
   const app = express();
   app.disable("x-powered-by");
   // Behind a host's proxy (Render), the client IP comes from X-Forwarded-For.
@@ -117,7 +122,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
 
     const started = Date.now();
     try {
-      const { result, meta } = await runTurn(pool, req.body, {
+      const { result, meta } = await runTurn(llm, req.body, {
         temperature: config.temperature,
         maxTokens: config.maxTokens
       });
@@ -134,7 +139,8 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   });
 
   // Storage API: courses, notebooks, pages (behind the access code), blobs and /files.
-  app.use(["/api/courses", "/api/notebooks", "/api/pages"], requireCode);
+  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs"], requireCode);
+  app.use(jobsRouter({ runner }));
   app.use(coursesRouter({ storage }));
   app.use(blobsRouter({ storage, requireCode }));
 
@@ -152,7 +158,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     next(err);
   });
 
-  return { app, pool, storage };
+  return { app, pool, llm, runner, storage };
 }
 
 function openBrowser(url) {
@@ -177,7 +183,8 @@ function main() {
   const port = Number(process.env.PORT) || Number(defaultConfig.port) || 3000;
   const host = process.env.HOST || (hosted ? "0.0.0.0" : defaultConfig.host || "127.0.0.1");
   const storage = openStorage({ dataDir: path.resolve(ROOT, defaultConfig.dataDir || "data") });
-  const { app, pool } = createApp({ config: defaultConfig, env, envFileFound: found || keysFromProcess, trustProxy: hosted, storage });
+  const { app, pool, runner } = createApp({ config: defaultConfig, env, envFileFound: found || keysFromProcess, trustProxy: hosted, storage });
+  runner.start();
   const url = hosted ? `http://${host}:${port}` : `http://localhost:${port}`;
 
   const server = app.listen(port, host, () => {

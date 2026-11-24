@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { extractJson, validateTutorReply, sanitizeDiagram, buildMessages, checkTurnInput, runTurn, SYSTEM_PROMPT } from "../tutor.js";
 import { compileFormula } from "../public/mathexpr.js";
+import { createLlm } from "../lib/llm.js";
+import { makeStorage } from "./helpers.js";
 
 const reply = {
   student_ink_reading: "why is the area pi r^2",
@@ -135,20 +137,27 @@ test("checkTurnInput accepts any single input and rejects an empty turn", () => 
 });
 
 test("runTurn retries once with a JSON instruction, then fails plainly", async () => {
-  const replies = ["Sorry, here you go: not json", JSON.stringify(reply)];
-  const seen = [];
-  const pool = {
-    async chat(body) {
-      seen.push(body.messages);
-      return { data: { choices: [{ message: { content: replies.shift() } }] }, meta: { keyLabel: "OpenRouter key 1", switches: [] } };
-    }
-  };
-  const input = { text: "why is the area pi r^2?" };
-  const { result } = await runTurn(pool, input);
-  assert.equal(result.reply.text, reply.reply.text);
-  assert.equal(seen.length, 2);
-  assert.match(seen[1].at(-1).content, /Return only one JSON object/);
+  const storage = makeStorage();
+  try {
+    const replies = ["Sorry, here you go: not json", JSON.stringify(reply)];
+    const seen = [];
+    const pool = {
+      async chat(body) {
+        seen.push(body.messages);
+        return { data: { choices: [{ message: { content: replies.shift() } }] }, meta: { keyLabel: "OpenRouter key 1", switches: [] } };
+      }
+    };
+    const llm = createLlm({ pool, storage, logger: { log() {}, error() {} } });
+    const input = { text: "why is the area pi r^2?" };
+    const { result } = await runTurn(llm, input);
+    assert.equal(result.reply.text, reply.reply.text);
+    assert.equal(seen.length, 2);
+    assert.match(seen[1].at(-1).content, /Return only one JSON object/);
 
-  const badPool = { async chat() { return { data: { choices: [{ message: { content: "nope" } }] }, meta: { switches: [] } }; } };
-  await assert.rejects(runTurn(badPool, input), /not in the expected format after one retry/);
+    const badPool = { async chat() { return { data: { choices: [{ message: { content: "nope" } }] }, meta: { switches: [] } }; } };
+    const badLlm = createLlm({ pool: badPool, storage, logger: { log() {}, error() {} } });
+    await assert.rejects(runTurn(badLlm, input), /not in the expected format after one retry/);
+  } finally {
+    storage.cleanup();
+  }
 });

@@ -10,6 +10,7 @@ export class KeyPanel {
     this.noticeEl = root.querySelector("[data-notices]");
     this.eventEl = root.querySelector("[data-event]");
     this.totalEl = root.querySelector("[data-total]");
+    this.rolesEl = root.querySelector("[data-roles]");
     this.toggle = toggle;
     this.dot = toggle.querySelector("[data-status-dot]");
     this.onNotices = onNotices;
@@ -106,7 +107,14 @@ export class KeyPanel {
         const model = document.createElement("div");
         model.className = "key-model";
         model.textContent = k.model ? `Model: ${k.model}` : "No model set in config.js";
-        li.append(head, model, usageLine(k.usage));
+        li.append(head, model);
+        for (const l of k.limited || []) {
+          const lim = document.createElement("div");
+          lim.className = "key-model";
+          lim.textContent = `${l.model}: rate-limited, ${formatRemaining(Math.max(0, l.remainingSeconds * 1000 - (now - this.status.now)))}`;
+          li.append(lim);
+        }
+        li.append(usageLine(k.usage));
         return li;
       })
     );

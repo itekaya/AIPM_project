@@ -32,7 +32,7 @@ Current state: a local single-user app (runs on the developer's computer; the ac
 
 - **Backend:** Node.js >= 20, ES modules (`"type": "module"`), Express 4 (the only dependency). No build step.
 - **Frontend:** vanilla JavaScript ES modules + HTML5 Canvas 2D, no framework, no bundler. Served statically from `public/`. Fonts (Caveat, Inter) from Google Fonts with local fallback.
-- **LLM access:** OpenAI-compatible `chat/completions` HTTP APIs (OpenRouter, Groq), called with `fetch` from the server. Models must accept images. Models/endpoints are set in `config.js`.
+- **LLM access:** OpenAI-compatible `chat/completions` HTTP APIs (OpenRouter, Groq), called with `fetch` from the server. Models must accept images. Models/endpoints are set in `config.js`, per **role** (see 4.3).
 - **Tests:** Node's built-in test runner (`npm test`), no network or real keys needed.
 - **Storage:** `better-sqlite3` (synchronous embedded SQL, prebuilt binaries for Node 20; `node:sqlite` needs Node 22). Uploaded files in `data/files` are content-addressed.
 
@@ -42,11 +42,13 @@ Current state: a local single-user app (runs on the developer's computer; the ac
 
 ```
 server.js            Express server, .env/env loading, access code, per-IP rate limits, API routes
-keyPool.js           Key pool: ordered keys across providers, failover, cooldowns, token usage, provider HTTP calls
-tutor.js             System prompt, request building, JSON extraction, reply/diagram validation + sanitizing, runTurn()
-config.js            Providers (endpoint, model, extraBody), port/host, rate limits, temperature, maxTokens, timeouts
-lib/                 ids.js, db.js (openDb/migrate/tx), migrations.js (append-only), storage.js, blobs.js, courses.js (repository + validatePageDoc)
-routes/              courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha)
+keyPool.js           Key pool: ordered keys across providers, model roles, failover, per-(key, model) cooldowns, token usage, chat() and embed()
+tutor.js             Tutor user message, reply/diagram validation + sanitizing, runTurn(llm, ...) (the system prompt text is prompts/tutor.js)
+config.js            Providers (endpoint, model, extraBody, maxImages), model roles (`models`), jobs, port/host, rate limits, temperature, maxTokens, timeouts
+lib/                 ids.js, db.js (openDb/migrate/tx), migrations.js (append-only), storage.js, blobs.js, courses.js (repository + validatePageDoc),
+                     json.js (replyText/extractJson), llm.js (callJson/callText/embed, cache, call log, usageSummary), jobs.js (JobRunner)
+prompts/             One versioned prompt module per prompt (tutor.js) + README.md table (id, version, role, feature)
+routes/              courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list)
 scripts/ensure-deps.js   `prestart` hook: runs npm install if node_modules is missing
 .env.example         Template for API keys (GROQ_API_KEY_n, OPENROUTER_API_KEY_n, PROVIDER_ORDER, ACCESS_CODE)
 public/
@@ -62,7 +64,7 @@ public/
   shell.js           Hash router (#/, #/c/<id>, #/p/<id>), course list and course views
   pageController.js  Page load, autosave, breadcrumb (not named pageView.js: ad blockers block URLs containing "pageview")
   styles.css         All styling
-test/                keyPool, tutor, server, access, db, courses, pagesApi tests (node --test); helpers.js (makeStorage, mockFetch, startApp)
+test/                keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi tests (node --test); helpers.js (makeStorage, mockFetch, startApp)
 IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
 plan/                Decision-complete specs: architecture.md (shared target architecture) + phase-<X>.md per phase
 ```
@@ -78,9 +80,9 @@ plan/                Decision-complete specs: architecture.md (shared target arc
 1. **Browser (`app.js` `send()`)** collects: typed text, pending (unsent) ink strokes → `board.inkCrop()` PNG data URL, the lasso selection → `board.regionCrop()` data URL, and `state.history` (`[{student, tutor, had_diagram}]`, text only; loaded from and saved in the page doc).
 2. The typed text is shown on the page immediately as a "user note"; the board shows a waiting indicator at the anchor position.
 3. `POST /api/tutor` with body `{ text, inkImage, regionImage, history }` and the access code header.
-4. **Server (`server.js`)**: `requireCode` → `limitTutor` (per-IP window) → `checkTurnInput` → `runTurn(pool, input, {temperature, maxTokens})` from `tutor.js`.
-5. **`tutor.js`**: `buildMessages` creates a system prompt + user message (history as quoted text, images as `image_url` parts) → `pool.request(...)` → `replyText` → `extractJson` (tolerates code fences, `<think>` blocks) → `validateTutorReply` + `sanitizeDiagram` (clamp sizes, limit elements to 90, whitelist element types/colors, validate graph formulas with `compileFormula`). Returns `{ result, meta }`.
-6. **`keyPool.js`** picks the earliest available key, calls the provider, classifies failures and fails over (see 4.3), and tracks token usage.
+4. **Server (`server.js`)**: `requireCode` → `limitTutor` (per-IP window) → `checkTurnInput` → `runTurn(llm, input, {temperature, maxTokens})` from `tutor.js`.
+5. **`tutor.js`**: `buildMessages` builds the user message (history as quoted text, images as `image_url` parts) and calls `llm.callJson(tutorPrompt, input, {cache: false})` (`lib/llm.js`: system prompt from `prompts/tutor.js` → `pool.chat(..., {role: "tutor"})` → `replyText` → `extractJson` (tolerates code fences, `<think>` blocks) → one retry on invalid output → `validateTutorReply` + `sanitizeDiagram` (clamp sizes, limit elements to 90, whitelist element types/colors, validate graph formulas with `compileFormula`). Returns `{ result, meta }`.
+6. **`keyPool.js`** walks the role's candidates and their keys, calls the provider, classifies failures and fails over (see 4.3), and tracks token usage. `lib/llm.js` also writes one `llm_calls` row per request.
 7. Response `{ result: { student_ink_reading, reply: { text, diagram } }, meta }` returns to the browser. `applyResult` pushes to history, then `board.addTutorReply(...)` lays out and places the reply and starts the write-on animation. The lasso that was sent is dropped (undo restores it).
 8. On failure: the typed message is removed from the page and put back in the message box; an error toast explains. The send button doubles as a **stop** button while waiting/writing.
 
@@ -97,13 +99,14 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 
 **If you add or change an element type, update in sync:** `DIAGRAM_TYPES` + `SYSTEM_PROMPT` + `sanitizeDiagram` (tutor.js), `buildDiagram` and related ops builders (render.js), tests, and this document.
 
-### 4.3 Key pool and failover (`keyPool.js`)
+### 4.3 Key pool, roles and failover (`keyPool.js`)
 
-- Keys come from `.env` and/or environment variables (`GROQ_API_KEY_1`, `OPENROUTER_API_KEY_2`, ...); `.env` wins. Values empty or starting with `PUT_` are ignored. One ordered list: by `PROVIDER_ORDER`, then key number. Each request uses the earliest available key; no round-robin.
-- 429 / quota text (`rateLimitErrorPatterns`) → key "rate-limited", retried immediately on the next key; cooldown from `Retry-After`, else next UTC midnight for daily limits, else `defaultRateLimitCooldownSeconds`.
-- 401/402/403 → key invalid until restart. 5xx/network → retry once on same key, then next key (key not marked). Other 4xx → provider rejected the request itself: skip that provider's remaining keys, try next provider.
-- Per-key token usage (total/in/out/requests) is kept in memory, shown in the UI panel. Keys are never logged or sent to the browser; only labels like "Groq key 2".
-- Providers/models with a `PUT_` model id are treated as not configured.
+- Keys come from `.env` and/or environment variables (`GROQ_API_KEY_1`, `OPENROUTER_API_KEY_2`, ...); `.env` wins. Values empty or starting with `PUT_` are ignored. Keys are ordered by `PROVIDER_ORDER`, then key number.
+- **Roles** (`tutor`, `vision_bulk`, `reasoning`, `fast`, `embed`) map to ordered candidate lists `{provider, model?, extraBody?, maxImages?}` in `config.models`. A missing `config.models` or role defaults to every provider (in `PROVIDER_ORDER`) with its default model; `embed` defaults to none. Candidates with an unknown/unconfigured provider or a `PUT_` model are dropped. `pool.chat(body, {role, images})` tries candidates in order (skipping those whose `maxImages` is too small) and, per candidate, the provider's keys in number order. Each request uses the earliest usable (key, model); no round-robin.
+- Cooldown state is per **(key, model) slot**: 429 / quota text (`rateLimitErrorPatterns`) rate-limits only that model on that key and the request moves on at once (cooldown from `Retry-After`, else next UTC midnight for daily limits, else `defaultRateLimitCooldownSeconds`). 401/402/403 → key invalid until restart (all models). 5xx/network → retry once on the same key, then next key (not marked). Other 4xx → the provider rejected the request for that model: skip the rest of that **candidate**, try the next one.
+- `pool.embed(texts, {role: "embed"})` posts `{model, input}` to the candidate provider's `embeddingsEndpoint` (same failover), returns `{vectors, model, meta}`; `no_embed_role` (503) when none is configured. `hasRole(role)`, `nextAvailableAt(role)` serve the job runner.
+- Per-key token usage (total/in/out/requests) is kept in memory, shown in the UI panel. `/api/keys/status` adds `roles` and per-key `limited` (cooling models). Keys are never logged or sent to the browser; only labels like "Groq key 2".
+- Providers whose default model is a `PUT_` placeholder are treated as not configured.
 
 ### 4.4 Server access control and limits (`server.js`)
 
@@ -129,16 +132,27 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - Autosave in `pageController.js`: debounce 1.5 s, one request at a time, `PUT /api/pages/:id {rev, doc}`; stale rev -> 409 -> page reloads; network error -> retry every 5 s; flush before switching page and (keepalive) when the tab hides. The tutor history is `doc.history`.
 - Pasted images upload via `POST /api/blobs` (sha256 file in `data/files`) before being saved with the page.
 
+### 4.7 LLM layer, prompts, cache, token log
+- **Every model call goes through `lib/llm.js`** (`createLlm({pool, storage, logger})` → `callJson`, `callText`, `embed`) with a prompt module from `prompts/` and a feature tag. A prompt module is `{id, version, role, feature, temperature, maxTokens, system, user(input), validate(obj, input)}`; `tutor` is the only one so far (its `validate` and `user` are attached in `tutor.js`, which owns the sanitizing code; `prompts/README.md` lists all prompts). **Bump `version` whenever a prompt's text or validation changes.**
+- `callJson`: messages → (cache lookup) → `pool.chat` → `extractJson` → `validate`; one retry that quotes the errors; failures throw `LlmError {status, code, meta, errors}` (`code` `invalid_output` or the PoolError code). `cache: false` for conversational prompts (tutor). The cache key includes prompt id+version, role, the role's `provider/model` list, temperature and the full messages, so changing models or prompts invalidates it.
+- SQLite tables (migration 2): `llm_cache`, `llm_calls` (one row per `pool.chat` call or cache hit: feature, prompt, role, model, key label, tokens, ms, cached, ok, error, course_id), `jobs`, `tasks`. `usageSummary(storage, {since, courseId})` groups `llm_calls` by feature and model (for a later usage view).
+
+### 4.8 Background jobs (`lib/jobs.js`, `routes/jobs.js`)
+- `JobRunner({storage, llm, pool, logger, concurrency, maxAttempts, now})`; `register(kind, handler)` before `start()`; `enqueue(kind, {courseId, payload})` (same `payload.dedupeKey` + kind + course returns the active job); `cancel`, `status`, `listActive(courseId)`, `runOnce()`/`drain()` for tests, `recover()` (running → pending/queued; called by `start()`).
+- Handler: `{group?, role?, stages, plan(ctx, stage) → [{key, input}] (sync, idempotent), run(ctx, task) → result, finish(ctx) → result}`; `ctx.addTasks(stage, list)` adds tasks for a later stage. Stages run in order with up to `config.jobs.concurrency` tasks in flight; one job per (course, group) works at a time (group defaults to the kind).
+- Failures: a task is retried up to `maxAttempts` (backoff 2 s, 10 s); a `keys_unavailable` error pauses the job (30 s to 15 min, until `pool.nextAvailableAt(role)`) without using an attempt; `no_role`/`no_keys`/`not_configured` fail the job. A job is `done` even if some tasks failed (`failed` count), and `failed` if every task failed or plan/finish throws.
+- `GET /api/jobs/:id`, `POST /api/jobs/:id/cancel`, `GET /api/courses/:id/jobs?active=1` (behind the access code). `createApp` creates the runner and returns it; only `main()` starts it. No job kinds are registered yet (Phase 2A adds them).
+
 ## 5. Configuration summary
 
-- `config.js`: `dataDir` ("data"), providers (`openrouter`: free image-capable model; `groq`: `qwen/qwen3.8-27b` with `reasoning_effort: "none"`), `port` 3000, `host` 127.0.0.1, `openBrowserOnStart`, `rateLimit` (600 s window, 60 tutor msgs, 10 access attempts), `temperature` 0.4, `maxTokens` 3000, `requestTimeoutSeconds` 90, `rateLimitErrorPatterns`.
+- `config.js`: `dataDir` ("data"), providers (`openrouter`: free image-capable model, `maxImages` 8, `embeddingsEndpoint`; `groq`: `qwen/qwen3.8-27b` with `reasoning_effort: "none"`, `maxImages` 3, no embeddings), `models` (roles `tutor`, `vision_bulk`, `reasoning`, `fast`, `embed`: ordered `{provider, model?, extraBody?, maxImages?}` candidates; defaults use each provider's default model; `embed: []`), `jobs` (`concurrency` 2, `maxAttempts` 3), `port` 3000, `host` 127.0.0.1, `openBrowserOnStart`, `rateLimit` (600 s window, 60 tutor msgs, 10 access attempts), `temperature` 0.4, `maxTokens` 3000, `requestTimeoutSeconds` 90, `rateLimitErrorPatterns`.
 - Env/`.env`: `<PROVIDER>_API_KEY_<n>`, `PROVIDER_ORDER`, `ACCESS_CODE`, `PORT`.
 
 ---
 
 ## 6. Testing
 
-`npm test` runs `test/keyPool.test.js`, `test/tutor.test.js`, `test/server.test.js`, `test/access.test.js`, `test/db.test.js`, `test/courses.test.js`, `test/pagesApi.test.js` with the Node test runner (mocked providers, no network). Frontend code (`public/*`) has no automated tests besides `mathexpr` being exercised through `tutor.test.js`. Add or update tests when changing server logic, validation, or the diagram schema, and register new test files in the `npm test` script in `package.json`.
+`npm test` runs `test/keyPool.test.js`, `test/tutor.test.js`, `test/server.test.js`, `test/access.test.js`, `test/db.test.js`, `test/courses.test.js`, `test/pagesApi.test.js`, `test/roles.test.js`, `test/llm.test.js`, `test/jobs.test.js` with the Node test runner (mocked providers, no network). Frontend code (`public/*`) has no automated tests besides `mathexpr` being exercised through `tutor.test.js`. Add or update tests when changing server logic, validation, or the diagram schema, and register new test files in the `npm test` script in `package.json`.
 
 ---
 
@@ -173,6 +187,7 @@ Several of these are now planned in `plan/` (persistence, pedagogical "Explain" 
 - Run `npm test` after changes to server-side code.
 - Never commit `.env`, API keys or `data/`.
 - **No browser automation (Claude in Chrome etc.):** the user tests the UI by hand. Verify with `npm test` and `node --check`, then say what the user should try manually. Never log or send keys to the browser.
+- **Every model call goes through `lib/llm.js` with a prompt module in `prompts/`; bump the prompt's `version` (and its row in `prompts/README.md`) on any change.**
 - Keep the app dependency-light (Express only) and build-step free unless there is a strong reason.
 - Prefer small, focused changes that follow the existing style: ES modules, short comments explaining intent, no frameworks.
 - When implementing a roadmap phase, follow its spec in `plan/` exactly; record any deviation in that phase file's "Deviations" section and tick the tracker in `IMPLEMENTATION_PLAN.md`.

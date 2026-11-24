@@ -1004,3 +1004,13 @@ svg {
   gap: 6px;
   font-size: 13px;
 }
+
+.key-roles {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.key-roles[hidden] {
+  display: none;
+}

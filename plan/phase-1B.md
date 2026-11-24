@@ -129,4 +129,7 @@ Implements A§7 exactly. Additional rules:
 **CLEAR** after this phase. Phase S is a standalone spike script; Phase 2A starts the ingestion code in new files.
 
 ## Deviations
-(none yet)
+- `prompts/tutor.js` exports only the text and metadata (plus `MAX_DIAGRAM_ELEMENTS`); `user` and `validate` are attached in `tutor.js` (`tutorPrompt`) because they live next to the sanitizing code and importing back would be a circular import.
+- `unavailableError` message now names the model: "The earliest one, Groq key 1 for <model>, becomes available at ..." (one test regex updated).
+- `JobRunner` also has `recover()` and `stop()`; `no_keys` and `not_configured` PoolErrors fail a job like `no_role`; an all-tasks-failed job is `failed` without calling `finish`.
+- `LlmError` carries `errors` (the validation messages), used by `tutor.js` for its user-facing message.

@@ -18,6 +18,17 @@ export default {
       extraBody: { reasoning_effort: "none" }  // answer directly, without a thinking phase
     }
   },
+  // Which provider/model serves each role, in order of preference. Omit "model" to use the provider's
+  // default model above; a candidate may also set "extraBody" and "maxImages". Switching to paid models
+  // means setting "model" here, nothing else. A model id starting with PUT_ counts as not configured.
+  models: {
+    tutor: [{ provider: "groq" }, { provider: "openrouter" }],         // student-facing replies; needs image input
+    vision_bulk: [{ provider: "openrouter" }, { provider: "groq" }],   // reading many slides/pages; needs image input, cheap
+    reasoning: [{ provider: "openrouter" }, { provider: "groq" }],     // consolidation, exam generation/grading; needs long context and strong reasoning
+    fast: [{ provider: "groq" }, { provider: "openrouter" }],          // classification and quick judgements; text only, low latency
+    embed: []                                                          // optional search embeddings, e.g. [{ provider: "openrouter", model: "PUT_EMBEDDING_MODEL" }]
+  },
+  jobs: { concurrency: 2, maxAttempts: 3 },   // background jobs: tasks in flight at once, attempts per task
   rateLimitErrorPatterns: ["PUT_QUOTA_ERROR_TEXT_HERE"],  // extra text to treat as quota errors besides HTTP 429
   dataDir: "data",                // database and uploaded files (relative to the project folder)
   openBrowserOnStart: false,

@@ -26,6 +26,7 @@ const reply = {
 
 let server;
 let base;
+let appStorage;
 const calls = [];
 
 before(async () => {
@@ -34,7 +35,8 @@ before(async () => {
     if (init.headers.Authorization === "Bearer dummy-groq-1") return new Response("{}", { status: 429 });
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply) } }] }), { status: 200 });
   };
-  const { app } = createApp({ config, env, envFileFound: true, fetchImpl, logger: { log() {}, error() {} } });
+  const { app, storage } = createApp({ config, env, envFileFound: true, fetchImpl, logger: { log() {}, error() {} } });
+  appStorage = storage;
   await new Promise((resolve) => {
     server = app.listen(0, "127.0.0.1", resolve);
   });
@@ -71,6 +73,27 @@ test("POST /api/tutor returns the validated result and meta with switches", asyn
   assert.equal(data.meta.keyLabel, "Groq key 2");
   assert.match(data.meta.switches[0], /^Groq key 1 \(.+?\) hit a rate limit .*, switched to Groq key 2 \(.+\)$/);
   assert.ok(calls.every((c) => !c.url.includes("/or")), "unconfigured provider is never called");
+});
+
+test("a tutor call is written to the llm_calls log", async () => {
+  const before = appStorage.db.prepare("SELECT COUNT(*) AS c FROM llm_calls WHERE feature = 'tutor'").get().c;
+  await fetch(`${base}/api/tutor`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "log me" }) });
+  const rows = appStorage.db.prepare("SELECT * FROM llm_calls WHERE feature = 'tutor' ORDER BY id").all();
+  assert.equal(rows.length, before + 1);
+  assert.equal(rows.at(-1).prompt_id, "tutor");
+  assert.equal(rows.at(-1).role, "tutor");
+  assert.equal(rows.at(-1).ok, 1);
+});
+
+test("GET /api/keys/status lists the roles", async () => {
+  const s = await (await fetch(`${base}/api/keys/status`)).json();
+  assert.deepEqual(s.roles.tutor, ["Groq (test-groq-model)"]);
+});
+
+test("job routes answer for known and unknown jobs", async () => {
+  assert.equal((await fetch(`${base}/api/jobs/j_missing`)).status, 404);
+  const list = await (await fetch(`${base}/api/courses/c_missing/jobs?active=1`)).json();
+  assert.deepEqual(list.jobs, []);
 });
 
 test("POST /api/tutor answers a plain text message", async () => {

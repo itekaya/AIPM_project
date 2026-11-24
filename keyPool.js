@@ -103,6 +103,40 @@ export class PoolError extends Error {
     this.meta = meta;
   }
 }
+const DEFAULT_ROLES = ["tutor", "vision_bulk", "reasoning", "fast"];
+
+// Provider ids in PROVIDER_ORDER first, then config order.
+function providerOrder(env, configProviders = {}) {
+  const order = String(env?.PROVIDER_ORDER || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const out = [...order.filter((p) => configProviders[p])];
+  for (const p of Object.keys(configProviders)) if (!out.includes(p)) out.push(p);
+  return out;
+}
+
+// { [role]: [ { provider, model, extraBody, maxImages, label } ] } from config.models.
+// Missing roles (or a missing config.models) default to every provider with its default model; embed defaults to none.
+export function resolveRoles(config, providers, env = {}) {
+  const defaults = providerOrder(env, config.providers).map((provider) => ({ provider }));
+  const wanted = { ...Object.fromEntries(DEFAULT_ROLES.map((r) => [r, defaults])), embed: [], ...(config.models || {}) };
+  const roles = {};
+  for (const [role, list] of Object.entries(wanted)) {
+    roles[role] = [];
+    for (const c of Array.isArray(list) ? list : []) {
+      const p = config.providers?.[c?.provider];
+      if (!p || !providers[c.provider]?.configured) continue;
+      const model = c.model ?? p.model;
+      if (isPlaceholder(model)) continue;
+      roles[role].push({
+        provider: c.provider,
+        model,
+        extraBody: { ...(p.extraBody || {}), ...(c.extraBody || {}) },
+        maxImages: c.maxImages ?? p.maxImages ?? 8,
+        label: `${providers[c.provider].label} (${model})`
+      });
+    }
+  }
+  return roles;
+}
 
 export class KeyPool {
   constructor({ env = {}, config, envFileFound = true, fetchImpl = globalThis.fetch, now = () => Date.now(), logger = console }) {
@@ -132,12 +166,15 @@ export class KeyPool {
         number: k.number,
         label: `${this.providers[k.provider].label} key ${k.number}`,
         secret: k.secret,
-        state: "ready",
-        availableAt: 0,
+        state: "ready",          // "ready" or "invalid" (auth failure, until restart)
+        slots: new Map(),        // model -> { availableAt, reason, detail } while rate limited
         detail: null,
+        reason: null,
         usage: emptyUsage()
       };
     });
+
+    this.roles = resolveRoles(config, this.providers, env);
 
     this.patterns = (config.rateLimitErrorPatterns || [])
       .filter((p) => !isPlaceholder(p))
@@ -152,35 +189,50 @@ export class KeyPool {
     return { id, label, configured: issue === null, issue };
   }
 
-  // Exhausted keys whose cooldown has passed become ready again.
-  refresh() {
-    const t = this.now();
-    for (const k of this.keys) {
-      if (k.state === "exhausted" && t >= k.availableAt) {
-        k.state = "ready";
-        k.availableAt = 0;
-        k.detail = null;
-      }
+  // The cooldown slot of (key, model) if it is still cooling down; expired slots are deleted.
+  slot(key, model) {
+    const s = key.slots.get(model);
+    if (s && this.now() >= s.availableAt) {
+      key.slots.delete(model);
+      return null;
     }
+    return s || null;
   }
 
-  isUsable(k) {
-    return this.providers[k.provider]?.configured && k.state === "ready";
-  }
-
-  pickKey(skip = new Set()) {
-    this.refresh();
-    return this.keys.find((k) => this.isUsable(k) && !skip.has(k)) || null;
+  isUsable(key, model) {
+    return Boolean(this.providers[key.provider]?.configured) && key.state !== "invalid" && !this.slot(key, model);
   }
 
   usableKeyCount() {
     return this.keys.filter((k) => this.providers[k.provider]?.configured).length;
   }
 
+  keysOf(provider) {
+    return this.keys.filter((k) => k.provider === provider);
+  }
+
   // "Groq key 1 (qwen/qwen3.8-27b)": the key together with the model it is used with.
-  named(key) {
-    const model = this.config.providers[key.provider]?.model;
+  named(key, model) {
     return model && !isPlaceholder(model) ? `${key.label} (${model})` : key.label;
+  }
+
+  hasRole(role) {
+    return (this.roles[role] || []).some((c) => this.keysOf(c.provider).length > 0);
+  }
+
+  // Earliest time a key of the role can be used: now when one is usable, null when none will ever be (all invalid).
+  nextAvailableAt(role) {
+    const t = this.now();
+    let earliest = null;
+    for (const c of this.roles[role] || []) {
+      for (const k of this.keysOf(c.provider)) {
+        if (k.state === "invalid") continue;
+        const s = this.slot(k, c.model);
+        if (!s) return t;
+        if (earliest === null || s.availableAt < earliest) earliest = s.availableAt;
+      }
+    }
+    return earliest;
   }
 
   addEvent(text) {
@@ -191,73 +243,111 @@ export class KeyPool {
 
   // Sends an OpenAI-compatible chat completion request. `body` must not contain `model`.
   // Returns { data, meta } or throws PoolError.
-  async chat(body) {
-    const switches = [];
-    const skip = new Set();
-    let previous = null;
-    let previousReason = null;
-    let rejected = null;
+  async chat(body, { role = "tutor", images = 0 } = {}) {
+    return this.dispatch(role, body, { images, endpointOf: (p) => p.endpoint, isOk: (d) => Array.isArray(d?.choices) });
+  }
 
+  // Embeddings through the role's providers that have an embeddingsEndpoint.
+  // Returns { vectors, model: "<provider>/<model>", meta }.
+  async embed(texts, { role = "embed" } = {}) {
+    const usable = (this.roles[role] || []).filter((c) => this.config.providers[c.provider]?.embeddingsEndpoint);
+    if (!usable.length) {
+      throw new PoolError(`No embedding model is configured. Set config.models.${role} in config.js (provider with an embeddingsEndpoint).`, { status: 503, code: "no_embed_role", meta: { switches: [] } });
+    }
+    const { data, meta } = await this.dispatch(role, { input: texts }, {
+      candidates: usable,
+      endpointOf: (p) => p.embeddingsEndpoint,
+      isOk: (d) => Array.isArray(d?.data)
+    });
+    const vectors = [...data.data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map((d) => d.embedding);
+    return { vectors, model: `${meta.provider}/${meta.model}`, meta };
+  }
+
+  // Shared failover loop over the role's candidates (in order) and their provider's keys (by number).
+  async dispatch(role, body, { images = 0, candidates = null, endpointOf, isOk }) {
+    const switches = [];
     if (this.keys.length === 0) {
       throw new PoolError("No API keys found. Copy .env.example to .env and add keys, then restart the server.", { status: 503, code: "no_keys", meta: { switches } });
     }
     if (this.usableKeyCount() === 0) {
       throw new PoolError("No provider is configured. Set a model id in config.js for a provider that has keys in .env, then restart the server.", { status: 503, code: "not_configured", meta: { switches } });
     }
+    const all = candidates || this.roles[role] || [];
+    const fitting = all.filter((c) => images <= c.maxImages);
+    if (!all.length) {
+      throw new PoolError(`No model is configured for ${role}. Set config.models.${role} in config.js.`, { status: 503, code: "no_role", meta: { switches } });
+    }
+    if (!fitting.length) {
+      throw new PoolError(`No model configured for ${role} accepts ${images} images in one request. Send fewer images or raise maxImages in config.js.`, { status: 503, code: "no_role", meta: { switches } });
+    }
+    const list = fitting.filter((c) => this.keysOf(c.provider).length > 0);
+    if (!list.length) {
+      throw new PoolError(`No API key is available for the ${role} role (${fitting.map((c) => c.label).join(", ")}). Add a key for one of these providers in .env, then restart the server.`, { status: 503, code: "no_role", meta: { switches } });
+    }
+
+    const skip = new Set();           // "<key label>|<model>" pairs that failed with a server/network error in this request
+    const rejectedModels = new Set(); // candidates whose provider refused the request itself
+    let previous = null;              // { key, model, reason }
+    let rejected = null;
 
     for (;;) {
-      const key = this.pickKey(skip);
-      if (previous && previousReason) {
-        const text = key
-          ? `${this.named(previous)} ${previousReason}, switched to ${this.named(key)}`
-          : `${this.named(previous)} ${previousReason}, no other key available`;
+      const pick = this.pick(list, skip, rejectedModels);
+      if (previous) {
+        const from = this.named(previous.key, previous.model);
+        const text = pick
+          ? `${from} ${previous.reason}, switched to ${this.named(pick.key, pick.cand.model)}`
+          : `${from} ${previous.reason}, no other key available`;
         switches.push(text);
         this.addEvent(text);
       }
-      if (!key && rejected) {
+      if (!pick && rejected) {
         const provider = this.providers[rejected.key.provider].label;
         throw new PoolError(
           `${provider} ${rejected.outcome.reason}. Check the model id and endpoint in config.js.`,
-          { status: 502, code: "request_rejected", meta: this.meta(rejected.key, switches) }
+          { status: 502, code: "request_rejected", meta: this.meta(rejected.key, rejected.cand, switches, role) }
         );
       }
-      if (!key) throw this.unavailableError(switches, skip);
+      if (!pick) throw this.unavailableError(list, skip, switches);
 
-      let outcome = await this.attempt(key, body);
+      const { key, cand } = pick;
+      let outcome = await this.attempt(key, cand, body, endpointOf, isOk);
       if (outcome.kind === "transient") {
         this.logger.log(`[keys] ${key.label}: ${outcome.detail}. Retrying once on the same key.`);
-        outcome = await this.attempt(key, body);
+        outcome = await this.attempt(key, cand, body, endpointOf, isOk);
       }
 
       if (outcome.kind === "ok") {
         const usage = this.recordUsage(key, outcome.data);
-        return { data: outcome.data, meta: { ...this.meta(key, switches), usage } };
+        return { data: outcome.data, meta: { ...this.meta(key, cand, switches, role), usage } };
       }
 
-      previous = key;
+      previous = { key, model: cand.model, reason: outcome.reason };
       if (outcome.kind === "rate") {
-        key.state = "exhausted";
-        key.availableAt = this.now() + outcome.cooldownMs;
-        key.detail = outcome.detail;
-        previousReason = outcome.reason;
-        key.reason = outcome.reason;
+        key.slots.set(cand.model, { availableAt: this.now() + outcome.cooldownMs, reason: outcome.reason, detail: outcome.detail });
       } else if (outcome.kind === "auth") {
         key.state = "invalid";
         key.detail = outcome.detail;
-        previousReason = outcome.reason;
         key.reason = outcome.reason;
       } else if (outcome.kind === "transient") {
-        skip.add(key);
-        previousReason = outcome.reason;
+        skip.add(`${key.label}|${cand.model}`);
       } else {
-        // Other 4xx: the provider rejected the request itself (for example a model without
-        // image input). Other keys of the same provider would get the same answer, so skip
-        // that provider for this request and try the next one.
-        for (const k of this.keys) if (k.provider === key.provider) skip.add(k);
-        rejected = { key, outcome };
-        previousReason = outcome.reason;
+        // Other 4xx: the provider rejected the request itself (for example a model without image
+        // input). Other keys of the same provider would get the same answer for this model, so move on
+        // to the next candidate.
+        rejectedModels.add(cand);
+        rejected = { key, cand, outcome };
       }
     }
+  }
+
+  pick(candidates, skip, rejectedModels) {
+    for (const cand of candidates) {
+      if (rejectedModels.has(cand)) continue;
+      for (const key of this.keysOf(cand.provider)) {
+        if (this.isUsable(key, cand.model) && !skip.has(`${key.label}|${cand.model}`)) return { key, cand };
+      }
+    }
+    return null;
   }
 
   // Adds the token counts the provider reported for one successful request to the key's totals.
@@ -279,48 +369,53 @@ export class KeyPool {
     return { promptTokens: prompt, completionTokens: completion, totalTokens: total };
   }
 
-  meta(key, switches) {
+  meta(key, cand, switches, role) {
     return {
       provider: key.provider,
       providerLabel: this.providers[key.provider].label,
       keyNumber: key.number,
       keyLabel: key.label,
-      model: this.config.providers[key.provider]?.model ?? null,
+      model: cand.model,
+      role,
       switches: [...switches]
     };
   }
 
-  unavailableError(switches, skip) {
-    const configured = this.keys.filter((k) => this.providers[k.provider]?.configured);
-    const waiting = configured.filter((k) => k.state === "exhausted").sort((a, b) => a.availableAt - b.availableAt);
-    const failedNow = configured.filter((k) => skip.has(k));
+  unavailableError(candidates, skip, switches) {
+    const pairs = [];
+    for (const c of candidates) for (const k of this.keysOf(c.provider)) pairs.push({ k, c });
+    const waiting = pairs
+      .map(({ k, c }) => ({ k, c, s: this.slot(k, c.model) }))
+      .filter((x) => x.k.state !== "invalid" && x.s)
+      .sort((a, b) => a.s.availableAt - b.s.availableAt);
+    const failedNow = pairs.filter(({ k, c }) => skip.has(`${k.label}|${c.model}`));
     let message;
     if (failedNow.length > 0) {
       // These keys are not marked as unavailable; the next request tries them again.
       message = "Every available API key failed with a server or network error. Check the connection and send again.";
     } else if (waiting.length > 0) {
       const first = waiting[0];
-      const when = new Date(first.availableAt).toISOString().slice(11, 16);
-      message = `All API keys are rate-limited or invalid. The earliest one, ${first.label}, becomes available at ${when} UTC (in ${formatDuration(first.availableAt - this.now())}). Why it stopped: ${first.reason || first.detail}.`;
+      const when = new Date(first.s.availableAt).toISOString().slice(11, 16);
+      message = `All API keys are rate-limited or invalid. The earliest one, ${first.k.label} for ${first.c.model}, becomes available at ${when} UTC (in ${formatDuration(first.s.availableAt - this.now())}). Why it stopped: ${first.s.reason || first.s.detail}.`;
     } else {
       message = "All API keys are invalid. Check the keys in .env and restart the server.";
     }
     return new PoolError(message, { status: 503, code: "keys_unavailable", meta: { switches: [...switches] } });
   }
 
-  async attempt(key, body) {
+  async attempt(key, cand, body, endpointOf, isOk) {
     const p = this.config.providers[key.provider];
     const timeoutMs = (this.config.requestTimeoutSeconds || 90) * 1000;
     let res;
     try {
-      res = await this.fetch(p.endpoint, {
+      res = await this.fetch(endpointOf(p), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${key.secret}`,
           ...(p.extraHeaders || {})
         },
-        body: JSON.stringify({ ...body, ...(p.extraBody || {}), model: p.model }),
+        body: JSON.stringify({ ...body, ...cand.extraBody, model: cand.model }),
         signal: AbortSignal.timeout(timeoutMs)
       });
     } catch (err) {
@@ -343,7 +438,7 @@ export class KeyPool {
         return { kind: "transient", detail: "response was not JSON", reason: explainFailure("transient", 0, "response was not JSON") };
       }
       // Some providers report errors inside a 200 response.
-      if (data && data.error && !Array.isArray(data.choices)) {
+      if (data && data.error && !isOk(data)) {
         const code = Number(data.error.code);
         const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
         return this.classify(status, JSON.stringify(data.error), res.headers, key);
@@ -396,9 +491,13 @@ export class KeyPool {
   }
 
   status() {
-    this.refresh();
     const t = this.now();
-    const active = this.pickKey();
+    // "active": the key the next tutor request would use.
+    let active = null;
+    for (const c of this.roles.tutor || []) {
+      active = this.keysOf(c.provider).find((k) => this.isUsable(k, c.model)) || null;
+      if (active) break;
+    }
     const notices = [];
     if (this.keys.length === 0) {
       notices.push("No API keys found. Copy .env.example to .env and add keys.");
@@ -421,20 +520,29 @@ export class KeyPool {
         issue: p.issue,
         keyCount: this.keys.filter((k) => k.provider === p.id).length
       })),
+      roles: Object.fromEntries(Object.entries(this.roles).map(([role, list]) => [role, list.map((c) => c.label)])),
       keys: this.keys.map((k) => {
         const configured = this.providers[k.provider]?.configured;
+        const model = configured ? this.config.providers[k.provider].model : null;
+        const own = model ? this.slot(k, model) : null;
         let state = k.state;
         if (!configured) state = "not configured";
         else if (k === active) state = "active";
+        else if (k.state === "ready" && own) state = "exhausted";
+        const limited = [...k.slots.keys()]
+          .map((m) => ({ model: m, s: this.slot(k, m) }))
+          .filter((x) => x.s)
+          .map(({ model: m, s }) => ({ model: m, remainingSeconds: Math.max(0, Math.ceil((s.availableAt - t) / 1000)), reason: s.reason }));
         return {
           label: k.label,
           provider: k.provider,
           providerLabel: this.providers[k.provider].label,
           number: k.number,
-          model: configured ? this.config.providers[k.provider].model : null,
+          model,
           state,
-          availableAt: k.state === "exhausted" ? k.availableAt : null,
-          remainingSeconds: k.state === "exhausted" ? Math.max(0, Math.ceil((k.availableAt - t) / 1000)) : null,
+          availableAt: own ? own.availableAt : null,
+          remainingSeconds: own ? Math.max(0, Math.ceil((own.availableAt - t) / 1000)) : null,
+          limited,
           usage: { ...k.usage }
         };
       }),

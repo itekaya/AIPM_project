@@ -152,7 +152,7 @@ test("all keys exhausted returns an error naming the earliest available key", as
     assert.equal(err.code, "keys_unavailable");
     assert.equal(err.status, 503);
     assert.match(err.message, /All API keys are rate-limited or invalid/);
-    assert.match(err.message, /Groq key 1, becomes available at 12:00 UTC \(in 20 s\)/);
+    assert.match(err.message, /Groq key 1 for test-model-groq, becomes available at 12:00 UTC \(in 20 s\)/);
     return true;
   });
   // A following request fails immediately without calling the provider.
