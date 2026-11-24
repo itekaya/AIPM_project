@@ -66,6 +66,7 @@ public/
   styles.css         All styling
 test/                keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi tests (node --test); helpers.js (makeStorage, mockFetch, startApp)
 IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
+spike/handwriting/   Phase S throwaway spike (not part of the app; scripts, README, FINDINGS.md)
 plan/                Decision-complete specs: architecture.md (shared target architecture) + phase-<X>.md per phase
 ```
 

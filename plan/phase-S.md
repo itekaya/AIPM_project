@@ -94,4 +94,6 @@ Small unit tests in `test/spike.test.js` are **not** required (throwaway). Excep
 **CLEAR** after this phase. Phase 2A is unrelated (ingestion).
 
 ## Deviations
-(none yet)
+- `metrics.js --selftest` also covers `segment.js` (imported lazily). `run.js` weights CER/IoU by truth steps (sums kept in `score`). Approach C line batches default to 3 (`--batch`); a failed batch is scored as unreadable (`?`) instead of aborting.
+- `run.js` imports `loadEnvFile`/`envFromProcess` from `server.js` (spike only).
+- The real-sample run and decision are left to the user.
