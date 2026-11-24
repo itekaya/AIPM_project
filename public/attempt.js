@@ -20,7 +20,20 @@ export async function renderAttempt(root, attemptId, go) {
   try {
     data = await api(`/api/attempts/${attemptId}`);
   } catch (e) {
-    root.replaceChildren(h("div", { class: "view-inner" }, h("p", { class: "view-error" }, e.message), h("a", { class: "btn", href: "#/" }, S.courses)));
+    const makeCards = async (btn) => {
+    try {
+      btn.disabled = true;
+      await api(`/api/courses/${attempt.courseId}/cards/generate`, { method: "POST", body: { fromMistakes: true } });
+      btn.textContent = S.cardsQueued;
+    } catch (e) {
+      btn.disabled = false;
+      errorEl.textContent = e.message;
+      errorEl.hidden = false;
+    }
+  };
+  const cardsBtn = h("button", { type: "button", class: "btn", onclick: () => makeCards(cardsBtn) }, S.makeCardsMistakesFromAttempt);
+
+  root.replaceChildren(h("div", { class: "view-inner" }, h("p", { class: "view-error" }, e.message), h("a", { class: "btn", href: "#/" }, S.courses)));
     return;
   }
   const { attempt, answers, byTopic } = data;
@@ -47,6 +60,7 @@ export async function renderAttempt(root, attemptId, go) {
       ? h("p", { class: "score-line" }, S.scoreBanner(attempt.score, attempt.maxScore))
       : h("p", { class: "view-note" }, attempt.status === "failed" ? S.gradingFailed : S.grading(0, 0)),
     errorEl,
+    attempt.status === "graded" ? cardsBtn : null,
     h("h2", {}, S.byQuestion),
     h("ul", { class: "result-list" }, answers.map((a) => h("li", {},
       h("strong", {}, `${a.label} · ${a.topicName}: `), `${a.awarded ?? "–"} / ${a.points}`,

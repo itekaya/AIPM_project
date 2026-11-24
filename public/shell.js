@@ -6,6 +6,7 @@ import { renderMaterials } from "./materials.js";
 import { renderCourseMap, renderSearch } from "./courseMap.js";
 import { renderExamsPanel, renderExam } from "./exams.js";
 import { renderAttempt } from "./attempt.js";
+import { renderCardsPanel } from "./cardsPanel.js";
 
 const LAST_PAGE_KEY = "tutor-last-page";
 
@@ -210,8 +211,10 @@ export function startShell({ openPage, leavePage }) {
 async function renderCourses(root, go) {
   root.replaceChildren(h("p", { class: "view-note" }, "…"));
   let courses;
+  let due = new Map();
   try {
     ({ courses } = await api("/api/courses"));
+    due = new Map((await api("/api/review/summary").catch(() => ({ courses: [] }))).courses.map((c) => [c.courseId, c.due + c.newAvailable]));
   } catch (err) {
     root.replaceChildren(h("p", { class: "view-error" }, err.message));
     return;
@@ -251,7 +254,7 @@ async function renderCourses(root, go) {
     const card = h("li", { class: "card" });
     const body = h("a", { class: "card-body", href: `#/c/${c.id}` },
       h("span", { class: "card-title" }, c.title),
-      h("span", { class: "card-sub" }, S.counts(c.notebookCount, c.pageCount), " · ", S.updated(ago(c.updatedAt))));
+      h("span", { class: "card-sub" }, S.counts(c.notebookCount, c.pageCount), " · ", S.updated(ago(c.updatedAt)), due.get(c.id) ? ` · ${S.toReviewToday(due.get(c.id))}` : ""));
     const menu = moreMenu({
       confirmText: S.confirmDeleteCourse(c.title),
       onDelete: async () => {
@@ -409,6 +412,7 @@ async function renderCourse(root, courseId, go) {
       renderMaterials(courseId),
       renderCourseMap(courseId),
       renderExamsPanel(courseId),
+      renderCardsPanel(courseId),
       renderSearch(courseId),
       formSlot,
       errorEl,

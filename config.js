@@ -30,6 +30,7 @@ export default {
   },
   exams: { solves: 3, maxRegenerations: 2, duplicateJaccard: 0.6, duplicateCosine: 0.92 },   // mock exam generation and checking
   tutor: { contextChars: 9000, maxSources: 8 },   // course excerpts given to the tutor per message
+  cards: { newPerDay: 20, retention: 0.9, maxIntervalDays: 365, perTopic: 8 },   // flashcards: new cards per day, FSRS target retention, cards per topic
   jobs: { concurrency: 2, maxAttempts: 3 },   // background jobs: tasks in flight at once, attempts per task
   // Course file ingestion (Phase 2A). batchPages = pages per vision request (capped by the model's maxImages);
   // pages with a good text layer and no figures skip the vision model when textOnlyFastPath is on.

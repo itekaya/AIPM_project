@@ -4,6 +4,9 @@ One module per prompt in this folder (`prompts/<id>.js`, default export). See `p
 
 | id | version | role | feature | used by |
 |---|---|---|---|---|
+| cards_generate | 1 | reasoning | cards | lib/cardsJob.js (topics stage) |
+| cards_from_mistakes | 1 | reasoning | cards | lib/cardsJob.js (mistakes stage) |
+| train_grade | 1 | fast | train_grade | routes/cards.js (POST /api/train/grade) |
 | explain_analyze | 1 | reasoning | explain | lib/explain.js |
 | explain_classmate | 1 | tutor | explain | lib/explain.js |
 | explain_leak_check | 1 | fast | explain | lib/explain.js |

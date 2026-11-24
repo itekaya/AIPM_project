@@ -24,6 +24,8 @@ import { examsRouter } from "./routes/exams.js";
 import { createExamHandler } from "./lib/exams/job.js";
 import { createGradeHandler } from "./lib/exams/grade.js";
 import { explainRouter } from "./routes/explain.js";
+import { cardsRouter } from "./routes/cards.js";
+import { createCardsHandler } from "./lib/cardsJob.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -102,6 +104,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   runner.register("consolidate_course", createConsolidateHandler());
   runner.register("exam_generate", createExamHandler({ config }));
   runner.register("exam_grade", createGradeHandler({ maxAttempts: config.jobs?.maxAttempts }));
+  runner.register("cards_generate", createCardsHandler({ config }));
   const app = express();
   app.disable("x-powered-by");
   // Behind a host's proxy (Render), the client IP comes from X-Forwarded-For.
@@ -154,11 +157,12 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   });
 
   // Storage API: courses, notebooks, pages (behind the access code), blobs and /files.
-  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain"], requireCode);
+  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain", "/api/review", "/api/cards", "/api/train"], requireCode);
   app.use(jobsRouter({ runner }));
   app.use(documentsRouter({ storage, runner, config, findSoffice: ingestDeps.convert?.findSoffice }));
   app.use(slidesRouter({ storage }));
   app.use(examsRouter({ storage, runner }));
+  app.use(cardsRouter({ storage, runner, llm, config }));
   app.use(explainRouter({ storage, llm, pool, logger, config }));
   app.use(knowledgeRouter({ storage, llm, pool, runner, logger }));
   app.use(coursesRouter({ storage }));
