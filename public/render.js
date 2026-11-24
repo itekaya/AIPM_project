@@ -1,6 +1,7 @@
 // Drawing primitives: paper, strokes, images, tutor output (text, diagrams, typed notes)
 // and the image crops sent to the server.
 import { compileFormula } from "./mathexpr.js";
+import { latexToPlain } from "./latex.js";
 
 export const COLORS = {
   paper: "#ffffff",
@@ -1051,6 +1052,34 @@ function partialPoints(op, len) {
     break;
   }
   return out;
+}
+
+// Printed (not handwritten) blocks on a light card: used for exam questions and the exam header.
+// blocks: [{ text, weight?, indent?, gap? }]. LaTeX becomes plain text; ^ and _ are drawn raised and lowered by the text ops.
+export function layoutPrinted(ctx, blocks, width) {
+  const pad = 16;
+  const size = 17;
+  const lineHeight = 25;
+  const ops = [];
+  let y = pad;
+  for (const b of blocks) {
+    const indent = b.indent || 0;
+    const r = textOps(ctx, latexToPlain(b.text), { x: pad + indent, y, size, lineHeight, color: "#222228", weight: b.weight || 400, maxWidth: width - 2 * pad - indent, font: "ui" });
+    ops.push(...r.ops);
+    y += r.h + (b.gap ?? 8);
+  }
+  const h = Math.ceil(y + pad - 8);
+  return { w: width, h, ops: [{ t: "card", x: 0, y: 0, w: width, h, r: 12, color: "#f4f4f5" }, ...ops] };
+}
+
+// An exam question: bold label with its points, the statement, then each sub-question with its points.
+export function layoutQuestion(ctx, { label, points, statementMd, subparts }, width) {
+  const pts = (n) => `${n} pt${n === 1 ? "" : "s"}`;
+  return layoutPrinted(ctx, [
+    { text: `${label} (${pts(points)})`, weight: 700 },
+    { text: statementMd },
+    ...subparts.map((p) => ({ text: `${p.label} ${p.statementMd} (${pts(p.points)})`, indent: 14 }))
+  ], width);
 }
 
 // A message the student typed: plain text on a soft rounded card.

@@ -4,6 +4,8 @@ One module per prompt in this folder (`prompts/<id>.js`, default export). See `p
 
 | id | version | role | feature | used by |
 |---|---|---|---|---|
+| exam_read | 1 | tutor | exam_grade | lib/exams/grade.js |
+| exam_grade | 1 | reasoning | exam_grade | lib/exams/grade.js |
 | exam_profile | 1 | reasoning | exam_profile | lib/exams/profile.js |
 | exam_generate | 1 | reasoning | exam_generate | lib/exams/generate.js |
 | exam_solve | 1 | reasoning | exam_verify | lib/exams/verify.js |

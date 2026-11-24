@@ -52,6 +52,7 @@ export function renderCourseMap(courseId) {
   let timer = null;
   let titles = new Map();
   let lastShownVersion = null;
+  let mastery = new Map();
 
   async function refresh() {
     clearTimeout(timer);
@@ -69,8 +70,10 @@ export function renderCourseMap(courseId) {
       const { documents } = await api(`/api/courses/${courseId}/documents`);
       titles = new Map(documents.map((d) => [d.id, d.title || d.filename]));
       const m = await api(`/api/courses/${courseId}/map`);
-      if (lastShownVersion !== m.version) {
-        lastShownVersion = m.version;
+      mastery = new Map((await api(`/api/courses/${courseId}/mastery`).catch(() => ({ topics: [] }))).topics.map((t) => [t.topicId, t.score]));
+      const stamp = `${m.version}|${[...mastery].join(",")}`;
+      if (lastShownVersion !== stamp) {
+        lastShownVersion = stamp;
         draw(m.map);
       }
     } catch (e) {
@@ -89,13 +92,16 @@ export function renderCourseMap(courseId) {
     const top = sorted[0]?.weight || 1;
     const topics = sorted.map((t) => h("li", { class: "topic" },
       h("div", { class: "topic-head" },
+        mastery.has(t.id) ? h("span", { class: `mastery-dot ${mastery.get(t.id) < 0.4 ? "low" : mastery.get(t.id) < 0.7 ? "mid" : "high"}`, title: `${Math.round(mastery.get(t.id) * 100)}%` }) : null,
         h("strong", {}, t.name),
         h("span", { class: "weight", title: S.topicWeight }, h("span", { class: "weight-bar", style: `width:${Math.max(3, Math.round((t.weight / top) * 100))}%` })),
         h("span", { class: "weight-pct" }, `${Math.round(t.weight * 100)}%`)),
       t.summary ? h("p", {}, t.summary) : null,
       t.prerequisites.length ? h("p", { class: "card-sub" }, S.prerequisites, ": ", t.prerequisites.map((p) => names.get(p)).filter(Boolean).join(", ")) : null,
       t.docs.length ? h("p", { class: "topic-lectures" }, t.docs.map((d) => h("button", { type: "button", class: "btn small", onclick: () => showLecture(courseId, d) }, titles.get(d) || S.lecture))) : null));
+    const weak = sorted.filter((t) => mastery.has(t.id) && mastery.get(t.id) < 0.6).sort((a, b) => mastery.get(a.id) - mastery.get(b.id));
     content.replaceChildren(
+      weak.length ? h("p", { class: "weak-line" }, h("strong", {}, S.weakTopics, ": "), weak.map((t) => t.name).join(", ")) : null,
       h("ul", { class: "topics" }, topics),
       map.glossary.length ? h("details", {}, h("summary", {}, S.glossary(map.glossary.length)),
         h("dl", {}, map.glossary.flatMap((g) => [h("dt", {}, g.term), h("dd", {}, g.definition)]))) : null,

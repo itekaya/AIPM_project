@@ -3,6 +3,8 @@ import express from "express";
 import { getCourse } from "../lib/courses.js";
 import { getCourseMap } from "../lib/knowledge/courseMap.js";
 import * as repo from "../lib/exams/repo.js";
+import * as attempts from "../lib/exams/attempts.js";
+import { listMastery } from "../lib/mastery.js";
 
 const PRESETS = ["full", "topic", "quiz"];
 const DIFFICULTIES = ["easier", "exam", "harder"];
@@ -10,7 +12,9 @@ const DIFFICULTIES = ["easier", "exam", "harder"];
 export function examsRouter({ storage, runner }) {
   const { db } = storage;
   const r = express.Router();
-  r.use(express.json({ limit: "50kb" }));
+  // Answer submissions carry handwriting images and have their own, larger limit.
+  const small = express.json({ limit: "50kb" });
+  r.use((req, res, next) => (/\/attempts\/[^/]+\/submit$/.test(req.path) ? next() : small(req, res, next)));
 
   const bad = (res, error, status = 400) => res.status(status).json({ error });
   const notFound = (res, what) => bad(res, `${what} not found. Reload the course and try again.`, 404);
@@ -64,6 +68,45 @@ export function examsRouter({ storage, runner }) {
     if (exam.jobId) runner.cancel(exam.jobId);
     repo.deleteExam(db, exam.id);
     res.json({ ok: true });
+  });
+
+  r.post("/api/exams/:id/attempts", (req, res) => {
+    const out = attempts.createAttempt({ storage }, req.params.id, { timed: Boolean(req.body?.timed) });
+    if (out.notFound) return notFound(res, "Exam");
+    if (out.error) return bad(res, out.error, 409);
+    res.status(201).json(out);
+  });
+
+  r.get("/api/exams/:id/attempts", (req, res) => {
+    if (!repo.getExamRow(db, req.params.id)) return notFound(res, "Exam");
+    res.json({ attempts: attempts.listAttempts(db, req.params.id) });
+  });
+
+  r.post("/api/attempts/:id/submit", express.json({ limit: "40mb" }), (req, res) => {
+    const out = attempts.submitAttempt({ storage, runner }, req.params.id, req.body?.answers);
+    if (out.notFound) return notFound(res, "Attempt");
+    if (out.conflict) return bad(res, "This exam was already submitted.", 409);
+    if (out.error) return bad(res, out.error);
+    res.status(202).json({ jobId: out.jobId });
+  });
+
+  r.post("/api/attempts/:id/retry", (req, res) => {
+    const out = attempts.retryAttempt({ storage, runner }, req.params.id);
+    if (out.notFound) return notFound(res, "Attempt");
+    if (out.conflict) return bad(res, "This attempt is not waiting for a retry.", 409);
+    res.status(202).json({ jobId: out.jobId });
+  });
+
+  r.get("/api/attempts/:id", (req, res) => {
+    const out = attempts.getAttempt(db, req.params.id, { runner });
+    if (!out) return notFound(res, "Attempt");
+    const job = out.attempt.jobId ? runner.status(out.attempt.jobId) : null;
+    res.json({ ...out, job: job && { status: job.status, done: job.done, failed: job.failed, total: job.total } });
+  });
+
+  r.get("/api/courses/:id/mastery", (req, res) => {
+    if (!getCourse(db, req.params.id)) return notFound(res, "Course");
+    res.json({ topics: listMastery(db, req.params.id) });
   });
 
   return r;

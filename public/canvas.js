@@ -43,6 +43,7 @@ export class Board {
     this.hoverImage = null;
     this.eraserPos = null;
     this.waitingAt = null;
+    this.zones = [];        // exam answer zones { y0, y1 }, drawn as faint dashed rectangles
     this.nextId = 1;
     this.docHeight = 0;
     this.frame = 0;
@@ -131,6 +132,16 @@ export class Board {
     R.drawPaper(ctx, top, this.viewWidth, this.viewHeight);
     if (this.isEmpty() && !this.waitingAt) R.drawEmptyHint(ctx, this.viewWidth, this.viewHeight);
     ctx.translate(0, -top);
+
+    for (const z of this.zones) {
+      if (z.y1 < top || z.y0 > top + this.viewHeight) continue;
+      ctx.save();
+      ctx.setLineDash([8, 6]);
+      ctx.strokeStyle = "rgba(60, 70, 120, 0.35)";
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(48, z.y0, this.docWidth - 96, z.y1 - z.y0);
+      ctx.restore();
+    }
 
     for (const im of this.images) {
       if (!im.img.complete) continue;   // still loading from the server
@@ -482,7 +493,9 @@ export class Board {
       this.onMessage(S.nothingToUndo);
       return;
     }
-    if (a.type === "stroke") {
+    if (a.type === "shift") {
+      this.applyShift(a.y + a.dy, -a.dy);
+    } else if (a.type === "stroke") {
       this.strokes = this.strokes.filter((s) => s !== a.stroke);
       if (this.selection?.stroke === a.stroke) {
         this.selection = null;
@@ -521,7 +534,7 @@ export class Board {
   }
 
   clear() {
-    if (this.isEmpty()) return;
+    if (this.isEmpty() || this.locked) return;
     this.undoStack.push({
       type: "clear",
       snapshot: { images: this.images, strokes: this.strokes, tutorItems: this.tutorItems, selection: this.selection }
@@ -566,6 +579,47 @@ export class Board {
     this.scrollIntoView({ x, y: y - 30, w, h: h + 30 });
     this.requestRender();
     if (this.uploadImage) this.storeImage(item, blob);
+  }
+
+  // ---------- exam pages ----------
+
+  // Adds a block that was laid out beforehand (a printed exam question): no placement, no animation.
+  addFixedItem({ kind, x, y, w, h, ops, content }) {
+    const item = { id: this.nextId++, author: "tutor", kind, x, y, w, h, ops, content };
+    this.tutorItems.push(item);
+    this.ensureHeight(y + h);
+    this.requestRender();
+    return item;
+  }
+
+  applyShift(y, dy) {
+    const moved = (top) => top >= y;
+    for (const it of this.tutorItems) if (moved(it.y)) it.y += dy;
+    for (const im of this.images) if (moved(im.y)) im.y += dy;
+    for (const s of this.strokes) {
+      if (!moved(R.strokeBounds(s).y)) continue;
+      for (const p of s.points) p.y += dy;
+      delete s._bounds;
+    }
+    this.ensureHeight(this.contentBottom());
+  }
+
+  // Moves everything whose top is at or below y down by dy (one undo step). Used by "More space".
+  shiftBelow(y, dy) {
+    this.applyShift(y, dy);
+    this.undoStack.push({ type: "shift", y, dy });
+    this.requestRender();
+    this.onChange();
+  }
+
+  // Pen strokes whose vertical center lies in the band.
+  strokesInBand(y0, y1) {
+    return this.strokes.filter((s) => {
+      if (s.tool !== "pen") return false;
+      const b = R.strokeBounds(s);
+      const c = b.y + b.h / 2;
+      return c >= y0 && c < y1;
+    });
   }
 
   // Adds an image that is already stored on the server (a course slide). Same placement and undo as a paste.

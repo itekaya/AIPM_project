@@ -156,4 +156,9 @@ Validate: one entry per marking-scheme criterion (match by part + order); `award
 **CLEAR** after this phase. Phase 5 is a new tutor mode.
 
 ## Deviations
-(none yet)
+- `validatePageDoc(doc, storage, { kind })` takes the kind as a third argument (the second stays `storage`); the PUT route looks the page's kind up.
+- A newly created "Exams" notebook comes with one empty page, which is reused for the first attempt instead of leaving an empty page behind.
+- Result cards are placed in the top-right corner of each answer zone (no extra space is opened under the zone).
+- `createGradeHandler({ maxAttempts })` receives the retry limit from config because the job context does not expose it; an answer is marked `failed` only after its last attempt.
+- A grading job where every answer failed is failed by the job runner without calling `finish`; `getAttempt` notices the failed job and reports the attempt as `failed`.
+- The exam page frontend (layout, zones, timer, results cards) is verified only by syntax checks and the server tests; it needs manual testing.

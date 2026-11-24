@@ -83,7 +83,8 @@ export function coursesRouter({ storage }) {
       pageTitle = title(res, req.body.title, { allowEmpty: true });
       if (pageTitle === null) return;
     }
-    const checked = repo.validatePageDoc(doc, storage);
+    const kind = db.prepare("SELECT kind FROM pages WHERE id = ?").get(req.params.id)?.kind || "free";
+    const checked = repo.validatePageDoc(doc, storage, { kind });
     if (!checked.ok) return bad(res, checked.error);
     const out = repo.savePage(db, req.params.id, { rev, doc: checked.value, title: pageTitle });
     if (out.notFound) return notFound(res, "Page");

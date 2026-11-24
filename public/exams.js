@@ -48,7 +48,8 @@ export function renderExamsPanel(courseId) {
         topicSelect.replaceChildren(...topics.map((t) => h("option", { value: t.id }, t.name)));
       }
       const { exams } = await api(`/api/courses/${courseId}/exams`);
-      list.replaceChildren(...exams.map(row));
+      const withAttempts = await Promise.all(exams.map(async (e) => ({ ...e, last: e.status === "ready" ? (await api(`/api/exams/${e.id}/attempts`).catch(() => ({ attempts: [] }))).attempts.find((a) => a.status === "graded") : null })));
+      list.replaceChildren(...withAttempts.map(row));
       if (exams.some((e) => e.status === "generating")) timer = setTimeout(refresh, POLL_MS);
     } catch (e) {
       showError(e);
@@ -70,7 +71,8 @@ export function renderExamsPanel(courseId) {
       : e.status === "failed" ? S.examFailed : S.examSummary(e.questionCount, e.totalPoints, e.minutes);
     return h("li", { class: `exam-row ${e.status}` },
       e.status === "ready" ? h("a", { href: `#/e/${e.id}`, class: "exam-title" }, e.title) : h("span", { class: "exam-title" }, e.title),
-      h("span", { class: "doc-status" }, status), del);
+      h("span", { class: "doc-status" }, status),
+      e.last ? h("a", { href: `#/a/${e.last.id}`, class: "doc-status" }, S.attemptScore(e.last.score, e.last.maxScore)) : null, del);
   }
 
   const preset = h("select", { "aria-label": S.examPreset, onchange: () => { topicSelect.hidden = preset.value !== "topic"; } },
@@ -108,6 +110,23 @@ export function renderExamsPanel(courseId) {
   return root;
 }
 
+// "Take this exam": asks whether it is timed, then opens the exam page.
+function takeButton(exam) {
+  const slot = h("span", {});
+  const start = async (timed) => {
+    try {
+      const { pageId } = await api(`/api/exams/${exam.id}/attempts`, { method: "POST", body: { timed } });
+      location.hash = `#/p/${pageId}`;
+    } catch (e) {
+      slot.replaceChildren(h("span", { class: "view-error" }, e.message));
+    }
+  };
+  const ask = () => slot.replaceChildren(S.timedQuestion, " ", h("button", { type: "button", class: "btn", onclick: () => start(true) }, S.timed), h("button", { type: "button", class: "btn", onclick: () => start(false) }, S.untimed));
+  if (exam.status !== "ready") return slot;
+  slot.append(h("button", { type: "button", class: "btn primary", onclick: ask }, S.takeExam));
+  return slot;
+}
+
 // The exam preview view.
 export async function renderExam(root, examId) {
   root.replaceChildren(h("p", { class: "view-note" }, "…"));
@@ -131,7 +150,7 @@ export async function renderExam(root, examId) {
         h("h3", {}, S.finalAnswers), h("ul", {}, (q.finalAnswers || []).map((a) => h("li", {}, `${a.part} ${a.answer}`))),
         h("h3", {}, S.markingScheme), h("ul", {}, (q.markingScheme || []).map((m) => h("li", {}, `${m.part} ${m.criterion} (${S.points(m.points)})`)))) : null));
     root.replaceChildren(h("div", { class: "view-inner exam-view" },
-      h("header", { class: "view-head" }, h("a", { class: "btn", href: `#/c/${exam.courseId}` }, "← ", S.course), h("h1", {}, exam.title), toggle),
+      h("header", { class: "view-head" }, h("a", { class: "btn", href: `#/c/${exam.courseId}` }, "← ", S.course), h("h1", {}, exam.title), toggle, takeButton(exam)),
       h("p", { class: "card-sub" }, S.examSummary(exam.questions.length, exam.totalPoints, exam.minutes)),
       exam.instructions ? h("p", { class: "exam-instructions" }, exam.instructions) : null,
       exam.notes?.length ? h("p", { class: "view-note" }, S.droppedNote(exam.notes.length)) : null,

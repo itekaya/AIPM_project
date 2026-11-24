@@ -103,6 +103,30 @@ export const S = {
   repaired: "repaired and verified ✓",
   droppedNote: (n) => `${n} question${n === 1 ? " was" : "s were"} left out because they could not be verified.`,
 
+  // taking and grading exams (Phase 4B)
+  examTutorOff: "The tutor is off during the exam.",
+  moreSpace: "More space",
+  submitExam: "Submit exam",
+  submitAnyway: (n) => `${n} question${n === 1 ? " has" : "s have"} no answer. Submit anyway?`,
+  timeLeft: (t) => `Time left: ${t}`,
+  timeUp: "Time is up. Submit when you're ready.",
+  grading: (d, t) => `Grading… ${d}/${t}`,
+  gradingFailed: "Grading failed. Check the API keys and press Retry.",
+  scoreBanner: (s, m) => `Score ${s} / ${m}.`,
+  seeResults: "See results",
+  readAs: "Read as",
+  criteria: "Marking criteria",
+  takeExam: "Take this exam",
+  timedQuestion: "Timed?",
+  timed: "Timed",
+  untimed: "Not timed",
+  byQuestion: "By question",
+  byTopic: "By topic",
+  weakTopics: "Weak topics",
+  practiceTopic: "Practice this topic",
+  openExamPage: "Open the exam page",
+  attemptScore: (s, m) => `Last attempt: ${s}/${m}`,
+
   // empty states
   noCourses: "No courses yet. Create one to start.",
 

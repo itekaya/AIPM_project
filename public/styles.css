@@ -1447,3 +1447,85 @@ svg {
   text-align: center;
   margin: 6px 0;
 }
+
+/* ---------- taking and grading exams (Phase 4B) ---------- */
+.exam-banner {
+  position: fixed;
+  top: 76px;
+  right: 16px;
+  z-index: 25;
+  padding: 6px 14px;
+  background: var(--glass);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: var(--shadow-sm);
+  font-size: 14px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.exam-banner[hidden] {
+  display: none;
+}
+.result-card {
+  width: 310px;
+  padding: 8px 12px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+  font-size: 13px;
+}
+.result-card p {
+  margin: 4px 0;
+}
+.result-card pre {
+  white-space: pre-wrap;
+  margin: 4px 0;
+  font-size: 12px;
+}
+.result-list {
+  list-style: none;
+  padding: 0;
+}
+.result-list li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.topic-bars {
+  list-style: none;
+  padding: 0;
+}
+.topic-bars li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+.topic-bars .weight {
+  flex: 0 0 200px;
+}
+.score-line {
+  font-size: 22px;
+  font-weight: 600;
+}
+.mastery-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.mastery-dot.low {
+  background: var(--danger);
+}
+.mastery-dot.mid {
+  background: #e08a1e;
+}
+.mastery-dot.high {
+  background: var(--ok);
+}
+.weak-line {
+  font-size: 14px;
+}

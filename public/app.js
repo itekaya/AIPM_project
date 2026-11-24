@@ -11,6 +11,7 @@ import { createPageView } from "./pageController.js";
 import { createSourceChips } from "./sourceChips.js";
 import { createSlideViewer } from "./slideViewer.js";
 import { createSlidePicker } from "./slidePicker.js";
+import { createExamPage } from "./examPage.js";
 
 const $ = (sel) => document.querySelector(sel);
 const toastEl = $("#toast");
@@ -23,7 +24,7 @@ const inkChip = $("#ink-chip");
 const toolButtons = [...document.querySelectorAll("[data-tool]")];
 
 // lastItem: the most recent block on the page. The conversation itself lives in the database (per notebook).
-const state = { lastItem: null, waiting: false, token: 0, cancel: null, startupNoticeShown: false };
+const state = { examLocked: false, lastItem: null, waiting: false, token: 0, cancel: null, startupNoticeShown: false };
 let sourceChips = null;   // created further down; Board renders before that
 const SEND_ICON = sendBtn.innerHTML;
 const STOP_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>';
@@ -50,7 +51,7 @@ function updateComposer() {
     sendBtn.innerHTML = busy ? STOP_ICON : SEND_ICON;
     sendBtn.setAttribute("aria-label", busy ? "Stop" : "Send");
   }
-  sendBtn.disabled = !busy && !promptEl.value.trim() && !hasRegion && !hasInk;
+  sendBtn.disabled = state.examLocked || (!busy && !promptEl.value.trim() && !hasRegion && !hasInk);
 }
 
 // Stops the tutor: cancels a pending answer (the message goes back into the box), or stops the
@@ -190,11 +191,12 @@ document.fonts?.ready.then(() => board.requestRender());
 // Page loading and autosave. History (the tutor conversation) is stored inside the page document.
 const pageView = createPageView({
   board,
-  getExtra: () => ({}),
+  getExtra: () => examPage.getExtra(),
   onMessage: (t) => showMessage(t),
   onPageLoaded(doc, page) {
     state.lastItem = null;
     slidePicker.reset();
+    examPage.open(doc, page);
     setMode(page?.mode === "explain" ? "explain" : "ask");
     state.token++; // an answer still pending for the previous page is dropped
     if (state.waiting) setWaiting(false);
@@ -219,6 +221,23 @@ sourceChips = createSourceChips({
   tooltip: S.openSlide,
   onOpen: (src) => slideViewer.open({ documentId: src.documentId, page: src.page || 1 })
 });
+const examPage = createExamPage({
+  board,
+  overlayEl: $("#overlay"),
+  bannerEl: $("#exam-banner"),
+  markDirty: () => pageView.markDirty(),
+  showMessage,
+  onLock(locked) {
+    state.examLocked = locked;
+    promptEl.disabled = locked;
+    promptEl.placeholder = locked ? S.examTutorOff : S.composerPlaceholder;
+    updateComposer();
+  },
+  onExamPage(isExam) {
+    $(".mode-switch").hidden = isExam;
+    $("#clear").hidden = isExam;
+  }
+});
 $("#slides-btn").addEventListener("click", () => slidePicker.toggle());
 $("#slide-picker-close").addEventListener("click", () => slidePicker.toggle());
 
@@ -230,7 +249,8 @@ setMode("ask");
 
 ensureAccess().then(() => {
   keyPanel.poll();
-  startShell({ openPage: pageView.open, leavePage: pageView.leave });
+  // The page is saved (with its exam state) before the exam page controller lets go of it.
+  startShell({ openPage: pageView.open, leavePage: async () => { await pageView.leave(); examPage.leave(); } });
 });
 
 // ---------- conversation ----------
