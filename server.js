@@ -24,6 +24,7 @@ import { examsRouter } from "./routes/exams.js";
 import { createExamHandler } from "./lib/exams/job.js";
 import { createGradeHandler } from "./lib/exams/grade.js";
 import { explainRouter } from "./routes/explain.js";
+import { reviewRouter } from "./routes/review.js";
 import { cardsRouter } from "./routes/cards.js";
 import { createCardsHandler } from "./lib/cardsJob.js";
 
@@ -162,6 +163,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   app.use(documentsRouter({ storage, runner, config, findSoffice: ingestDeps.convert?.findSoffice }));
   app.use(slidesRouter({ storage }));
   app.use(examsRouter({ storage, runner }));
+  app.use(reviewRouter({ storage, llm, pool, logger, config, limit: limitTutor }));
   app.use(cardsRouter({ storage, runner, llm, config }));
   app.use(explainRouter({ storage, llm, pool, logger, config }));
   app.use(knowledgeRouter({ storage, llm, pool, runner, logger }));

@@ -1689,3 +1689,16 @@ svg {
   .fc-front { font-size: 18px; }
   .review-card { padding: 14px; }
 }
+
+/* ---------- check my work (Phase 7) ---------- */
+
+.check-work[hidden] {
+  display: none;
+}
+.check-work.busy {
+  opacity: 0.5;
+  animation: check-pulse 1s ease-in-out infinite;
+}
+@keyframes check-pulse {
+  50% { opacity: 0.25; }
+}

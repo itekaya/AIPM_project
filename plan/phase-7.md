@@ -156,4 +156,8 @@ Uses the Phase S samples. The user adds `errorSteps: [indices]` (0-based truth s
 **CLEAR** after this phase. Phase 8 is a broad polish pass.
 
 ## Deviations
-(none yet)
+- The gate was bypassed on the user's instruction: Phase S was never run on real samples, so GO with approach C was assumed. Thresholds are the spike defaults (`segmentLines` options). Margin-mode was not built.
+- `buildSteps` returns `{ steps, defs }` (the function definitions are needed by the derivative check), and `runChecks` takes that object.
+- `parseRelation` returns `{ lhsText, rhsText, lhs, rhs }` (no `kind`; the caller decides from the transcription's relation). A side that does not compile is `null`.
+- `Board.addAnnotations(list)` replaces the planned `addAnnotation(annotation)`: it adds a whole review's marks as one undo step with sequential write-on timing.
+- The Check my work button is enabled when the lasso contains pen strokes or there is pending ink, and hidden in Explain mode.

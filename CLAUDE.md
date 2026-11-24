@@ -28,6 +28,7 @@ Current state: a local single-user app (runs on the developer's computer; the ac
 - The tutor "writes" its answer with playback animation and draws diagrams from a small JSON diagram language, so output feels like a human tutor at a whiteboard.
 - Transparency about misreading: each reply to handwriting shows a small "Read as ..." line.
 - **Flashcards and train mode:** cards are generated per course topic and from the student's mistakes (graded exams, Explain summaries), scheduled with FSRS-5; a phone-friendly review page and an audio train mode (the question is spoken, the answer is spoken and graded by a model) use only browser speech APIs.
+- **Check my work:** the student circles (or just writes) a worked solution and presses the check button; the page is annotated in place: a green tick on steps verified numerically, a red underline plus a margin note on a wrong step, an orange question mark where it is unsure. Wrongness is decided by numeric checks in code wherever possible; the model only explains and judges what code cannot check, and never gives the corrected result.
 - Free-tier friendly: a **pool of API keys** across providers (OpenRouter, Groq) with automatic failover on rate limits.
 
 ---
@@ -50,15 +51,15 @@ server.js            Express server, .env/env loading, access code, per-IP rate 
 keyPool.js           Key pool: ordered keys across providers, model roles, failover, per-(key, model) cooldowns, token usage, chat() and embed()
 tutor.js             Tutor user message, reply/diagram/sources validation + sanitizing, runTurn(deps, ...) which grounds the turn in the course and stores it (the system prompt text is prompts/tutor.js)
 config.js            Providers (endpoint, model, extraBody, maxImages), model roles (`models`), jobs, port/host, rate limits, temperature, maxTokens, timeouts
-lib/                 fsrs.js (FSRS-5 scheduler), cards.js (cards repository, due queue, review, preview), cardsJob.js (job `cards_generate`), explain.js (Explain-mode sessions and turns), turns.js (conversation turns per notebook), grounding.js (buildContext for the tutor), ids.js, db.js (openDb/migrate/tx), migrations.js (append-only), storage.js, blobs.js, courses.js (repository + validatePageDoc),
+lib/                 review/ (steps.js, check.js, review.js: Check my work), fsrs.js (FSRS-5 scheduler), cards.js (cards repository, due queue, review, preview), cardsJob.js (job `cards_generate`), explain.js (Explain-mode sessions and turns), turns.js (conversation turns per notebook), grounding.js (buildContext for the tutor), ids.js, db.js (openDb/migrate/tx), migrations.js (append-only), storage.js, blobs.js, courses.js (repository + validatePageDoc),
                      documents.js (documents / doc_pages / slide_notes / exercises repository),
                      mastery.js (topic_mastery: EWMA scores, weak topics),
                      exams/ (attempts.js, grade.js job `exam_grade`, repo.js, profile.js, slots.js, generate.js, verify.js, similarity.js, job.js `exam_generate`),
                      knowledge/ (lectures.js, exerciseKnowledge.js, courseMap.js, chunks.js, consolidate.js job `consolidate_course`), search/ (text.js, bm25.js, vectors.js, retrieve.js),
                      ingest/ (detect.js filename types, labels.js exercise labels, pdf.js + pdfWorker.js mupdf in a worker, convert.js LibreOffice, extract.js job `ingest_document`, exercises.js job `pair_exercises`),
                      json.js (replyText/extractJson), llm.js (callJson/callText/embed, cache, call log, usageSummary), jobs.js (JobRunner)
-prompts/             One versioned prompt module per prompt (cards_generate, cards_from_mistakes, train_grade, explain_analyze, explain_classmate, explain_leak_check, explain_summary, shared.js = diagram and math rules shared with the tutor, exam_read, exam_grade, exam_profile, exam_generate, exam_solve, exam_judge, exam_repair, tutor, doc_classify, slide_extract, slide_extract_text, doc_pairing, lecture_notes_map, lecture_notes_reduce, exercise_knowledge, course_map; slideExtractShared.js holds the shared slide output spec and validation) + README.md table (id, version, role, feature)
-routes/              cards.js (review summary, due queue, card CRUD, generate, review, train grade), explain.js (Explain sessions, turns, finish), exams.js (profile, generate, list, preview, delete), slides.js (course documents and page images for the slide picker/viewer), courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list), documents.js (course files: upload, list, type, delete, retry, page notes, exercises), knowledge.js (consolidate, course map, lecture notes, search)
+prompts/             One versioned prompt module per prompt (review_read, review_check, cards_generate, cards_from_mistakes, train_grade, explain_analyze, explain_classmate, explain_leak_check, explain_summary, shared.js = diagram and math rules shared with the tutor, exam_read, exam_grade, exam_profile, exam_generate, exam_solve, exam_judge, exam_repair, tutor, doc_classify, slide_extract, slide_extract_text, doc_pairing, lecture_notes_map, lecture_notes_reduce, exercise_knowledge, course_map; slideExtractShared.js holds the shared slide output spec and validation) + README.md table (id, version, role, feature)
+routes/              review.js (POST /api/review), cards.js (review summary, due queue, card CRUD, generate, review, train grade), explain.js (Explain sessions, turns, finish), exams.js (profile, generate, list, preview, delete), slides.js (course documents and page images for the slide picker/viewer), courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list), documents.js (course files: upload, list, type, delete, retry, page notes, exercises), knowledge.js (consolidate, course map, lecture notes, search)
 scripts/ensure-deps.js   `prestart` hook: runs npm install if node_modules is missing
 .env.example         Template for API keys (GROQ_API_KEY_n, OPENROUTER_API_KEY_n, PROVIDER_ORDER, ACCESS_CODE)
 public/
@@ -69,7 +70,9 @@ public/
   slidePicker.js     Side panel with page thumbnails of the course documents
   canvas.js          `Board` class: document model, input handling, tools, undo, placement of tutor output
   render.js          All drawing: ink strokes, paper, text/handwriting layout, diagrams, graphs, playback animation, image crops
-  mathexpr.js        Safe formula parser/compiler for function graphs (no eval); shared by browser AND server
+  mathexpr.js        Safe formula parser/compiler (no eval); `compileFormula` for function graphs, `compileExpression`/`parseRelation` (several variables) for Check my work; shared by browser AND server
+  strokeLines.js     segmentLines(): groups pen strokes into lines of writing; pure, shared with server tests and eval
+  reviewMode.js      Check my work button flow: segments strokes, calls /api/review, draws the annotations
   materials.js       "Materials" panel of the course view (drop zone, document list with type select and reading progress, polls while jobs run)
   markdown.js        Tiny safe Markdown -> HTML (escapes first; LaTeX goes through latex.js into span.tex)
   latex.js           latexToPlain(): readable plain text from LaTeX (used by markdown.js now, by render.js for exam questions in 4B)
@@ -87,8 +90,9 @@ public/
   shell.js           Hash router (#/, #/c/<id>, #/p/<id>), course list and course views
   pageController.js  Page load, autosave, breadcrumb (not named pageView.js: ad blockers block URLs containing "pageview")
   styles.css         All styling
-test/                fsrs, cards, keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi, search, knowledge, grounding, slots, latex, exams, grading, explain tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
+test/                mathexpr, strokeLines, reviewCheck, review, fsrs, cards, keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi, search, knowledge, grounding, slots, latex, exams, grading, explain tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
 IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
+eval/review.js       Manual accuracy evaluation of Check my work on the Phase S samples (network, not in npm test)
 spike/handwriting/   Phase S throwaway spike (not part of the app; scripts, README, FINDINGS.md)
 plan/                Decision-complete specs: architecture.md (shared target architecture) + phase-<X>.md per phase
 ```
@@ -209,6 +213,12 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - **Train mode** (`public/review.js`): speaks the question (`speechSynthesis`), listens with `SpeechRecognition`/`webkitSpeechRecognition` (typing fallback), `POST /api/train/grade` (prompt `train_grade`, role `fast`; an empty answer is rated Again without a model call), speaks the feedback and applies the rating after 3 s unless the student overrides it. All speech is browser-side; no audio reaches the server.
 - **Endpoints** (behind the access code): `GET /api/review/summary`, `GET /api/courses/:id/cards/due`, `GET /api/courses/:id/cards[?topicId]`, `POST /api/courses/:id/cards/generate {topicIds?, fromMistakes?}`, `PATCH/DELETE /api/cards/:id`, `POST /api/cards/:id/review {rating, mode, answer?}`, `POST /api/train/grade`.
 
+### 4.14 Check my work (Phase 7: `lib/review/*`, `routes/review.js`, `public/reviewMode.js`, `public/strokeLines.js`)
+- **Pipeline** (`reviewWork`, `POST /api/review {pageId, lines:[{id, box, image}], text?}`, at most 40 lines): the browser segments the circled (or pending) strokes with `segmentLines` (geometric lines, Phase S approach C) and renders one crop per line. The server (1) transcribes the lines in batches of the tutor role's `maxImages` (`review_read`: text, calculator-syntax formula, relation `identity|equation|none`, confidence; formulas the app cannot compile are dropped), (2) `buildSteps` makes steps (a line starting with `=` continues the previous right-hand side; `f(x) = ...` defines a function; `f'(x) = ...` is a derivative claim), (3) `runChecks` verifies numerically, (4) `review_check` (role `reasoning`, temperature 0) explains flagged steps and judges the unchecked ones, with optional course context from `buildContext`, (5) the result `{reviewId, steps:[{lineIds, box, text, status, method, explanation}], comment}` is stored in `reviews` (migration 10, no images).
+- **Numeric checks** (`lib/review/check.js`): `checkIdentity` (16 seeded random samples in [-3, 3], tolerance 1e-6 relative; more than 2 violations = error, none = ok, else unsure; fewer than 6 valid samples = unchecked), `checkEquationStep` (root sets on [-10, 10]: a lost root is an error, an added root is unsure), `checkDerivative` (central difference), and a line read with confidence < 0.6 downgrades an error to unsure. The model can never turn a code `error` into `ok` (enforced in `review_check` validation).
+- **Annotations:** `render.js` `buildAnnotation` (`tick`, `underline`, `circle`, `margin_note`) is generated by code from the statuses, not by the model (so the diagram language is unchanged). `Board.addAnnotations` adds them as page items of kind `annotation` (written on one after another, saved with the page, one undo step for the whole review); margin notes go right of the solution (`bestPlacement` with `minX`), or below it when there is no room. A model-judged `ok` draws nothing (a false tick is worse than none). The overall comment is a normal reply item with `content.mode = "review"`.
+- **Evaluation:** `node eval/review.js` (needs the Phase S samples with `errorSteps` in their truth files): recall >= 0.7, false-alarm rate <= 0.1, location accuracy >= 0.8.
+
 ## 5. Configuration summary
 
 - `config.js`: `dataDir` ("data"), providers (`openrouter`: free image-capable model, `maxImages` 8, `embeddingsEndpoint`; `groq`: `qwen/qwen3.8-27b` with `reasoning_effort: "none"`, `maxImages` 3, no embeddings), `models` (roles `tutor`, `vision_bulk`, `reasoning`, `fast`, `embed`: ordered `{provider, model?, extraBody?, maxImages?}` candidates; defaults use each provider's default model; `embed: []`), `cards` (`newPerDay` 20, `retention` 0.9, `maxIntervalDays` 365, `perTopic` 8), `exams` (`solves` 3, `maxRegenerations` 2, `duplicateJaccard` 0.6, `duplicateCosine` 0.92), `tutor` (`contextChars` 9000, `maxSources` 8), `jobs` (`concurrency` 2, `maxAttempts` 3), `ingest` (`batchPages` 4, `textOnlyFastPath` true, `textOnlyMinChars` 200, `figurePathOps` 40, `renderChunk` 20, `maxUploadMb` 300, `libreOfficePath` ""), `port` 3000, `host` 127.0.0.1, `openBrowserOnStart`, `rateLimit` (600 s window, 60 tutor msgs, 10 access attempts), `temperature` 0.4, `maxTokens` 3000, `requestTimeoutSeconds` 90, `rateLimitErrorPatterns`.
@@ -218,7 +228,7 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 
 ## 6. Testing
 
-`npm test` runs `test/keyPool.test.js`, `test/tutor.test.js`, `test/server.test.js`, `test/access.test.js`, `test/db.test.js`, `test/courses.test.js`, `test/pagesApi.test.js`, `test/roles.test.js`, `test/llm.test.js`, `test/jobs.test.js`, `test/labels.test.js`, `test/ingest.test.js`, `test/documentsApi.test.js`, `test/search.test.js`, `test/knowledge.test.js`, `test/grounding.test.js`, `test/slots.test.js`, `test/latex.test.js`, `test/exams.test.js`, `test/grading.test.js`, `test/explain.test.js`, `test/fsrs.test.js`, `test/cards.test.js` with the Node test runner (`scripts/eval-explain.js` is a manual evaluation) (mocked providers, no network). Frontend code (`public/*`) has no automated tests besides `mathexpr` being exercised through `tutor.test.js`. Add or update tests when changing server logic, validation, or the diagram schema, and register new test files in the `npm test` script in `package.json`.
+`npm test` runs `test/keyPool.test.js`, `test/tutor.test.js`, `test/server.test.js`, `test/access.test.js`, `test/db.test.js`, `test/courses.test.js`, `test/pagesApi.test.js`, `test/roles.test.js`, `test/llm.test.js`, `test/jobs.test.js`, `test/labels.test.js`, `test/ingest.test.js`, `test/documentsApi.test.js`, `test/search.test.js`, `test/knowledge.test.js`, `test/grounding.test.js`, `test/slots.test.js`, `test/latex.test.js`, `test/exams.test.js`, `test/grading.test.js`, `test/explain.test.js`, `test/fsrs.test.js`, `test/cards.test.js`, `test/mathexpr.test.js`, `test/strokeLines.test.js`, `test/reviewCheck.test.js`, `test/review.test.js` with the Node test runner (`scripts/eval-explain.js` is a manual evaluation) (mocked providers, no network). Frontend code (`public/*`) has no automated tests besides `mathexpr` being exercised through `tutor.test.js`. Add or update tests when changing server logic, validation, or the diagram schema, and register new test files in the `npm test` script in `package.json`.
 
 ---
 
@@ -236,6 +246,7 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - Every generated exam question is verified by independent solves; unverifiable questions are dropped, not shown.
 - Retrieval is hybrid BM25 + optional embeddings; without an embed role the app still works lexically. Topic ids are kept stable across map rebuilds by name.
 - FSRS-5 with default weights is implemented in-house (no dependency). Speech is browser-only (Web Speech API, no server audio) with a typing fallback.
+- Check my work verifies numerically first; the LLM explains and judges only what code cannot check, and never gives the corrected result. Phase 7 was built assuming a Phase S GO (approach C); the real-sample evaluation has not been run.
 - Original files, converted PDFs and rendered page images are kept as content-addressed blobs; deleting a document removes its rows but not its files.
 
 ---
@@ -249,7 +260,6 @@ Several of these are now planned in `plan/` (persistence, pedagogical "Explain" 
 - Student-facing controls: reply length, language, "show me a hint only", voice input/output.
 - Richer diagram language (3D, circuits, chemistry structures, tables) or letting the tutor write LaTeX-quality math.
 - Evaluation: logging anonymised sessions for user tests, measuring misreads, diagram quality and placement quality.
-- Tutor annotating the student's own work in place (underline errors, tick correct steps) rather than only replying in free space.
 
 ---
 

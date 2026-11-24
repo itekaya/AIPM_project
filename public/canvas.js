@@ -515,6 +515,8 @@ export class Board {
       }
     } else if (a.type === "moveLasso") {
       shiftSelection(a.selection, -a.dx, -a.dy);
+    } else if (a.type === "annotations") {
+      this.tutorItems = this.tutorItems.filter((it) => !a.items.includes(it));
     } else if (a.type === "paste") {
       this.images = this.images.filter((im) => im !== a.image);
     } else if (a.type === "transform") {
@@ -620,6 +622,51 @@ export class Board {
       const c = b.y + b.h / 2;
       return c >= y0 && c < y1;
     });
+  }
+
+  // Pen strokes with at least 60% of their points inside the lasso loop.
+  strokesInSelection(selection) {
+    if (!selection) return [];
+    return this.strokes.filter((s) => {
+      if (s.tool !== "pen" || !s.points.length) return false;
+      const inPoly = s.points.filter((p) => pointInPolygon(p, selection.polygon)).length;
+      return inPoly / s.points.length >= 0.6;
+    });
+  }
+
+  // Adds the marks of "Check my work" one after another (write-on animation), as one undo step.
+  // list: [{ annotation: { x, y, w, h, ops }, content, margin?: { minX, anchor, solution } }]. A margin note goes to the
+  // right of the solution (x >= margin.minX) near its step, or below the solution when there is no room.
+  addAnnotations(list) {
+    const items = [];
+    let delay = 0;
+    const now = performance.now();
+    for (const { annotation, content, margin } of list) {
+      let { x, y } = annotation;
+      if (margin) {
+        const layout = { w: annotation.w, h: annotation.h, ops: annotation.ops };
+        const best = this.bestPlacement([layout], margin.anchor, { minX: margin.minX });
+        if (best) ({ x, y } = best);
+        else {
+          x = Math.max(MARGIN, margin.solution.x);
+          y = this.findFreeY(x, margin.solution.y + margin.solution.h + 18, annotation.w, annotation.h);
+        }
+      }
+      const item = { id: this.nextId++, author: "tutor", kind: "annotation", x, y, w: annotation.w, h: annotation.h, ops: annotation.ops, content };
+      const total = R.scheduleWriting(this.ctx, item.ops);
+      if (total > 0) {
+        const speed = Math.max(1, total / R.WRITE.maxMs);
+        item.write = { start: now + delay, total, speed };
+        delay += total / speed + 120;
+      }
+      this.tutorItems.push(item);
+      items.push(item);
+      this.ensureHeight(y + annotation.h);
+    }
+    if (items.length) this.undoStack.push({ type: "annotations", items });
+    this.requestRender();
+    this.onChange();
+    return { items, durationMs: delay };
   }
 
   // Adds an image that is already stored on the server (a course slide). Same placement and undo as a paste.
@@ -818,7 +865,7 @@ export class Board {
   // Picks the best spot for one of several candidate layouts (same content, different shapes).
   // Scans every free position near the anchor and scores it: close to the anchor, below or beside
   // it rather than above, not growing the page, and not a tall sliver.
-  bestPlacement(layouts, anchor) {
+  bestPlacement(layouts, anchor, { minX = 0 } = {}) {
     const top = Math.max(0, anchor.y - 60);
     const bottom = Math.max(this.contentBottom(), anchor.y + anchor.h) + 40;
     const maxH = Math.max(...layouts.map((l) => l.h));
@@ -837,7 +884,7 @@ export class Board {
       const shape = Math.max(0, aspect - 1.5) * 90 + Math.max(0, TEXT_WIDE - layout.w) * 0.08;
       for (let y = top; y <= bottom; y += CELL) {
         const grow = Math.max(0, y + layout.h - pageBottom) * 0.6;
-        for (let x = MARGIN; x <= maxX; x += CELL) {
+        for (let x = Math.max(MARGIN, minX); x <= maxX; x += CELL) {
           const dx = Math.max(0, ax - (x + layout.w), x - ar);
           const dy = Math.max(0, ay - (y + layout.h), y - ab);
           const hidden = Math.max(0, y + layout.h - viewBottom) + Math.max(0, viewTop - y);

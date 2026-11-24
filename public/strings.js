@@ -202,6 +202,14 @@ export const S = {
   trainRatingHint: "Tap to change the rating",
   cardLoadFailed: "The cards could not be loaded.",
 
+  // check my work (Phase 7)
+  checkWork: "Check my work",
+  checkWorkHint: "Circle your solution, then press Check my work.",
+  checkWorkDone: (n, e) => `${n} step${n === 1 ? "" : "s"} checked: ${e} to look at again.`,
+  checkWorkAllGood: "Every step I could check looks right.",
+  checkWorkTooMany: (n) => `That is too many lines to check at once (the limit is ${n}). Circle a smaller part.`,
+  checkWorkBusy: "Checking…",
+
   // empty-page hint text is drawn on the canvas by render.js
   composerPlaceholder: "Ask anything, or write on the page and press send"
 };

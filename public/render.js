@@ -16,7 +16,10 @@ export const COLORS = {
   hintStrong: "rgba(24, 24, 27, 0.72)",
   note: "#f2f2f5",
   noteText: "#3a3a40",
-  classmate: "#5b4bb7"   // Explain-mode replies: a different ink so they do not look like the tutor
+  classmate: "#5b4bb7",  // Explain-mode replies: a different ink so they do not look like the tutor
+  green: "#1f9d62",      // "Check my work" marks: verified step
+  red: "#dc3c42",        // wrong step
+  orange: "#e08a1e"      // unsure
 };
 
 export const FONTS = {
@@ -1084,6 +1087,45 @@ export function layoutQuestion(ctx, { label, points, statementMd, subparts }, wi
 }
 
 // A message the student typed: plain text on a soft rounded card.
+// Marks drawn by "Check my work", hand-wobbled like diagrams. Returns { x, y, w, h, ops } with ops relative to (x, y).
+// type: "tick" | "underline" | "circle" | "margin_note"; box: the step's box on the page; text: the note (margin_note).
+export function buildAnnotation(ctx, { type, box, text = "", color, seed = 1 }) {
+  const r = rng(seed);
+  const pen = (pts, c, width = 2.6) => ({ t: "path", pts, width, color: c, frame: true });
+  if (type === "tick") {
+    const c = color || COLORS.green;
+    const pts = [[0, 9], [5, 15], [16, 1]].map(([x, y]) => [x + (r() - 0.5) * 1.2, y + (r() - 0.5) * 1.2]);
+    return { x: box.x + box.w + 10, y: box.y + box.h / 2 - 8, w: 18, h: 17, ops: [pen(catmullRom(pts, 4), c, 3)] };
+  }
+  if (type === "underline") {
+    const c = color || COLORS.red;
+    const w = Math.max(24, box.w);
+    return { x: box.x, y: box.y + box.h + 2, w, h: 8, ops: [pen(wobbleLine(r, 0, 3, w, 3, 3, 5), c, 2.6)] };
+  }
+  if (type === "circle") {
+    const c = color || COLORS.orange;
+    const pts = [];
+    const n = 26;
+    const start = r() * Math.PI;
+    for (let i = 0; i <= n; i++) {
+      const a = start + (i / n) * Math.PI * 2.15;
+      const rad = 11 + (r() - 0.5) * 1.6;
+      pts.push([13 + Math.cos(a) * rad, 13 + Math.sin(a) * rad]);
+    }
+    return {
+      x: box.x + box.w + 10, y: box.y + box.h / 2 - 13, w: 26, h: 26,
+      ops: [pen(pts, c, 2), { t: "text", x: 8, y: 3, text: "?", size: 18, color: c, weight: 600, write: true }]
+    };
+  }
+  // margin_note: handwritten text with a small arrow pointing back toward the step
+  const c = color || COLORS.red;
+  const size = 17;
+  const body = textOps(ctx, text, { x: 32, y: 0, size, lineHeight: 22, color: c, maxWidth: 220, write: true });
+  const h = Math.max(22, body.h);
+  const arrow = [wobbleLine(r, 26, 11, 3, 11, 1.2), [[3, 11], [9, 6]], [[3, 11], [9, 16]]];
+  return { x: box.x, y: box.y, w: 32 + body.w, h, ops: [...arrow.map((pts) => pen(pts, c, 1.8)), ...body.ops] };
+}
+
 export function layoutUserNote(ctx, text, availableWidth) {
   const padX = 16, padY = 11;
   const maxText = Math.min(460, Math.max(160, availableWidth)) - 2 * padX;

@@ -13,6 +13,7 @@ import { createSlideViewer } from "./slideViewer.js";
 import { createSlidePicker } from "./slidePicker.js";
 import { createExamPage } from "./examPage.js";
 import { createExplainMode } from "./explainMode.js";
+import { createReviewMode } from "./reviewMode.js";
 
 const $ = (sel) => document.querySelector(sel);
 const toastEl = $("#toast");
@@ -26,6 +27,7 @@ const toolButtons = [...document.querySelectorAll("[data-tool]")];
 
 // lastItem: the most recent block on the page. The conversation itself lives in the database (per notebook).
 const state = { mode: "ask", examLocked: false, lastItem: null, waiting: false, token: 0, cancel: null, startupNoticeShown: false };
+let reviewMode = null;    // "Check my work", created further down
 let sourceChips = null;   // created further down; Board renders before that
 const SEND_ICON = sendBtn.innerHTML;
 const STOP_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>';
@@ -52,6 +54,9 @@ function updateComposer() {
     sendBtn.innerHTML = busy ? STOP_ICON : SEND_ICON;
     sendBtn.setAttribute("aria-label", busy ? "Stop" : "Send");
   }
+  const checkBtn = $("#check-work");
+  checkBtn.hidden = state.mode === "explain";
+  checkBtn.disabled = state.examLocked || state.waiting || Boolean(reviewMode?.isBusy()) || !(hasRegion ? board.strokesInSelection(board.selection).length : hasInk);
   sendBtn.disabled = state.examLocked || (!busy && !promptEl.value.trim() && !hasRegion && !hasInk);
 }
 
@@ -280,6 +285,26 @@ $("#explain-finish").addEventListener("click", async () => {
   }
 });
 setMode("ask");
+
+reviewMode = createReviewMode({
+  board,
+  getPageId: () => pageView.getPageId(),
+  getText: () => promptEl.value.trim(),
+  showMessage,
+  onBusy: (busy) => {
+    $("#check-work").classList.toggle("busy", busy);
+    updateComposer();
+  },
+  onResult: (item) => {
+    state.lastItem = item;
+    setTimeout(() => { if (state.lastItem === item) updateComposer(); }, board.writingLeft(item) + 50);
+  },
+  markDirty: () => pageView.markDirty()
+});
+$("#check-work").addEventListener("click", () => {
+  if (!reviewMode.available()) showMessage(S.checkWorkHint);
+  else reviewMode.run();
+});
 
 ensureAccess().then(() => {
   keyPanel.poll();

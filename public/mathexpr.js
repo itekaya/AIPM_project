@@ -12,11 +12,15 @@ const FUNCS = table({
   abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round, sign: Math.sign
 });
 const CONSTS = table({ pi: Math.PI, e: Math.E });
+const GREEK = ["alpha", "beta", "gamma", "delta", "theta", "lambda", "mu", "sigma", "omega", "phi"];
 const MAX_LENGTH = 160;
 
-function tokenize(src) {
+// `multi` also reads names such as x1, x_1 and greek words (for checking worked solutions).
+function tokenize(src, multi = false) {
   const tokens = [];
-  const re = /\s*(?:(\d+\.?\d*|\.\d+)|([A-Za-z]+\d*)|(\*\*|[-+*/^()|]))/y;
+  const re = multi
+    ? /\s*(?:(\d+\.?\d*|\.\d+)|([A-Za-z]+(?:_\d+|\d*))|(\*\*|[-+*/^()|]))/y
+    : /\s*(?:(\d+\.?\d*|\.\d+)|([A-Za-z]+\d*)|(\*\*|[-+*/^()|]))/y;
   let i = 0;
   while (i < src.length) {
     if (/\s/.test(src[i])) {
@@ -35,38 +39,39 @@ function tokenize(src) {
 }
 
 // Splits names written together, such as "xsin" or "pix", into known parts ("x", "sin").
-function splitIds(tokens) {
+// In multi mode any single letter (optionally with digits or _digits) is a variable, and greek words are too.
+function splitIds(tokens, multi = false) {
   const out = [];
-  const names = [...Object.keys(FUNCS), ...Object.keys(CONSTS), "x"].sort((a, b) => b.length - a.length);
+  const known = [...Object.keys(FUNCS), ...Object.keys(CONSTS), ...(multi ? GREEK : ["x"])].sort((a, b) => b.length - a.length);
+  const isVar = (v) => (multi ? GREEK.includes(v) || /^[a-z](?:_\d+|\d+)?$/.test(v) : v === "x");
   for (const tok of tokens) {
-    if (tok.t !== "id" || FUNCS[tok.v] || CONSTS[tok.v] !== undefined || tok.v === "x") {
+    if (tok.t !== "id" || FUNCS[tok.v] || CONSTS[tok.v] !== undefined || isVar(tok.v)) {
       out.push(tok);
       continue;
     }
     let rest = tok.v;
     while (rest) {
-      const name = names.find((n) => rest.startsWith(n));
-      if (!name) return null;
-      out.push({ t: "id", v: name });
-      rest = rest.slice(name.length);
+      const name = known.find((n) => rest.startsWith(n));
+      if (name) {
+        out.push({ t: "id", v: name });
+        rest = rest.slice(name.length);
+        continue;
+      }
+      const m = multi && /^[a-z](?:_\d+|\d+)?/.exec(rest);
+      if (!m) return null;
+      out.push({ t: "id", v: m[0] });
+      rest = rest.slice(m[0].length);
     }
   }
   return out;
 }
 
-// Returns f(x) for the formula, or null when it cannot be read.
-export function compileFormula(text) {
-  if (typeof text !== "string" || !text.trim() || text.length > MAX_LENGTH) return null;
-  // Drop a leading "y =" or "f(x) =", and read the usual math symbols.
-  const src = text
-    .replace(/^\s*(?:y|[a-z]\s*\(\s*x\s*\))\s*=/i, "")
-    .replace(/[·×]/g, "*")
-    .replace(/−/g, "-")
-    .replace(/π/g, "pi")
-    .replace(/√/g, "sqrt");
-  const raw = tokenize(src);
-  const tokens = raw && splitIds(raw);
+// Compiles an expression into g(scope) where scope maps variable names to numbers; returns { fn, vars } or null.
+function build(src, multi) {
+  const raw = tokenize(src, multi);
+  const tokens = raw && splitIds(raw, multi);
   if (!tokens || !tokens.length) return null;
+  const vars = new Set();
   let pos = 0;
   const peek = () => tokens[pos];
   const isOp = (v) => peek()?.t === "op" && peek().v === v;
@@ -78,7 +83,7 @@ export function compileFormula(text) {
     while (isOp("+") || isOp("-")) {
       const op = tokens[pos++].v;
       const a = f, b = product();
-      f = op === "+" ? (x) => a(x) + b(x) : (x) => a(x) - b(x);
+      f = op === "+" ? (s) => a(s) + b(s) : (s) => a(s) - b(s);
     }
     return f;
   }
@@ -92,11 +97,11 @@ export function compileFormula(text) {
       if (isOp("*") || isOp("/")) {
         const op = tokens[pos++].v;
         const a = f, b = unary();
-        f = op === "*" ? (x) => a(x) * b(x) : (x) => a(x) / b(x);
+        f = op === "*" ? (s) => a(s) * b(s) : (s) => a(s) / b(s);
       } else if (startsAtom() && !isOp("|")) {
         // Implicit multiplication: 2x, 3sin(x), x(x + 1), (x - 1)(x + 1).
         const a = f, b = power();
-        f = (x) => a(x) * b(x);
+        f = (s) => a(s) * b(s);
       } else return f;
     }
   }
@@ -104,7 +109,7 @@ export function compileFormula(text) {
     if (isOp("-")) {
       pos++;
       const a = unary();
-      return (x) => -a(x);
+      return (s) => -a(s);
     }
     if (isOp("+")) {
       pos++;
@@ -117,7 +122,7 @@ export function compileFormula(text) {
     if (isOp("^")) {
       pos++;
       const ex = unary();
-      return (x) => Math.pow(base(x), ex(x));
+      return (s) => Math.pow(base(s), ex(s));
     }
     return base;
   }
@@ -135,11 +140,15 @@ export function compileFormula(text) {
       const f = sum();
       if (!isOp("|")) throw new Error("abs");
       pos++;
-      return (x) => Math.abs(f(x));
+      return (s) => Math.abs(f(s));
     }
     if (tok.t === "id") {
-      if (tok.v === "x") return (x) => x;
       if (CONSTS[tok.v] !== undefined) return () => CONSTS[tok.v];
+      if (multi ? GREEK.includes(tok.v) || /^[a-z](?:_\d+|\d+)?$/.test(tok.v) : tok.v === "x") {
+        const name = tok.v;
+        vars.add(name);
+        return (s) => s[name];
+      }
       const fn = FUNCS[tok.v];
       if (fn) {
         // sin(x), sin x, sin^2(x)
@@ -149,7 +158,7 @@ export function compileFormula(text) {
           exp = atom();
         }
         const arg = isOp("(") ? atom() : power();
-        return exp ? (x) => Math.pow(fn(arg(x)), exp(x)) : (x) => fn(arg(x));
+        return exp ? (s) => Math.pow(fn(arg(s)), exp(s)) : (s) => fn(arg(s));
       }
     }
     throw new Error("token");
@@ -158,9 +167,54 @@ export function compileFormula(text) {
   try {
     const f = sum();
     if (pos !== tokens.length) return null;
-    if (typeof f(1.234) !== "number") return null; // must evaluate to a number
-    return f;
+    const probe = {};
+    for (const v of vars) probe[v] = 1.234;
+    if (typeof f(probe) !== "number") return null; // must evaluate to a number
+    return { fn: f, vars: [...vars].sort() };
   } catch {
     return null;
   }
+}
+
+// Returns f(x) for the formula, or null when it cannot be read.
+export function compileFormula(text) {
+  if (typeof text !== "string" || !text.trim() || text.length > MAX_LENGTH) return null;
+  // Drop a leading "y =" or "f(x) =", and read the usual math symbols.
+  const src = text
+    .replace(/^\s*(?:y|[a-z]\s*\(\s*x\s*\))\s*=/i, "")
+    .replace(/[·×]/g, "*")
+    .replace(/−/g, "-")
+    .replace(/π/g, "pi")
+    .replace(/√/g, "sqrt");
+  const built = build(src, false);
+  if (!built) return null;
+  const scope = { x: 0 };
+  return (x) => {
+    scope.x = x;
+    return built.fn(scope);
+  };
+}
+
+// Multi-variable expressions for checking worked solutions: { fn: (scope) => number, vars: [names] } or null.
+// Variables are single letters (not e), letter + digits, letter_digits and greek words; "ab" reads as a*b.
+export function compileExpression(text, { maxLength = 300 } = {}) {
+  if (typeof text !== "string" || !text.trim() || text.length > maxLength) return null;
+  const src = text
+    .replace(/[·×]/g, "*")
+    .replace(/[−–]/g, "-")
+    .replace(/π/g, "pi")
+    .replace(/√/g, "sqrt")
+    .replace(/²/g, "^2")
+    .replace(/³/g, "^3");
+  return build(src, true);
+}
+
+// Splits "lhs = rhs" at its single "=" (also "≡"). Returns { lhsText, rhsText, lhs, rhs } where lhs and rhs are
+// compileExpression results (null for an empty or unreadable side), or null when there is not exactly one "=".
+export function parseRelation(text) {
+  if (typeof text !== "string") return null;
+  const t = text.replace(/≡/g, "=");
+  if ((t.match(/=/g) || []).length !== 1) return null;
+  const [lhsText, rhsText] = t.split("=").map((p) => p.trim());
+  return { lhsText, rhsText, lhs: compileExpression(lhsText), rhs: compileExpression(rhsText) };
 }
