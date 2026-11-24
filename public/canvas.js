@@ -2,6 +2,8 @@
 // vertical scrolling and growth. Everything is in document coordinates (CSS pixels);
 // the visible canvas is viewport-sized and redrawn at the current scroll offset.
 import * as R from "./render.js";
+import { S } from "./strings.js";
+import { blobUrl } from "./api.js";
 
 const PEN_WIDTH = 2.6;
 const LOOP_WIDTH = 2.2;
@@ -12,11 +14,14 @@ const MIN_IMAGE_SIDE = 40;
 const CELL = 8;           // occupancy grid cell size used to place tutor output
 const TEXT_WIDE = 380;    // blocks narrower than this are mildly penalised when placing
 const PLACE_GAP = 14;     // free space kept between a placed block and anything else
-const PALM_MS = 700;      // touches this soon after pen activity are treated as a resting palm
+const VIEW_TOP = 76;      // floating toolbar height: page above this is hidden behind it
+const VIEW_BOTTOM = 120;  // message box height at the bottom of the screen
+const OFFSCREEN_COST = 6; // placement cost per pixel of a reply that would need scrolling to see
+const PALM_MS = 700;     // touches this soon after pen activity are treated as a resting palm
 const TOUCH_SLOP = 12;    // finger travel (px) before a touch starts scrolling the page
 
 export class Board {
-  constructor({ scroller, sizer, canvas, onSelectionChange = () => {}, onMessage = () => {}, onChange = () => {} }) {
+  constructor({ scroller, sizer, canvas, onSelectionChange = () => {}, onMessage = () => {}, onChange = () => {}, uploadImage = null }) {
     this.scroller = scroller;
     this.sizer = sizer;
     this.canvas = canvas;
@@ -24,6 +29,7 @@ export class Board {
     this.onSelectionChange = onSelectionChange;
     this.onMessage = onMessage;
     this.onChange = onChange;   // called when the drawing changes (strokes added, erased, undone)
+    this.uploadImage = uploadImage; // async (blob) -> { sha, url }; stores pasted images on the server
 
     this.images = [];
     this.strokes = [];      // user strokes: tool "pen" or "select"
@@ -125,6 +131,7 @@ export class Board {
     ctx.translate(0, -top);
 
     for (const im of this.images) {
+      if (!im.img.complete) continue;   // still loading from the server
       const lifted = this.gesture?.type === "move" && this.gesture.image === im;
       if (R.rectsOverlap(im, view, 40)) R.drawImageItem(ctx, im, lifted);
     }
@@ -254,9 +261,14 @@ export class Board {
     }
     const pt = this.toDoc(e);
     const handle = this.hitHandle(pt);
+    const lassoTool = e.button !== 5 && !(e.buttons & 32) && (this.tool === "select" || this.tool === "move");
 
     if (handle) {
       this.startImageGesture(handle.type, handle.image, e.pointerId, pt);
+    } else if (lassoTool && this.onLasso(pt)) {
+      // Pressing on the lasso or inside it drags the loop to circle another spot.
+      this.gesture = { type: "lasso", selection: this.selection, pointerId: e.pointerId, last: pt, start: pt };
+      this.updateCursor("move");
     } else {
       // Pen eraser button (button 5) erases regardless of the selected tool.
       const tool = e.button === 5 || (e.buttons & 32) ? "eraser" : this.tool;
@@ -297,7 +309,8 @@ export class Board {
       const pt = this.toDoc(e);
       const handle = this.hitHandle(pt);
       const near = handle ? handle.image : this.imageAt(pt, 12);
-      this.updateCursor(handle?.type ?? (this.tool === "move" && this.imageAt(pt) ? "grab" : null));
+      const overLasso = (this.tool === "select" || this.tool === "move") && this.onLasso(pt);
+      this.updateCursor(handle?.type ?? (overLasso || (this.tool === "move" && this.imageAt(pt)) ? "grab" : null));
       if (near !== this.hoverImage || this.tool === "eraser") {
         this.hoverImage = near;
         this.eraserPos = pt;
@@ -329,6 +342,15 @@ export class Board {
         g.last = p;
       }
       this.eraserPos = g.last;
+    } else if (g.type === "lasso") {
+      const p = this.toDoc(e);
+      // Keep the loop on the page (top and left edges).
+      const b = g.selection.bounds;
+      const dx = Math.max(-b.x, p.x - g.last.x);
+      const dy = Math.max(-b.y, p.y - g.last.y);
+      shiftSelection(g.selection, dx, dy);
+      g.last = { x: g.last.x + dx, y: g.last.y + dy };
+      this.ensureHeight(b.y + b.h);
     } else if (g.type === "move") {
       const p = this.toDoc(e);
       g.image.x = Math.max(0, g.from.x + p.x - g.start.x);
@@ -370,6 +392,9 @@ export class Board {
         this.undoStack.push({ type: "erase", removed: g.removed, selectionWas: g.selectionWas });
       }
       if (e.pointerType !== "mouse" || this.tool !== "eraser") this.eraserPos = null;
+    } else if (g.type === "lasso") {
+      const dx = g.last.x - g.start.x, dy = g.last.y - g.start.y;
+      if (dx || dy) this.undoStack.push({ type: "moveLasso", selection: g.selection, dx, dy });
     } else if (g.type === "move" || g.type === "resize") {
       const im = g.image;
       if (im.x !== g.from.x || im.y !== g.from.y || im.w !== g.from.w) {
@@ -384,7 +409,7 @@ export class Board {
     const b = R.strokeBounds(stroke);
     if (stroke.points.length < 6 || b.w < 20 || b.h < 14) {
       this.strokes = this.strokes.filter((s) => s !== stroke);
-      this.onMessage("Draw a closed loop around the passage to select it.");
+      this.onMessage(S.drawClosedLoop);
       return;
     }
     // Only one lasso at a time: the new loop replaces the previous one (undo brings it back).
@@ -394,6 +419,22 @@ export class Board {
     this.selection = { stroke, polygon: stroke.points.map((p) => ({ x: p.x, y: p.y })), bounds: b };
     this.undoStack.push({ type: "stroke", stroke, selectionWas: previous, previousIndex });
     this.onSelectionChange(this.selection);
+  }
+
+  // True when the point is inside the current lasso loop or on (near) its line.
+  onLasso(pt) {
+    const sel = this.selection;
+    if (!sel) return false;
+    const b = sel.bounds;
+    const near = 14;
+    if (pt.x < b.x - near || pt.x > b.x + b.w + near || pt.y < b.y - near || pt.y > b.y + b.h + near) return false;
+    if (pointInPolygon(pt, sel.polygon)) return true;
+    const poly = sel.polygon;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], c = poly[(i + 1) % poly.length];
+      if (R.distToSegment(pt.x, pt.y, a.x, a.y, c.x, c.y) <= near) return true;
+    }
+    return false;
   }
 
   eraseSegment(a, b) {
@@ -435,7 +476,7 @@ export class Board {
     if (this.gesture) return;
     const a = this.undoStack.pop();
     if (!a) {
-      this.onMessage("Nothing to undo.");
+      this.onMessage(S.nothingToUndo);
       return;
     }
     if (a.type === "stroke") {
@@ -456,6 +497,8 @@ export class Board {
         this.selection = a.selectionWas;
         this.onSelectionChange(this.selection);
       }
+    } else if (a.type === "moveLasso") {
+      shiftSelection(a.selection, -a.dx, -a.dy);
     } else if (a.type === "paste") {
       this.images = this.images.filter((im) => im !== a.image);
     } else if (a.type === "transform") {
@@ -500,7 +543,7 @@ export class Board {
       await img.decode();
     } catch {
       URL.revokeObjectURL(url);
-      this.onMessage("The pasted image could not be read. Copy it again and paste with Ctrl+V.");
+      this.onMessage(S.imageUnreadable);
       return;
     }
     const dpr = window.devicePixelRatio || 1;
@@ -518,6 +561,84 @@ export class Board {
     this.undoStack.push({ type: "paste", image: item });
     this.ensureHeight(y + h);
     this.scrollIntoView({ x, y: y - 30, w, h: h + 30 });
+    this.requestRender();
+    if (this.uploadImage) this.storeImage(item, blob);
+  }
+
+  // Uploads a pasted image. It is saved with the page only once it has a blob sha.
+  async storeImage(item, blob) {
+    item.uploading = true;
+    try {
+      const { sha } = await this.uploadImage(blob);
+      item.blob = sha;
+      delete item.uploading;
+      this.onChange();
+    } catch {
+      this.images = this.images.filter((im) => im !== item);
+      this.undoStack = this.undoStack.filter((a) => a.image !== item);
+      this.requestRender();
+      this.onMessage(S.imageUploadFailed);
+    }
+  }
+
+  // ---------- saving and loading ----------
+
+  // The page document (see plan/architecture.md section 4). `extra` adds top-level keys such as history.
+  // The lasso, the selection, the write-on playback state and the undo stack are not saved.
+  serialize(extra = {}) {
+    const r1 = (n) => Math.round(n * 10) / 10;
+    const r2 = (n) => Math.round(n * 100) / 100;
+    return {
+      v: 1,
+      strokes: this.strokes
+        .filter((s) => s.tool === "pen")
+        .map((s) => ({
+          id: s.id,
+          tool: "pen",
+          width: s.width,
+          sent: Boolean(s.sent),
+          points: s.points.map((p) => ({ x: r1(p.x), y: r1(p.y), p: r2(p.p), t: p.t }))
+        })),
+      images: this.images
+        .filter((im) => im.blob)
+        .map((im) => ({ id: im.id, blob: im.blob, x: im.x, y: im.y, w: im.w, h: im.h, source: im.source })),
+      items: this.tutorItems.map((it) => ({ id: it.id, kind: it.kind, x: it.x, y: it.y, w: it.w, h: it.h, ops: it.ops, content: it.content })),
+      ...extra
+    };
+  }
+
+  // Replaces the whole page with a saved document. Does not call onChange (loading is not an edit).
+  load(doc) {
+    this.images = [];
+    this.strokes = [];
+    this.tutorItems = [];
+    this.undoStack = [];
+    this.selection = null;
+    this.waitingAt = null;
+    this.gesture = null;
+    this.hoverImage = null;
+    this.onSelectionChange(null);
+    let maxId = 0;
+    for (const s of doc.strokes || []) {
+      maxId = Math.max(maxId, s.id || 0);
+      this.strokes.push({ ...s, author: "user", tool: "pen", hasPressure: s.points.some((p) => p.p !== 0.5), sent: Boolean(s.sent) });
+    }
+    for (const im of doc.images || []) {
+      maxId = Math.max(maxId, im.id || 0);
+      const img = new Image();
+      img.src = blobUrl(im.blob);
+      img.decode().then(() => this.requestRender()).catch(() => {});
+      this.images.push({ id: im.id, kind: "image", img, blob: im.blob, x: im.x, y: im.y, w: im.w, h: im.h, source: im.source });
+    }
+    for (const it of doc.items || []) {
+      maxId = Math.max(maxId, it.id || 0);
+      this.tutorItems.push({ ...it, author: "tutor" }); // no `write`: drawn fully, without animation
+    }
+    this.nextId = maxId + 1;
+    this.docHeight = this.viewHeight + GROW_MARGIN;
+    this.sizer.style.height = `${this.docHeight}px`;
+    this.ensureHeight(this.contentBottom());
+    this.scroller.scrollTop = 0;
     this.requestRender();
   }
 
@@ -598,6 +719,10 @@ export class Board {
     const occ = this.occupancy(top - CELL, bottom + maxH + 2 * CELL);
     const pageBottom = this.contentBottom();
     const ax = anchor.x, ay = anchor.y, ar = anchor.x + anchor.w, ab = anchor.y + anchor.h;
+    // The part of the page the student sees now, between the toolbar and the message box. A reply
+    // should land there so the question and the answer are both in view; scrolling is a last resort.
+    const viewTop = this.scroller.scrollTop + VIEW_TOP;
+    const viewBottom = this.scroller.scrollTop + this.viewHeight - VIEW_BOTTOM;
     let best = null;
     for (const layout of layouts) {
       if (layout.w > this.docWidth - 2 * MARGIN) continue;
@@ -609,7 +734,8 @@ export class Board {
         for (let x = MARGIN; x <= maxX; x += CELL) {
           const dx = Math.max(0, ax - (x + layout.w), x - ar);
           const dy = Math.max(0, ay - (y + layout.h), y - ab);
-          let cost = Math.hypot(dx, dy) + grow + shape;
+          const hidden = Math.max(0, y + layout.h - viewBottom) + Math.max(0, viewTop - y);
+          let cost = Math.hypot(dx, dy) + grow + shape + hidden * OFFSCREEN_COST;
           if (y + layout.h < ab) cost += 150 + (ab - y - layout.h) * 2;   // entirely above the anchor
           else if (y < ay - 20) cost += (ay - 20 - y) * 1.5;
           if (best && cost >= best.cost) continue;
@@ -636,34 +762,61 @@ export class Board {
   }
 
   // Places a tutor reply near the anchor, reshaping it (narrow beside content, wide below, diagram
-  // beside or under the text) to fit the free space; its words then appear one by one.
+  // beside or under the text) to fit the free space; it is then written out as handwriting.
   addTutorReply(reply, reading, anchor) {
-    const content = { reading, text: reply.text, diagram: reply.diagram };
+    const content = { mode: "ask", reading, text: reply.text, diagram: reply.diagram };
     const seed = this.nextId * 7919;
     const full = this.docWidth - 2 * MARGIN;
     const layouts = [];
-    for (const wrap of [200, 260, 320, 380, R.TEXT.wrapWidth]) {
+    // Several shapes (narrow or wide text, diagram in the text or beside it, large or smaller
+    // diagram); placement picks the one that fits in view closest to the question.
+    const diagramHeights = reply.diagram ? [R.DIAGRAM.maxH, 320, 230] : [R.DIAGRAM.maxH];
+    for (const wrap of [200, 260, 320, 380, 440, 520, 620]) {
       if (wrap > full) continue;
-      // Diagram under the text, then (when it fits) beside it.
-      layouts.push(R.layoutReply(this.ctx, content, Math.max(wrap, 320), seed, wrap));
-      if (reply.diagram && wrap + 28 + 320 <= full) layouts.push(R.layoutReply(this.ctx, content, wrap + 28 + 320, seed, wrap));
+      for (const dh of diagramHeights) {
+        layouts.push(R.layoutReply(this.ctx, content, Math.max(wrap, 420), seed, wrap, dh));
+        // Beside: give the diagram as much of the remaining width as it can use.
+        if (reply.diagram && wrap + 32 + R.DIAGRAM.minBeside <= full) {
+          layouts.push(R.layoutReply(this.ctx, content, Math.min(full, wrap + 32 + R.DIAGRAM.maxW), seed, wrap, dh));
+        }
+      }
     }
     if (!layouts.length) layouts.push(R.layoutReply(this.ctx, content, full, seed, full));
     const item = this.placeBlock(layouts, anchor, "reply");
-    const words = layouts.find((l) => l.ops === item.ops).words;
-    const msPerWord = Math.min(R.REVEAL.msPerWord, R.REVEAL.maxMs / Math.max(1, words));
-    item.reveal = { start: performance.now(), msPerWord, words };
+    item.content = content;
+    const total = R.scheduleWriting(this.ctx, item.ops);
+    // speed > 1 plays a very long reply faster so it stays under WRITE.maxMs.
+    if (total > 0) item.write = { start: performance.now(), total, speed: Math.max(1, total / R.WRITE.maxMs) };
     this.requestRender();
+    this.onChange();
     return item;
   }
 
+  isWriting(item) {
+    return Boolean(item) && this.tutorItems.includes(item) && R.isRevealing(item, performance.now());
+  }
+
+  // Milliseconds until the reply is fully written.
+  writingLeft(item) {
+    return item ? R.writingLeft(item, performance.now()) : 0;
+  }
+
+  stopWriting(item) {
+    R.stopWriting(item, performance.now());
+    this.requestRender();
+  }
+
   addUserNote(text, anchor) {
-    return this.placeBlock([R.layoutUserNote(this.ctx, text, this.docWidth - 2 * MARGIN)], anchor, "note");
+    const item = this.placeBlock([R.layoutUserNote(this.ctx, text, this.docWidth - 2 * MARGIN)], anchor, "note");
+    item.content = { text };
+    this.onChange();
+    return item;
   }
 
   removeItem(item) {
     this.tutorItems = this.tutorItems.filter((it) => it !== item);
     this.requestRender();
+    this.onChange();
   }
 
   // Default spot for new output when nothing anchors it: near the top of the visible area,
@@ -698,9 +851,10 @@ export class Board {
     const top = this.scroller.scrollTop;
     const h = this.viewHeight;
     let target = null;
+    // Only when the block does not fit in view, and only as far as needed (never hiding its top).
     // Leave room for the floating toolbar at the top and the composer at the bottom.
-    if (r.y + r.h > top + h - 150) target = Math.min(r.y - 90, r.y + r.h - h + 170);
-    else if (r.y < top + 80) target = r.y - 90;
+    if (r.y + r.h > top + h - VIEW_BOTTOM) target = Math.min(r.y - VIEW_TOP - 10, r.y + r.h - h + VIEW_BOTTOM + 16);
+    else if (r.y < top + VIEW_TOP) target = r.y - VIEW_TOP - 10;
     if (target !== null) this.scroller.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
   }
 
@@ -722,4 +876,28 @@ export class Board {
 
 function inside(p, r) {
   return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+}
+
+// Even-odd ray casting; the polygon is treated as closed.
+function pointInPolygon(p, poly) {
+  let isIn = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) isIn = !isIn;
+  }
+  return isIn;
+}
+
+// Moves a lasso: its drawn loop, the polygon used for the crop, and its bounds.
+function shiftSelection(sel, dx, dy) {
+  for (const p of sel.stroke.points) {
+    p.x += dx;
+    p.y += dy;
+  }
+  for (const p of sel.polygon) {
+    p.x += dx;
+    p.y += dy;
+  }
+  sel.bounds = { ...sel.bounds, x: sel.bounds.x + dx, y: sel.bounds.y + dy };
+  delete sel.stroke._bounds; // strokeBounds caches by point count, which a move does not change
 }

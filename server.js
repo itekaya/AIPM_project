@@ -1,4 +1,4 @@
-// HTTP server: serves the canvas UI, the tutor endpoint, and the key status endpoint.
+// HTTP server: serves the canvas UI, the tutor endpoint, the key status endpoint, and the course/page storage API.
 import express from "express";
 import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -8,6 +8,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import defaultConfig from "./config.js";
 import { KeyPool } from "./keyPool.js";
 import { runTurn, checkTurnInput } from "./tutor.js";
+import { openStorage, openTestStorage } from "./lib/storage.js";
+import { coursesRouter } from "./routes/courses.js";
+import { blobsRouter } from "./routes/blobs.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -75,13 +78,14 @@ export function rateLimiter({ max = 0, windowSeconds = 600, message, now = () =>
   };
 }
 
-export function createApp({ config = defaultConfig, env = {}, envFileFound = true, fetchImpl, now, logger = console, trustProxy = false } = {}) {
+export function createApp({ config = defaultConfig, env = {}, envFileFound = true, fetchImpl, now, logger = console, trustProxy = false, storage } = {}) {
+  // Tests omit storage and get a throwaway data folder; main() passes the real one.
+  storage = storage || openTestStorage();
   const pool = new KeyPool({ env, config, envFileFound, fetchImpl, now, logger });
   const app = express();
   app.disable("x-powered-by");
   // Behind a host's proxy (Render), the client IP comes from X-Forwarded-For.
   if (trustProxy) app.set("trust proxy", 1);
-  app.use(express.json({ limit: "20mb" }));
 
   // Optional access code: when ACCESS_CODE is set, the API answers only requests that send it.
   const accessCode = String(env.ACCESS_CODE || "").trim();
@@ -98,7 +102,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     res.json({ required: Boolean(accessCode) });
   });
 
-  app.post("/api/access", limitAccessAttempts, (req, res) => {
+  app.post("/api/access", limitAccessAttempts, express.json({ limit: "10kb" }), (req, res) => {
     if (!accessCode || sameCode(req.body?.code ?? "", accessCode)) return res.json({ ok: true });
     res.status(401).json({ error: "This access code is not correct.", code: "access_code" });
   });
@@ -107,7 +111,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     res.json(pool.status());
   });
 
-  app.post("/api/tutor", requireCode, limitTutor, async (req, res) => {
+  app.post("/api/tutor", requireCode, limitTutor, express.json({ limit: "20mb" }), async (req, res) => {
     const problem = checkTurnInput(req.body);
     if (problem) return res.status(400).json({ error: problem, meta: null });
 
@@ -129,16 +133,26 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     }
   });
 
+  // Storage API: courses, notebooks, pages (behind the access code), blobs and /files.
+  app.use(["/api/courses", "/api/notebooks", "/api/pages"], requireCode);
+  app.use(coursesRouter({ storage }));
+  app.use(blobsRouter({ storage, requireCode }));
+
   app.use(express.static(path.join(ROOT, "public")));
 
   // Malformed or oversized JSON bodies.
   app.use((err, req, res, next) => {
-    if (err?.type === "entity.too.large") return res.status(413).json({ error: "The images are too large to send. Reduce the selection or the amount of ink and send again.", meta: null });
+    if (err?.type === "entity.too.large") {
+      const error = req.path.startsWith("/api/tutor")
+        ? "The images are too large to send. Reduce the selection or the amount of ink and send again."
+        : "The page is too large to save. Remove some images or ink.";
+      return res.status(413).json({ error, meta: null });
+    }
     if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "Request body is not valid JSON.", meta: null });
     next(err);
   });
 
-  return { app, pool };
+  return { app, pool, storage };
 }
 
 function openBrowser(url) {
@@ -162,16 +176,17 @@ function main() {
   const hosted = Boolean(process.env.PORT);
   const port = Number(process.env.PORT) || Number(defaultConfig.port) || 3000;
   const host = process.env.HOST || (hosted ? "0.0.0.0" : defaultConfig.host || "127.0.0.1");
-  const { app, pool } = createApp({ config: defaultConfig, env, envFileFound: found || keysFromProcess, trustProxy: hosted });
+  const storage = openStorage({ dataDir: path.resolve(ROOT, defaultConfig.dataDir || "data") });
+  const { app, pool } = createApp({ config: defaultConfig, env, envFileFound: found || keysFromProcess, trustProxy: hosted, storage });
   const url = hosted ? `http://${host}:${port}` : `http://localhost:${port}`;
 
   const server = app.listen(port, host, () => {
     console.log(`Server running at ${url}`);
+    console.log(`Data folder: ${storage.dataDir}`);
     const status = pool.status();
     if (!found && !keysFromProcess) console.log("No .env file found. Copy .env.example to .env and add keys.");
     if (!found && keysFromProcess) console.log("Using API keys from environment variables.");
     if (env.ACCESS_CODE) console.log("Access code is on: visitors must enter ACCESS_CODE.");
-    else if (hosted) console.log("Warning: ACCESS_CODE is not set, so anyone with the link can use your API keys.");
     for (const n of status.notices) console.log(`Note: ${n}`);
     if (status.keys.length) console.log(`Keys loaded: ${status.keys.map((k) => (k.model ? `${k.label} (${k.model})` : k.label)).join(", ")}`);
     if (defaultConfig.openBrowserOnStart && !hosted) openBrowser(url);

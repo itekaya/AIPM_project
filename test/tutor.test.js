@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { extractJson, validateTutorReply, sanitizeDiagram, buildMessages, checkTurnInput, runTurn, SYSTEM_PROMPT } from "../tutor.js";
+import { compileFormula } from "../public/mathexpr.js";
 
 const reply = {
   student_ink_reading: "why is the area pi r^2",
@@ -56,6 +57,48 @@ test("sanitizeDiagram keeps valid elements and drops invalid ones", () => {
   assert.equal(d.elements[1].color, "red");
   assert.equal(sanitizeDiagram({ width: 0, height: 10, elements: [] }), null);
   assert.equal(sanitizeDiagram(null), null);
+});
+
+test("compileFormula reads usual math notation and rejects anything else", () => {
+  const cases = [
+    ["x^2 - 3x + 2", 2, 0], ["2sin(x)", Math.PI / 2, 2], ["y = e^(-x)", 0, 1], ["-x^2", 3, -9],
+    ["(x-1)(x+1)", 3, 8], ["f(x) = 1/x", 4, 0.25], ["|x - 2|", 0, 2], ["sin^2(x) + cos^2(x)", 0.7, 1],
+    ["ln(x)", Math.E, 1], ["log(100)", 0, 2], ["x**3", 2, 8], ["sqrt(x)", 9, 3]
+  ];
+  for (const [src, x, want] of cases) {
+    const f = compileFormula(src);
+    assert.ok(f, `could not read ${src}`);
+    assert.ok(Math.abs(f(x) - want) < 1e-9, `${src} at ${x} gave ${f(x)}`);
+  }
+  for (const bad of ["alert(1)", "x; process.exit()", "constructor", "x +", "", "x".repeat(200)]) {
+    assert.equal(compileFormula(bad), null, `accepted ${JSON.stringify(bad)}`);
+  }
+});
+
+test("sanitizeDiagram keeps graphs, angles and polygons, and drops unreadable formulas", () => {
+  const d = sanitizeDiagram({
+    width: 400,
+    height: 300,
+    elements: [
+      {
+        type: "graph", x: 20, y: 20, w: 360, h: 260, xmin: -3, xmax: 3,
+        functions: [{ fn: "x^2 - 1", color: "red", label: "y = x^2 - 1" }, { fn: "require('fs')" }],
+        points: [{ x: 1, y: 0, label: "(1, 0)" }, { x: "a", y: 0 }],
+        areas: [{ fn: "x^2 - 1", from: -1, to: 1, color: "yellow" }]
+      },
+      { type: "graph", x: 0, y: 0, w: 10, h: 10, xmin: 3, xmax: 1, functions: ["x"] },
+      { type: "angle", x: 0, y: 0, x1: 10, y1: 0, x2: 0, y2: -10, right: true, label: "90°" },
+      { type: "polygon", points: [[0, 0], [10, 0], [5, 8]], fill: "yellow", color: "green" }
+    ]
+  });
+  assert.deepEqual(d.elements.map((e) => e.type), ["graph", "angle", "polygon"]);
+  const g = d.elements[0];
+  assert.deepEqual(g.functions, [{ fn: "x^2 - 1", color: "red", label: "y = x^2 - 1" }]);
+  assert.deepEqual(g.points, [{ x: 1, y: 0, label: "(1, 0)" }]);
+  assert.equal(g.areas[0].color, "yellow");
+  assert.equal(d.elements[1].right, true);
+  assert.equal(d.elements[2].fill, "yellow");
+  assert.equal(d.elements[2].color, "green");
 });
 
 test("the system prompt is a normal helpful tutor, not answer-withholding", () => {

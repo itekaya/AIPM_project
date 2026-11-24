@@ -1,5 +1,6 @@
 // Drawing primitives: paper, strokes, images, tutor output (text, diagrams, typed notes)
 // and the image crops sent to the server.
+import { compileFormula } from "./mathexpr.js";
 
 export const COLORS = {
   paper: "#ffffff",
@@ -23,8 +24,20 @@ export const FONTS = {
 
 export const GRID = 26;
 
-// Word-by-word reveal of tutor replies.
-export const REVEAL = { msPerWord: 70, maxMs: 9000, fadeMs: 260 };
+// Handwriting playback of tutor replies: the text is written letter by letter, then the diagram
+// is drawn stroke by stroke. Tune these to change the pace.
+export const WRITE = {
+  charMs: 30,           // time to write an average letter
+  spaceMs: 45,          // pause between words
+  lineMs: 120,          // pause before starting the next line
+  diagramPauseMs: 200,  // pause between the text and the diagram
+  drawPxPerMs: 0.8,     // pen speed along diagram lines (0.8 = 800 px per second)
+  minStrokeMs: 80,      // even a tiny stroke takes this long
+  liftMs: 70,           // pen lift between two strokes
+  dotMs: 80,
+  fillFadeMs: 300,      // shaded regions fade in after the outlines are drawn
+  maxMs: 20000          // a longer reply is written faster so it never takes more than this
+};
 
 export const TEXT = {
   replySize: 27,
@@ -32,8 +45,22 @@ export const TEXT = {
   readingSize: 19,
   readingLine: 23,
   labelSize: 19,
+  formulaSize: 32,
   wrapWidth: 440
 };
+
+// Diagram sizes on the page (px). The model's own box is scaled up to fit these.
+export const DIAGRAM = { maxW: 600, maxH: 440, maxScale: 3, minBeside: 220 };
+
+// Pen colors the tutor may use in diagrams; blue is its default ink.
+const PENS = { blue: "#3451d1", red: "#d6453d", green: "#1f8a4c", orange: "#e07b00", black: "#26262b" };
+const FILLS = {
+  teal: "rgba(52, 81, 209, 0.14)", blue: "rgba(52, 81, 209, 0.14)", red: "rgba(229, 72, 77, 0.18)",
+  green: "rgba(31, 138, 76, 0.16)", yellow: "rgba(240, 190, 30, 0.28)", orange: "rgba(224, 123, 0, 0.18)"
+};
+const LABEL_SIZES = { small: 16, normal: 19, large: 25 };
+// A reply line [[diagram]] marks where the drawing is made during the explanation.
+const DIAGRAM_MARK = /^\s*(diagram|drawing|figure|picture|sketch)\s*$/i;
 
 // ---------- geometry helpers ----------
 
@@ -314,8 +341,8 @@ function roundRect(ctx, x, y, w, h, r) {
 // ---------- tutor output as drawing operations ----------
 // A tutor block is { w, h, ops } in local coordinates. Op types:
 // path {pts, closed, width}, fill {pts, color}, dot {x, y, r}, card {x, y, w, h, r, color},
-// text {x, y, text, size, color, weight, font}. Text ops with `w0` (index of the first word) are
-// revealed word by word; ops marked `late` fade in once all words are shown.
+// text {x, y, text, size, color, weight, font}. Text ops marked `write` and all diagram ops are
+// played back as handwriting (see scheduleWriting); other ops appear at once.
 
 export function wrapText(ctx, text, font, maxWidth) {
   ctx.save();
@@ -343,23 +370,95 @@ export function wrapText(ctx, text, font, maxWidth) {
   return { lines, width };
 }
 
-function fontFor(op) {
-  return `${op.weight || 400} ${op.size}px ${op.font === "ui" ? FONTS.ui : FONTS.hand}`;
+function fontFor(op, size = op.size) {
+  return `${op.weight || 400} ${size}px ${op.font === "ui" ? FONTS.ui : FONTS.hand}`;
 }
 
-// With `wordStart` set, each line op records the index of its first word for the reveal.
-function textOps(ctx, text, { x, y, size, lineHeight, color, weight = 400, maxWidth, font = "hand", wordStart = null }) {
-  const { lines, width } = wrapText(ctx, text, fontFor({ size, weight, font }), maxWidth);
-  let next = wordStart;
+// Handwritten math: x^2, x^{n+1} and e^(x+1) are raised; x_1 and a_{n} are lowered; * becomes a
+// centered dot. Returns segments [{ s, k }] with k = 1 (raised), -1 (lowered) or 0.
+export function parseMath(text) {
+  const segs = [];
+  const re = /([\^_])(?:\{([^}]*)\}|\(([^)]*)\)|(-?\d+(?:\.\d+)?|[A-Za-z]))/g;
+  let last = 0;
+  let m;
+  const plain = (s) => s && segs.push({ s: s.replace(/\*/g, "·"), k: 0 });
+  while ((m = re.exec(text))) {
+    plain(text.slice(last, m.index));
+    segs.push({ s: m[2] ?? m[3] ?? m[4], k: m[1] === "^" ? 1 : -1 });
+    last = re.lastIndex;
+  }
+  plain(text.slice(last));
+  return segs.filter((g) => g.s);
+}
+
+// Segments of a text op with their x offsets, plus every letter boundary (for the writing sweep).
+function segLayout(ctx, op) {
+  if (op._segs) return op._segs;
+  const segs = op.font === "ui" ? [{ s: op.text, k: 0 }] : parseMath(op.text);
+  const out = { segs: [], stops: [{ x: 0, space: false }], width: 0 };
+  let x = 0;
+  ctx.save();
+  for (const g of segs) {
+    const size = g.k ? Math.round(op.size * 0.62) : op.size;
+    ctx.font = fontFor(op, size);
+    out.segs.push({ ...g, x, size });
+    for (let i = 0; i < g.s.length; i++) {
+      out.stops.push({ x: x + ctx.measureText(g.s.slice(0, i + 1)).width, space: g.s[i] === " " });
+    }
+    x += ctx.measureText(g.s).width;
+  }
+  ctx.restore();
+  out.width = x;
+  op._segs = out;
+  return out;
+}
+
+function drawSegs(ctx, op) {
+  const { segs } = segLayout(ctx, op);
+  ctx.fillStyle = op.color || COLORS.tutor;
+  ctx.textBaseline = op.middle ? "middle" : "top";
+  for (const g of segs) {
+    ctx.font = fontFor(op, g.size);
+    let dy = 0;
+    if (g.k === 1) dy = op.middle ? -op.size * 0.32 : -op.size * 0.1;
+    else if (g.k === -1) dy = op.middle ? op.size * 0.28 : op.size * 0.5;
+    ctx.fillText(g.s, op.x + g.x, op.y + dy);
+  }
+}
+
+// With `write` set, the line ops are played back as handwriting.
+function textOps(ctx, text, { x, y, size, lineHeight, color, weight = 400, maxWidth, font = "hand", write = false }) {
+  const { lines } = wrapText(ctx, text, fontFor({ size, weight, font }), maxWidth);
   const ops = lines.map((line, i) => {
     const op = { t: "text", x, y: y + i * lineHeight, text: line, size, color, weight, font };
-    if (wordStart !== null) {
-      op.w0 = next;
-      next += line ? line.split(" ").length : 0;
-    }
+    if (write) op.write = true;
     return op;
   });
-  return { ops, w: width, h: lines.length * lineHeight, words: wordStart === null ? 0 : next - wordStart };
+  const width = Math.max(0, ...ops.map((op) => segLayout(ctx, op).width));
+  return { ops, w: width, h: lines.length * lineHeight };
+}
+
+// A key formula on its own line, written larger and framed by a hand-drawn box.
+function formulaOps(ctx, text, { x, y, maxWidth, seed }) {
+  const r = rng(seed);
+  let size = TEXT.formulaSize;
+  let op = { t: "text", x: 0, y: 0, text, size, color: COLORS.tutor, write: true };
+  const padX = 16, padY = 10;
+  // Shrink a long formula to fit the column.
+  while (size > 20 && segLayout(ctx, op).width + 2 * padX > maxWidth) {
+    size -= 2;
+    op = { ...op, size, _segs: undefined };
+  }
+  const w = segLayout(ctx, op).width + 2 * padX;
+  const h = size * 1.25 + 2 * padY;
+  op.x = x + padX;
+  op.y = y + padY;
+  const corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]];
+  const frame = [];
+  for (let i = 0; i < 4; i++) {
+    frame.push({ t: "path", pts: wobbleLine(r, ...corners[i], ...corners[i + 1], 1.6, 3), width: 1.8, frame: true });
+  }
+  return { ops: [op, ...frame], w, h };
 }
 
 function wobblePoints(r, pts, amp) {
@@ -431,10 +530,7 @@ function opsBounds(ctx, ops) {
     else if (op.t === "dot") { add(op.x - op.r, op.y - op.r); add(op.x + op.r, op.y + op.r); }
     else if (op.t === "card") { add(op.x, op.y); add(op.x + op.w, op.y + op.h); }
     else if (op.t === "text") {
-      ctx.save();
-      ctx.font = fontFor(op);
-      const w = ctx.measureText(op.text).width;
-      ctx.restore();
+      const w = segLayout(ctx, op).width;
       const top = op.middle ? op.y - op.size * 0.6 : op.y;
       add(op.x, top);
       add(op.x + w, top + op.size * 1.2);
@@ -444,50 +540,330 @@ function opsBounds(ctx, ops) {
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
+// ---------- exact diagram parts: graphs, angles, polygons ----------
+
+const AXIS_COLOR = "#26262b";
+const TICK_COLOR = "rgba(38, 38, 43, 0.75)";
+const GRID_COLOR = "rgba(38, 38, 43, 0.12)";
+const SERIES = ["blue", "red", "green", "orange"];
+
+// A round tick step (1, 2 or 5 times a power of ten) giving about `target` ticks over `range`.
+function niceStep(range, target) {
+  const raw = range / Math.max(1, target);
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const n = raw / mag;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * mag;
+}
+
+function formatTick(v, step) {
+  const decimals = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+  return String(Number(v.toFixed(Math.min(4, decimals)))).replace("-", "−");
+}
+
+// Concatenates hand-drawn edges into one path, so a polygon is drawn in one pen stroke.
+function polyPath(r, pts, closed, amp) {
+  const list = closed ? [...pts, pts[0]] : pts;
+  const out = [];
+  for (let i = 0; i < list.length - 1; i++) {
+    const seg = wobbleLine(r, ...list[i], ...list[i + 1], amp);
+    out.push(...(i === 0 ? seg : seg.slice(1)));
+  }
+  return out;
+}
+
+// A label positioned by its center; placeLabels may move it off lines and other labels.
+function labelOp(ctx, text, cx, cy, size, color, { fixed = false } = {}) {
+  const op = { t: "text", x: 0, y: cy, text, size, color, middle: true, write: true, cx, cy, nudge: !fixed, quick: fixed };
+  op.x = cx - segLayout(ctx, op).width / 2;
+  return op;
+}
+
+// Ops for a graph element: grid, axes with arrowheads, ticks with numbers, shaded areas, curves
+// sampled from the formulas, and points, all at exact positions. P maps diagram units to pixels.
+function graphOps(ctx, r, g, P, s) {
+  const fns = g.functions.map((f) => ({ ...f, f: compileFormula(f.fn) })).filter((f) => f.f);
+  let { ymin, ymax } = g;
+  if (ymin === undefined) {
+    // No y range given: fit the curves and points.
+    const ys = g.points.map((p) => p.y);
+    for (const f of fns) {
+      for (let i = 0; i <= 200; i++) {
+        const v = f.f(g.xmin + ((g.xmax - g.xmin) * i) / 200);
+        if (Number.isFinite(v)) ys.push(v);
+      }
+    }
+    ys.sort((a, b) => a - b);
+    // Ignore the extreme tails (asymptotes) when there are enough samples.
+    const lo = ys[Math.floor(ys.length * 0.03)] ?? -1, hi = ys[Math.ceil(ys.length * 0.97) - 1] ?? 1;
+    const pad = (hi - lo || 2) * 0.12;
+    ymin = lo - pad;
+    ymax = hi + pad;
+    // Show the x-axis when it is reasonably close to the curves.
+    if (ymin > 0 && ymin < (ymax - ymin) * 0.5) ymin = 0;
+    if (ymax < 0 && -ymax < (ymax - ymin) * 0.5) ymax = 0;
+  }
+  const X = (v) => g.x + ((v - g.xmin) / (g.xmax - g.xmin)) * g.w;
+  const Y = (v) => g.y + g.h - ((v - ymin) / (ymax - ymin)) * g.h;
+  const S = (vx, vy) => P(X(vx), Y(vy));
+  const ops = [], fills = [], labels = [];
+
+  const x0 = g.xmin <= 0 && g.xmax >= 0 ? 0 : g.xmin;   // where the y-axis stands
+  const y0 = ymin <= 0 && ymax >= 0 ? 0 : ymin;          // where the x-axis lies
+  const pxW = g.w * s, pxH = g.h * s;
+  const xStep = niceStep(g.xmax - g.xmin, Math.max(2, Math.min(8, Math.floor(pxW / 46))));
+  const yStep = niceStep(ymax - ymin, Math.max(2, Math.min(7, Math.floor(pxH / 34))));
+  const xTicks = [], yTicks = [];
+  for (let v = Math.ceil(g.xmin / xStep) * xStep; v <= g.xmax + 1e-9; v += xStep) xTicks.push(v);
+  for (let v = Math.ceil(ymin / yStep) * yStep; v <= ymax + 1e-9; v += yStep) yTicks.push(v);
+
+  if (g.grid) {
+    for (const v of xTicks) ops.push({ t: "path", pts: [S(v, ymin), S(v, ymax)], width: 1, color: GRID_COLOR, quick: true });
+    for (const v of yTicks) ops.push({ t: "path", pts: [S(g.xmin, v), S(g.xmax, v)], width: 1, color: GRID_COLOR, quick: true });
+  }
+
+  // Axes, each with an arrowhead at its positive end.
+  const axis = (a, b) => {
+    ops.push({ t: "path", pts: wobbleLine(r, ...a, ...b, 0.6), width: 1.8, color: AXIS_COLOR });
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    for (const side of [-1, 1]) {
+      const t = ang + Math.PI + side * 0.45;
+      ops.push({ t: "path", pts: [b, [b[0] + Math.cos(t) * 10, b[1] + Math.sin(t) * 10]], width: 1.8, color: AXIS_COLOR });
+    }
+  };
+  axis(S(g.xmin, y0), [S(g.xmax, y0)[0] + 10, S(g.xmax, y0)[1]]);
+  axis(S(x0, ymin), [S(x0, ymax)[0], S(x0, ymax)[1] - 10]);
+
+  // Ticks and their numbers (fixed positions; other labels move around them).
+  for (const v of xTicks) {
+    if (Math.abs(v - x0) < xStep * 1e-6 && x0 === 0 && y0 === 0) continue;
+    const [px, py] = S(v, y0);
+    ops.push({ t: "path", pts: [[px, py - 4], [px, py + 4]], width: 1.4, color: AXIS_COLOR, quick: true });
+    ops.push(labelOp(ctx, formatTick(v, xStep), px, py + 15, 14, TICK_COLOR, { fixed: true }));
+  }
+  for (const v of yTicks) {
+    if (Math.abs(v - y0) < yStep * 1e-6 && x0 === 0 && y0 === 0) continue;
+    const [px, py] = S(x0, v);
+    ops.push({ t: "path", pts: [[px - 4, py], [px + 4, py]], width: 1.4, color: AXIS_COLOR, quick: true });
+    const text = formatTick(v, yStep);
+    const op = labelOp(ctx, text, 0, py, 14, TICK_COLOR, { fixed: true });
+    op.x = px - 8 - segLayout(ctx, op).width;
+    ops.push(op);
+  }
+  if (x0 === 0 && y0 === 0) {
+    const [px, py] = S(0, 0);
+    ops.push(labelOp(ctx, "0", px - 9, py + 14, 14, TICK_COLOR, { fixed: true }));
+  }
+  if (g.xlabel) {
+    const [px, py] = S(g.xmax, y0);
+    const op = labelOp(ctx, g.xlabel, 0, py - 14, 17, AXIS_COLOR);
+    op.x = px + 4;
+    op.cx = op.x + segLayout(ctx, op).width / 2;
+    labels.push(op);
+  }
+  if (g.ylabel) {
+    const [px, py] = S(x0, ymax);
+    labels.push(labelOp(ctx, g.ylabel, px + 8 + segLayout(ctx, { t: "text", text: g.ylabel, size: 17 }).width / 2, py - 6, 17, AXIS_COLOR));
+  }
+
+  // Shaded areas between a curve and the x-axis (or a second curve).
+  for (const a of g.areas) {
+    const f1 = compileFormula(a.fn), f2 = a.fn2 ? compileFormula(a.fn2) : () => 0;
+    if (!f1 || !f2) continue;
+    const clampY = (v) => Math.max(ymin, Math.min(ymax, Number.isFinite(v) ? v : 0));
+    const top = [], bottom = [];
+    const lo = Math.max(a.from, g.xmin), hi = Math.min(a.to, g.xmax);
+    for (let i = 0; i <= 80; i++) {
+      const vx = lo + ((hi - lo) * i) / 80;
+      top.push(S(vx, clampY(f1(vx))));
+      bottom.push(S(vx, clampY(f2(vx))));
+    }
+    fills.push({ t: "fill", pts: [...top, ...bottom.reverse()], color: FILLS[a.color] || FILLS.blue });
+  }
+
+  // Curves: sampled densely, split where they leave the box or jump (asymptotes).
+  fns.forEach((f, n) => {
+    const color = PENS[f.color || SERIES[n % SERIES.length]];
+    const lo = Math.max(g.xmin, f.from ?? g.xmin), hi = Math.min(g.xmax, f.to ?? g.xmax);
+    const segs = [];
+    let cur = [];
+    let prev = null;
+    const span = ymax - ymin;
+    for (let i = 0; i <= 400; i++) {
+      const vx = lo + ((hi - lo) * i) / 400;
+      const vy = f.f(vx);
+      const ok = Number.isFinite(vy) && vy >= ymin - span * 0.02 && vy <= ymax + span * 0.02;
+      const jump = prev !== null && Number.isFinite(vy) && Math.abs(vy - prev) > span * 0.6;
+      if (!ok || jump) {
+        if (cur.length > 1) segs.push(cur);
+        cur = [];
+      }
+      if (ok) cur.push(S(vx, vy));
+      prev = Number.isFinite(vy) ? vy : null;
+    }
+    if (cur.length > 1) segs.push(cur);
+    for (const pts of segs) ops.push({ t: "path", pts, width: 2.4, color, dashed: Boolean(f.dashed) });
+    if (f.label && segs.length) {
+      // Name the curve near the end of its longest piece.
+      const longest = segs.reduce((a, b) => (b.length > a.length ? b : a));
+      const [px, py] = longest[Math.floor(longest.length * 0.85)];
+      labels.push(labelOp(ctx, f.label, px + 10, py - 16, 17, color));
+    }
+  });
+
+  // Points at exact coordinates, with optional dashed guides to the axes.
+  for (const p of g.points) {
+    const color = PENS[p.color] || PENS.red;
+    const [px, py] = S(p.x, p.y);
+    if (p.guides) {
+      ops.push({ t: "path", pts: [[px, py], S(p.x, y0)], width: 1.4, color, dashed: true });
+      ops.push({ t: "path", pts: [[px, py], S(x0, p.y)], width: 1.4, color, dashed: true });
+    }
+    ops.push({ t: "dot", x: px, y: py, r: 4.2, color });
+    if (p.label) {
+      const op = labelOp(ctx, p.label, px, py - 16, 16, color);
+      op.cx = px + segLayout(ctx, op).width / 2 + 8;
+      labels.push(op);
+    }
+  }
+  return { ops: [...ops, ...labels], fills };
+}
+
+// The small arc (or right-angle square) marking the angle at vertex v between arms toward a and b.
+function angleOps(ctx, r, v, a, b, right, label, color) {
+  const ua = Math.atan2(a[1] - v[1], a[0] - v[0]);
+  const ub = Math.atan2(b[1] - v[1], b[0] - v[0]);
+  let sweep = ub - ua;
+  while (sweep <= -Math.PI) sweep += 2 * Math.PI;
+  while (sweep > Math.PI) sweep -= 2 * Math.PI;
+  const arm = Math.min(Math.hypot(a[0] - v[0], a[1] - v[1]), Math.hypot(b[0] - v[0], b[1] - v[1]));
+  const rad = Math.max(10, Math.min(30, arm * 0.3));
+  const ops = [];
+  if (right) {
+    const k = rad * 0.6;
+    const p1 = [v[0] + Math.cos(ua) * k, v[1] + Math.sin(ua) * k];
+    const p3 = [v[0] + Math.cos(ub) * k, v[1] + Math.sin(ub) * k];
+    const p2 = [p1[0] + p3[0] - v[0], p1[1] + p3[1] - v[1]];
+    ops.push({ t: "path", pts: [p1, p2, p3], width: 1.8, color });
+  } else {
+    const pts = [];
+    for (let i = 0; i <= 24; i++) {
+      const t = ua + (sweep * i) / 24;
+      pts.push([v[0] + Math.cos(t) * rad, v[1] + Math.sin(t) * rad]);
+    }
+    ops.push({ t: "path", pts, width: 1.8, color });
+  }
+  if (label) {
+    const mid = ua + sweep / 2;
+    const d = rad + 13;
+    ops.push(labelOp(ctx, label, v[0] + Math.cos(mid) * d, v[1] + Math.sin(mid) * d, 17, color));
+  }
+  return ops;
+}
+
+// Moves labels off lines, dots and other labels: each label tries spots around its intended
+// position and takes the nearest one that is clear (or the least crowded one).
+function placeLabels(ctx, ops) {
+  const obstacles = [];
+  for (const op of ops) {
+    if (op.t === "path") {
+      for (let i = 0; i < op.pts.length; i++) {
+        const [x, y] = op.pts[i];
+        obstacles.push([x, y]);
+        const nxt = op.pts[i + 1];
+        if (!nxt) continue;
+        const n = Math.floor(Math.hypot(nxt[0] - x, nxt[1] - y) / 4);
+        for (let k = 1; k < n; k++) obstacles.push([x + ((nxt[0] - x) * k) / n, y + ((nxt[1] - y) * k) / n]);
+      }
+    } else if (op.t === "dot") {
+      for (const [dx, dy] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]) obstacles.push([op.x + dx, op.y + dy]);
+    }
+  }
+  const box = (op) => {
+    const w = segLayout(ctx, op).width;
+    return { x: op.x - 3, y: op.y - op.size * 0.62, w: w + 6, h: op.size * 1.24 };
+  };
+  const placed = ops.filter((op) => op.t === "text" && !op.nudge && op.middle).map(box);
+  const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const tries = [[0, 0]];
+  for (const d of [8, 14, 22, 32, 46]) {
+    for (let k = 0; k < 12; k++) tries.push([Math.cos((k * Math.PI) / 6) * d, Math.sin((k * Math.PI) / 6) * d]);
+  }
+  for (const op of ops) {
+    if (op.t !== "text" || !op.nudge) continue;
+    const w = segLayout(ctx, op).width;
+    let best = null;
+    for (const [dx, dy] of tries) {
+      const cand = { x: op.cx + dx - w / 2 - 3, y: op.cy + dy - op.size * 0.62, w: w + 6, h: op.size * 1.24 };
+      let hits = 0;
+      for (const [x, y] of obstacles) if (x >= cand.x && x <= cand.x + cand.w && y >= cand.y && y <= cand.y + cand.h) hits++;
+      let over = 0;
+      for (const b of placed) over += overlapArea(cand, b);
+      const cost = hits * 40 + over * 2 + Math.hypot(dx, dy);
+      if (!best || cost < best.cost) best = { cost, dx, dy, cand };
+      if (hits === 0 && over === 0) break;
+    }
+    op.x = op.cx + best.dx - w / 2;
+    op.y = op.cy + best.dy;
+    placed.push(best.cand);
+  }
+}
+
 // Converts a validated diagram spec into drawing operations that fit in maxW x maxH.
 export function buildDiagram(ctx, spec, maxW, maxH, seed) {
   const r = rng(seed);
-  const s = Math.min(maxW / spec.width, maxH / spec.height, 1.6);
+  const s = Math.min(maxW / spec.width, maxH / spec.height, DIAGRAM.maxScale);
   const P = (x, y) => [x * s, y * s];
   const fills = [];
   const ops = [];
-  const width = 2;
   const amp = 2.2;
 
   for (const e of spec.elements) {
+    const color = PENS[e.color] || PENS.blue;
+    const width = e.thick ? 3.4 : 2;
+    const path = (pts) => ({ t: "path", pts, width, color, dashed: Boolean(e.dashed) });
     if (e.type === "line") {
-      ops.push({ t: "path", pts: wobbleLine(r, ...P(e.x1, e.y1), ...P(e.x2, e.y2), amp), width });
+      ops.push(path(wobbleLine(r, ...P(e.x1, e.y1), ...P(e.x2, e.y2), amp)));
     } else if (e.type === "arrow") {
       const [ax, ay] = P(e.x1, e.y1), [bx, by] = P(e.x2, e.y2);
-      ops.push({ t: "path", pts: wobbleLine(r, ax, ay, bx, by, amp), width });
+      ops.push(path(wobbleLine(r, ax, ay, bx, by, amp)));
       const ang = Math.atan2(by - ay, bx - ax);
+      const head = e.thick ? 16 : 12;
       for (const side of [-1, 1]) {
         const a = ang + Math.PI + side * (0.45 + (r() - 0.5) * 0.1);
-        ops.push({ t: "path", pts: wobbleLine(r, bx, by, bx + Math.cos(a) * 12, by + Math.sin(a) * 12, 0.8), width });
+        ops.push({ ...path(wobbleLine(r, bx, by, bx + Math.cos(a) * head, by + Math.sin(a) * head, 0.8)), dashed: false });
       }
     } else if (e.type === "rect") {
       const [x, y] = P(e.x, e.y), [x2, y2] = P(e.x + e.w, e.y + e.h);
       const corners = [[x, y], [x2, y], [x2, y2], [x, y2], [x, y]];
-      for (let i = 0; i < 4; i++) {
-        ops.push({ t: "path", pts: wobbleLine(r, ...corners[i], ...corners[i + 1], amp, 3), width });
-      }
+      for (let i = 0; i < 4; i++) ops.push(path(wobbleLine(r, ...corners[i], ...corners[i + 1], amp, 3)));
     } else if (e.type === "ellipse") {
       const [cx, cy] = P(e.cx, e.cy);
-      ops.push({ t: "path", pts: ellipsePoints(r, cx, cy, e.rx * s, e.ry * s), width });
+      ops.push(path(ellipsePoints(r, cx, cy, e.rx * s, e.ry * s)));
     } else if (e.type === "dot") {
       const [x, y] = P(e.x, e.y);
-      ops.push({ t: "dot", x, y, r: 3.4 });
+      ops.push({ t: "dot", x, y, r: 3.6, color });
     } else if (e.type === "curve") {
       const pts = e.points.map(([x, y]) => P(x, y));
-      ops.push({ t: "path", pts: wobblePoints(r, catmullRom(pts), 0.9), width });
+      ops.push(path(wobblePoints(r, catmullRom(pts), 0.9)));
     } else if (e.type === "fill") {
       const pts = e.points.map(([x, y]) => P(x, y));
-      fills.push({ t: "fill", pts: wobblePoints(r, pts, 1.5), color: e.color === "red" ? COLORS.fillRed : COLORS.fillTeal });
+      fills.push({ t: "fill", pts: wobblePoints(r, pts, 1.5), color: FILLS[e.color] || FILLS.blue });
+    } else if (e.type === "polygon") {
+      const pts = e.points.map(([x, y]) => P(x, y));
+      if (e.fill) fills.push({ t: "fill", pts, color: FILLS[e.fill] || FILLS.blue });
+      ops.push(path(polyPath(r, pts, e.closed !== false && pts.length > 2, 1.4)));
+    } else if (e.type === "angle") {
+      ops.push(...angleOps(ctx, r, P(e.x, e.y), P(e.x1, e.y1), P(e.x2, e.y2), e.right, e.label, color));
+    } else if (e.type === "graph") {
+      const g = graphOps(ctx, r, e, P, s);
+      fills.push(...g.fills);
+      ops.push(...g.ops);
     } else if (e.type === "label") {
-      const [x, y] = P(e.x, e.y);
-      ops.push({ t: "text", x, y, text: e.text, size: TEXT.labelSize, color: COLORS.tutor, middle: true });
+      // x, y is the center of the label.
+      ops.push(labelOp(ctx, e.text, ...P(e.x, e.y), LABEL_SIZES[e.size] || LABEL_SIZES.normal, color));
     }
   }
+  placeLabels(ctx, ops);
 
   const all = [...fills, ...ops];
   // Include the declared box so the diagram keeps its intended proportions.
@@ -499,8 +875,7 @@ export function buildDiagram(ctx, spec, maxW, maxH, seed) {
 
 // Lays out a tutor reply: an optional "Read as" line, the wrapped text, and an optional diagram
 // placed to the right of the text when there is room, otherwise below it.
-// `words` is the number of words revealed one by one.
-export function layoutReply(ctx, { reading, text, diagram }, availableWidth, seed, wrapWidth = TEXT.wrapWidth) {
+export function layoutReply(ctx, { reading, text, diagram }, availableWidth, seed, wrapWidth = TEXT.wrapWidth, diagramH = DIAGRAM.maxH) {
   const wrap = Math.min(wrapWidth, Math.max(160, availableWidth));
   const ops = [];
   let y = 0;
@@ -514,27 +889,168 @@ export function layoutReply(ctx, { reading, text, diagram }, availableWidth, see
     w = Math.max(w, block.w);
   }
 
-  const main = textOps(ctx, text, { x: 0, y, size: TEXT.replySize, lineHeight: TEXT.replyLine, color: COLORS.tutor, maxWidth: wrap, wordStart: 0 });
-  ops.push(...main.ops);
-  const textBottom = y + main.h;
-  w = Math.max(w, main.w);
-  let h = textBottom;
-
-  if (diagram) {
-    const gap = 28;
-    const besideRoom = availableWidth - wrap - gap;
-    const beside = besideRoom >= 180;
-    const maxW = beside ? Math.min(320, besideRoom) : Math.min(320, availableWidth);
-    const d = buildDiagram(ctx, diagram, maxW, 240, seed);
-    const dx = beside ? wrap + gap : 0;
-    const dy = beside ? y : textBottom + 14;
-    shiftOps(d.ops, dx, dy);
-    for (const op of d.ops) op.late = true;
-    ops.push(...d.ops);
-    w = Math.max(w, dx + d.w);
-    h = Math.max(h, dy + d.h);
+  // Blocks: paragraphs (split at blank lines), [[formula]] lines set apart in a frame, and the
+  // [[diagram]] line that marks where the drawing comes in the explanation.
+  const textTop = y;
+  const blocks = [];
+  let para = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = line.match(/^\s*\[\[(.+?)\]\]\s*$/);
+    if (m && DIAGRAM_MARK.test(m[1])) {
+      para = null;
+      if (diagram && !blocks.some((b) => b.diagram)) blocks.push({ diagram: true });
+    } else if (m) {
+      para = null;
+      blocks.push({ formula: m[1].trim() });
+    } else if (!line.trim()) {
+      para = null;
+    } else {
+      const clean = line.replace(/\[\[|\]\]/g, "");
+      if (para) para.push(clean);
+      else blocks.push({ para: (para = [clean]) });
+    }
   }
-  return { w, h, ops, words: main.words };
+  // No marker: draw after the first paragraph, before the text that is likely to refer to it.
+  if (diagram && !blocks.some((b) => b.diagram)) {
+    const first = blocks.findIndex((b) => b.para);
+    blocks.splice(first >= 0 ? first + 1 : blocks.length, 0, { diagram: true });
+  }
+
+  // The diagram goes beside the text when there is room, otherwise in the text where it is drawn.
+  let d = null;
+  let beside = false;
+  if (diagram) {
+    const besideRoom = availableWidth - wrap - 32;
+    beside = besideRoom >= DIAGRAM.minBeside;
+    d = buildDiagram(ctx, diagram, Math.min(DIAGRAM.maxW, beside ? besideRoom : availableWidth), diagramH, seed);
+    for (const op of d.ops) op.diagram = true;
+  }
+
+  let h = 0;
+  let k = 0;
+  for (const b of blocks) {
+    if (b.diagram) {
+      const dx = beside ? wrap + 32 : 0;
+      const dy = beside ? textTop : y + 4;
+      shiftOps(d.ops, dx, dy);
+      ops.push(...d.ops);
+      w = Math.max(w, dx + d.w);
+      h = Math.max(h, dy + d.h);
+      if (!beside) y += d.h + 18;
+    } else if (b.formula) {
+      const f = formulaOps(ctx, b.formula, { x: 0, y: y + 6, maxWidth: wrap, seed: seed + ++k });
+      ops.push(...f.ops);
+      y += f.h + 16;
+      w = Math.max(w, f.w);
+    } else {
+      const main = textOps(ctx, b.para.join("\n"), { x: 0, y, size: TEXT.replySize, lineHeight: TEXT.replyLine, color: COLORS.tutor, maxWidth: wrap, write: true });
+      ops.push(...main.ops);
+      y += main.h + 12;
+      w = Math.max(w, main.w);
+    }
+  }
+  h = Math.max(h, y);
+  return { w, h, ops };
+}
+
+// ---------- handwriting playback ----------
+
+// Gives each op of a tutor reply its place on a timeline: op.t0..op.t1 in ms from the start.
+// Everything is played in reply order: text line by line (a formula's frame right after the
+// formula), and the diagram where it sits in the explanation: outlines, arrows, dots and labels in
+// the order the tutor listed them, then its shaded regions fade in. Returns the total duration.
+export function scheduleWriting(ctx, ops) {
+  let t = 0;
+  let started = false;
+  let afterDiagram = false;
+  const pause = (ms) => {
+    if (started) t += ms;
+    started = true;
+  };
+
+  const writeText = (op) => {
+    const avg = op.size * 0.42;
+    const { stops } = segLayout(ctx, op);
+    op.cx = [0];   // x of each letter boundary, from the start of the line
+    op.ct = [0];   // time each letter starts, from op.t0
+    let time = 0;
+    for (let i = 1; i < stops.length; i++) {
+      const w = stops[i].x - stops[i - 1].x;
+      time += stops[i].space ? WRITE.spaceMs : WRITE.charMs * Math.min(1.8, Math.max(0.45, w / avg));
+      op.cx.push(stops[i].x);
+      op.ct.push(time);
+    }
+    if (op.quick) time *= 0.35; // tick numbers and other small print
+    op.t0 = t;
+    op.t1 = t + time;
+    t = op.t1;
+  };
+  const drawPath = (op) => {
+    op.len = [0];
+    for (let k = 1; k < op.pts.length; k++) {
+      const [ax, ay] = op.pts[k - 1], [bx, by] = op.pts[k];
+      op.len.push(op.len[k - 1] + Math.hypot(bx - ax, by - ay));
+    }
+    op.t0 = t;
+    op.t1 = t + (op.quick ? 30 : Math.max(WRITE.minStrokeMs, op.len[op.len.length - 1] / WRITE.drawPxPerMs));
+    t = op.t1;
+  };
+
+  let i = 0;
+  while (i < ops.length) {
+    const op = ops[i];
+    if (op.diagram) {
+      // The diagram's ops are contiguous; draw them as one sequence.
+      const group = [];
+      while (i < ops.length && ops[i].diagram) group.push(ops[i++]);
+      pause(WRITE.diagramPauseMs);
+      group.filter((g) => g.t !== "fill").forEach((g, n) => {
+        if (n > 0) t += g.quick ? 10 : WRITE.liftMs;
+        if (g.t === "path") drawPath(g);
+        else if (g.t === "text") writeText(g);
+        else {
+          g.t0 = t;
+          g.t1 = t + WRITE.dotMs;
+          t = g.t1;
+        }
+      });
+      const fills = group.filter((g) => g.t === "fill");
+      for (const g of fills) {
+        g.t0 = t;
+        g.t1 = t + WRITE.fillFadeMs;
+      }
+      if (fills.length) t += WRITE.fillFadeMs;
+      afterDiagram = true;
+      continue;
+    }
+    if (op.frame) {
+      pause(WRITE.liftMs);
+      drawPath(op);
+    } else if (op.t === "text" && op.write) {
+      pause(afterDiagram ? WRITE.diagramPauseMs : WRITE.lineMs);
+      afterDiagram = false;
+      writeText(op);
+    }
+    i++;
+  }
+  return t;
+}
+
+// The part of a path drawn after `len` pixels of pen travel.
+function partialPoints(op, len) {
+  const out = [op.pts[0]];
+  for (let k = 1; k < op.pts.length; k++) {
+    if (op.len[k] <= len) {
+      out.push(op.pts[k]);
+      continue;
+    }
+    const seg = op.len[k] - op.len[k - 1] || 1;
+    const f = (len - op.len[k - 1]) / seg;
+    const [ax, ay] = op.pts[k - 1], [bx, by] = op.pts[k];
+    out.push([ax + (bx - ax) * f, ay + (by - ay) * f]);
+    break;
+  }
+  return out;
 }
 
 // A message the student typed: plain text on a soft rounded card.
@@ -562,70 +1078,91 @@ function pathFromPoints(ctx, pts, closed) {
   if (closed) ctx.closePath();
 }
 
-// True while the item's words are still appearing (or its diagram is fading in).
-export function isRevealing(item, now) {
-  const rv = item.reveal;
-  return Boolean(rv) && now < rv.start + rv.words * rv.msPerWord + REVEAL.fadeMs;
+// Milliseconds of playback reached by `now` (Infinity when the item is not being played back).
+function playback(item, now) {
+  const rv = item.write;
+  if (!rv) return Infinity;
+  if (rv.stoppedAt !== undefined) return rv.stoppedAt;
+  const e = (now - rv.start) * rv.speed;
+  return e >= rv.total ? Infinity : e;
 }
 
-// Draws one text op; with `shown` words visible (fractional: the next word is fading in).
-function drawText(ctx, op, shown) {
-  ctx.fillStyle = op.color || COLORS.tutor;
-  ctx.font = fontFor(op);
-  ctx.textBaseline = op.middle ? "middle" : "top";
-  if (op.w0 === undefined || shown === Infinity) {
-    ctx.fillText(op.text, op.x, op.y);
+// True while the item is still being written or drawn (and was not stopped).
+export function isRevealing(item, now) {
+  return Boolean(item.write) && item.write.stoppedAt === undefined && playback(item, now) !== Infinity;
+}
+
+// Stops the playback where it is: what is written stays, the rest is never drawn.
+export function stopWriting(item, now) {
+  if (isRevealing(item, now)) item.write.stoppedAt = playback(item, now);
+}
+
+// Milliseconds until the item's playback ends (0 when done or stopped).
+export function writingLeft(item, now) {
+  if (!isRevealing(item, now)) return 0;
+  const rv = item.write;
+  return (rv.total - (now - rv.start) * rv.speed) / rv.speed;
+}
+
+// Draws a text op written up to `e` ms: the pen has swept across part of the current letter.
+function drawText(ctx, op, e) {
+  if (op.t0 === undefined || e >= op.t1) {
+    drawSegs(ctx, op);
     return;
   }
-  const k = shown - op.w0;
-  if (k <= 0) return;
-  const words = op.text.split(" ");
-  const full = Math.floor(k);
-  if (full >= words.length) {
-    ctx.fillText(op.text, op.x, op.y);
-    return;
-  }
-  const prefix = words.slice(0, full).join(" ");
-  if (prefix) ctx.fillText(prefix, op.x, op.y);
-  const x = op.x + (prefix ? ctx.measureText(`${prefix} `).width : 0);
+  const local = e - op.t0;
+  if (local <= 0) return;
+  let i = 0;
+  while (i < op.ct.length - 2 && op.ct[i + 1] <= local) i++;
+  const span = op.ct[i + 1] - op.ct[i] || 1;
+  const f = Math.min(1, (local - op.ct[i]) / span);
+  const reach = op.cx[i] + (op.cx[i + 1] - op.cx[i]) * f;
   ctx.save();
-  ctx.globalAlpha *= k - full;
-  ctx.fillText(words[full], x, op.y);
+  ctx.beginPath();
+  // Letters of a handwriting font lean and overhang a little; leave room to the left and above.
+  ctx.rect(op.x - op.size, op.y - op.size * 1.5, reach + op.size, op.size * 3.5);
+  ctx.clip();
+  drawSegs(ctx, op);
   ctx.restore();
 }
 
 export function drawTutorItem(ctx, item, now = performance.now()) {
-  const rv = item.reveal;
-  const shown = rv ? (now - rv.start) / rv.msPerWord : Infinity;
-  const lateAlpha = rv ? Math.max(0, Math.min(1, (shown - rv.words) * rv.msPerWord / REVEAL.fadeMs)) : 1;
+  const e = playback(item, now);
 
   ctx.save();
   ctx.translate(item.x, item.y);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const op of item.ops) {
-    if (op.late && lateAlpha <= 0) continue;
-    ctx.globalAlpha = op.late ? lateAlpha : 1;
+    const timed = op.t0 !== undefined && e < op.t1;
+    if (timed && e <= op.t0) continue;
+    const f = timed ? (e - op.t0) / (op.t1 - op.t0) : 1;
+    ctx.globalAlpha = 1;
     if (op.t === "card") {
       ctx.fillStyle = op.color;
       roundRect(ctx, op.x, op.y, op.w, op.h, op.r);
       ctx.fill();
     } else if (op.t === "fill") {
+      ctx.globalAlpha = f;
       ctx.fillStyle = op.color;
       pathFromPoints(ctx, op.pts, true);
       ctx.fill();
     } else if (op.t === "path") {
-      ctx.strokeStyle = COLORS.tutor;
+      const pts = timed ? partialPoints(op, f * op.len[op.len.length - 1]) : op.pts;
+      if (pts.length < 2) continue;
+      ctx.strokeStyle = op.color || COLORS.tutor;
       ctx.lineWidth = op.width || 2;
-      pathFromPoints(ctx, op.pts, false);
+      ctx.setLineDash(op.dashed ? [9, 7] : []);
+      pathFromPoints(ctx, pts, false);
       ctx.stroke();
+      ctx.setLineDash([]);
     } else if (op.t === "dot") {
-      ctx.fillStyle = COLORS.tutor;
+      ctx.fillStyle = op.color || COLORS.tutor;
       ctx.beginPath();
-      ctx.arc(op.x, op.y, op.r, 0, Math.PI * 2);
+      ctx.arc(op.x, op.y, op.r * Math.min(1, 0.3 + f), 0, Math.PI * 2);
       ctx.fill();
     } else if (op.t === "text") {
-      drawText(ctx, op, op.late ? Infinity : shown);
+      drawText(ctx, op, e);
     }
   }
   ctx.restore();
@@ -705,6 +1242,7 @@ export function renderRegionCrop(polygon, images, strokes, maxSide = 1024) {
   ctx.imageSmoothingQuality = "high";
   for (const im of images) {
     if (!rectsOverlap(im, box)) continue;
+    if (!im.img.complete || !im.img.naturalWidth) continue;
     ctx.drawImage(im.img, (im.x - box.x) * scale, (im.y - box.y) * scale, im.w * scale, im.h * scale);
   }
   for (const s of strokes) {

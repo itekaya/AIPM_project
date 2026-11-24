@@ -1,5 +1,5 @@
-// Runs before `npm start`: checks the Node version and installs dependencies when node_modules is missing.
-import { existsSync } from "node:fs";
+// Runs before `npm start`: checks the Node version and installs dependencies when any listed one is missing.
+import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,8 +12,11 @@ if (major < 20) {
   process.exit(1);
 }
 
-if (!existsSync(path.join(root, "node_modules", "express"))) {
-  console.log("Dependencies not installed. Running npm install.");
+const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+const missing = Object.keys(pkg.dependencies || {}).filter((name) => !existsSync(path.join(root, "node_modules", name)));
+
+if (missing.length) {
+  console.log(`Missing dependencies (${missing.join(", ")}). Running npm install.`);
   // npm sets npm_execpath when it runs this script; fall back to the npm on PATH.
   const npmCli = process.env.npm_execpath;
   const result = npmCli

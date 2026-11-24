@@ -1,0 +1,62 @@
+// All UI text lives here so it can be reviewed and translated in one place.
+export const S = {
+  appName: "Tutor",
+
+  // labels
+  course: "Course",
+  notebook: "Notebook",
+  page: "Page",
+  pageN: (n) => `Page ${n}`,
+  courses: "Courses",
+  newCourse: "New course",
+  newNotebook: "+ Notebook",
+  newPage: "+ Page",
+  rename: "Rename",
+  delete: "Delete",
+  create: "Create",
+  cancel: "Cancel",
+  back: "Back",
+  menu: "More",
+  coursePlaceholder: "Course name, for example Linear algebra",
+  notebookPlaceholder: "Notebook name",
+  confirmDeleteCourse: (t) => `Delete "${t}" with all its notebooks and pages?`,
+  confirmDeleteNotebook: (t) => `Delete notebook "${t}" and its pages?`,
+  confirmDeletePage: "Delete this page?",
+  prevPage: "Previous page",
+  nextPage: "Next page",
+  addPage: "Add a page after this one",
+  pageTitlePlaceholder: "Untitled page",
+  updated: (when) => `Updated ${when}`,
+  counts: (nb, pg) => `${nb} notebook${nb === 1 ? "" : "s"}, ${pg} page${pg === 1 ? "" : "s"}`,
+
+  // empty states
+  noCourses: "No courses yet. Create one to start.",
+
+  // save status
+  saved: "Saved",
+  saving: "Saving…",
+  notSaved: "Not saved, retrying…",
+  pageChangedElsewhere: "This page was changed in another tab. It was reloaded.",
+
+  // toasts
+  stopped: "Stopped.",
+  stoppedBack: "Stopped. Your message is back in the box.",
+  regionCircled: "Region circled. Ask about it below, or just press send.",
+  clipboardNoImage: "The clipboard does not contain an image. Copy an image, then paste with Ctrl+V.",
+  imagePasted: "Image pasted. Pick the Move tool to drag it, or drag its corner to resize it.",
+  imageUnreadable: "The pasted image could not be read. Copy it again and paste with Ctrl+V.",
+  imageUploadFailed: "The image could not be saved on the server, so it was removed. Paste it again.",
+  nothingToUndo: "Nothing to undo.",
+  drawClosedLoop: "Draw a closed loop around the passage to select it.",
+  nothingToSend: "Type a message, write on the page, or circle something first.",
+  enterAccessCode: "Enter the access code, then send again.",
+  serverHttp: (status) => `The server returned HTTP ${status}. Send again to retry.`,
+  serverUnreachable: "The server is not reachable. Check that npm start is still running, then send again.",
+  pageCleared: "Page cleared and conversation reset. Undo restores the drawing.",
+  pageLoadFailed: "This page could not be opened. Go back to the course and try again.",
+  courseLoadFailed: "This course could not be opened.",
+  notFoundCourse: "This course no longer exists.",
+
+  // empty-page hint text is drawn on the canvas by render.js
+  composerPlaceholder: "Ask anything, or write on the page and press send"
+};

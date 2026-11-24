@@ -1,0 +1,178 @@
+# CLAUDE.md
+
+> **RULE FOR CLAUDE CODE (and any contributor): whenever you change the codebase, you MUST update this CLAUDE.md in the same change.**
+> This includes new/removed/renamed files, changed architecture or data flow, new API endpoints or env vars, new tools or diagram element types, changed prompt behaviour, new tests, and changed product decisions. If nothing in this document is affected, say so explicitly in your summary. An outdated CLAUDE.md is a bug.
+
+This document is also meant to be handed to another LLM for brainstorming about the project. It describes the product, the design decisions, and the code architecture. For setup and usage steps, see `README.md`.
+
+---
+
+## 1. What the project is
+
+**Tutor canvas** (`package.json` name: `tutor-canvas`, repo folder `AIPM_project`) is a web app that works like a **handwriting notebook page with an AI tutor on it**. The student:
+
+- types a message, writes by hand (mouse, finger or iPad Apple Pencil), pastes images, and/or circles ("lasso") a region of the page;
+- presses send;
+- the tutor answers **on the page itself**, in a handwriting-style font, written letter by letter, sometimes with a **colored diagram drawn stroke by stroke** (like a teacher at a whiteboard), placed near the student's question in free space.
+
+Work is saved locally: **courses -> notebooks -> pages**, autosaved to a SQLite database in `data/` (pasted images are files there). No accounts. The page and its tutor conversation survive refresh and restart; undo history and the lasso do not.
+
+Current state: a local single-user app (runs on the developer's computer; the access code still works when reached over Wi-Fi). The tutor is a general helpful tutor (any subject), with a strong emphasis on math/science explanations with diagrams and function graphs.
+
+### Key product ideas
+- Spatial, pen-first interaction instead of a chat transcript: the page *is* the conversation.
+- Multimodal input: typed text + handwriting (sent as an image crop) + circled region (sent as an image crop, including images and strokes under it) + pasted images.
+- The tutor "writes" its answer with playback animation and draws diagrams from a small JSON diagram language, so output feels like a human tutor at a whiteboard.
+- Transparency about misreading: each reply to handwriting shows a small "Read as ..." line.
+- Free-tier friendly: a **pool of API keys** across providers (OpenRouter, Groq) with automatic failover on rate limits.
+
+---
+
+## 2. Tech stack
+
+- **Backend:** Node.js >= 20, ES modules (`"type": "module"`), Express 4 (the only dependency). No build step.
+- **Frontend:** vanilla JavaScript ES modules + HTML5 Canvas 2D, no framework, no bundler. Served statically from `public/`. Fonts (Caveat, Inter) from Google Fonts with local fallback.
+- **LLM access:** OpenAI-compatible `chat/completions` HTTP APIs (OpenRouter, Groq), called with `fetch` from the server. Models must accept images. Models/endpoints are set in `config.js`.
+- **Tests:** Node's built-in test runner (`npm test`), no network or real keys needed.
+- **Storage:** `better-sqlite3` (synchronous embedded SQL, prebuilt binaries for Node 20; `node:sqlite` needs Node 22). Uploaded files in `data/files` are content-addressed.
+
+---
+
+## 3. Repository layout
+
+```
+server.js            Express server, .env/env loading, access code, per-IP rate limits, API routes
+keyPool.js           Key pool: ordered keys across providers, failover, cooldowns, token usage, provider HTTP calls
+tutor.js             System prompt, request building, JSON extraction, reply/diagram validation + sanitizing, runTurn()
+config.js            Providers (endpoint, model, extraBody), port/host, rate limits, temperature, maxTokens, timeouts
+lib/                 ids.js, db.js (openDb/migrate/tx), migrations.js (append-only), storage.js, blobs.js, courses.js (repository + validatePageDoc)
+routes/              courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha)
+scripts/ensure-deps.js   `prestart` hook: runs npm install if node_modules is missing
+.env.example         Template for API keys (GROQ_API_KEY_n, OPENROUTER_API_KEY_n, PROVIDER_ORDER, ACCESS_CODE)
+public/
+  index.html         Page shell: toolbar, canvas, composer (message box), key panel
+  app.js             App wiring: toolbar, paste, composer, history, send flow, applying results
+  canvas.js          `Board` class: document model, input handling, tools, undo, placement of tutor output
+  render.js          All drawing: ink strokes, paper, text/handwriting layout, diagrams, graphs, playback animation, image crops
+  mathexpr.js        Safe formula parser/compiler for function graphs (no eval); shared by browser AND server
+  keyPanel.js        "API keys" status panel (polls /api/keys/status)
+  access.js          Access-code prompt and storage (sent as a header)
+  api.js             fetch wrapper (access header, ApiError, 401 retry), uploadBlob
+  strings.js         UI strings (`S`)
+  shell.js           Hash router (#/, #/c/<id>, #/p/<id>), course list and course views
+  pageController.js  Page load, autosave, breadcrumb (not named pageView.js: ad blockers block URLs containing "pageview")
+  styles.css         All styling
+test/                keyPool, tutor, server, access, db, courses, pagesApi tests (node --test); helpers.js (makeStorage, mockFetch, startApp)
+IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
+plan/                Decision-complete specs: architecture.md (shared target architecture) + phase-<X>.md per phase
+```
+
+**Roadmap:** the project is being evolved into a course-aware study companion in phases. `plan/architecture.md` describes the **target** architecture; this CLAUDE.md describes what **currently exists** in the code. Implementers follow `IMPLEMENTATION_PLAN.md` (read it plus `plan/architecture.md` and only the next phase's file).
+
+---
+
+## 4. Architecture
+
+### 4.1 Request flow (one tutor turn)
+
+1. **Browser (`app.js` `send()`)** collects: typed text, pending (unsent) ink strokes → `board.inkCrop()` PNG data URL, the lasso selection → `board.regionCrop()` data URL, and `state.history` (`[{student, tutor, had_diagram}]`, text only; loaded from and saved in the page doc).
+2. The typed text is shown on the page immediately as a "user note"; the board shows a waiting indicator at the anchor position.
+3. `POST /api/tutor` with body `{ text, inkImage, regionImage, history }` and the access code header.
+4. **Server (`server.js`)**: `requireCode` → `limitTutor` (per-IP window) → `checkTurnInput` → `runTurn(pool, input, {temperature, maxTokens})` from `tutor.js`.
+5. **`tutor.js`**: `buildMessages` creates a system prompt + user message (history as quoted text, images as `image_url` parts) → `pool.request(...)` → `replyText` → `extractJson` (tolerates code fences, `<think>` blocks) → `validateTutorReply` + `sanitizeDiagram` (clamp sizes, limit elements to 90, whitelist element types/colors, validate graph formulas with `compileFormula`). Returns `{ result, meta }`.
+6. **`keyPool.js`** picks the earliest available key, calls the provider, classifies failures and fails over (see 4.3), and tracks token usage.
+7. Response `{ result: { student_ink_reading, reply: { text, diagram } }, meta }` returns to the browser. `applyResult` pushes to history, then `board.addTutorReply(...)` lays out and places the reply and starts the write-on animation. The lasso that was sent is dropped (undo restores it).
+8. On failure: the typed message is removed from the page and put back in the message box; an error toast explains. The send button doubles as a **stop** button while waiting/writing.
+
+### 4.2 Reply schema and diagram language
+
+The model must return a single JSON object:
+```
+{ "student_ink_reading": string,
+  "reply": { "text": string, "diagram": null | { "width", "height", "elements": [...] } } }
+```
+Text conventions (defined in `SYSTEM_PROMPT` in `tutor.js`, interpreted in `render.js`): `x^2`, `a_1` render raised/lowered (`parseMath`); a line `[[formula]]` is drawn larger in a frame; a line `[[diagram]]` marks where the diagram is drawn during playback (text before it is written first, the rest after).
+
+Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, arrow, rect, ellipse, dot, curve, polygon (optional fill), fill, angle (arc / right-angle square), label, graph`. Options: `color` (pens: blue, red, green, orange, black; fills add teal, yellow), `dashed`, `thick`, label `size`. The **`graph`** element is a full coordinate system: the model only gives formulas (`fn`), ranges, marked points and shaded areas; the page computes curves/ticks exactly via `mathexpr.js`. Labels are auto-nudged off lines/other labels (`placeLabels`).
+
+**If you add or change an element type, update in sync:** `DIAGRAM_TYPES` + `SYSTEM_PROMPT` + `sanitizeDiagram` (tutor.js), `buildDiagram` and related ops builders (render.js), tests, and this document.
+
+### 4.3 Key pool and failover (`keyPool.js`)
+
+- Keys come from `.env` and/or environment variables (`GROQ_API_KEY_1`, `OPENROUTER_API_KEY_2`, ...); `.env` wins. Values empty or starting with `PUT_` are ignored. One ordered list: by `PROVIDER_ORDER`, then key number. Each request uses the earliest available key; no round-robin.
+- 429 / quota text (`rateLimitErrorPatterns`) → key "rate-limited", retried immediately on the next key; cooldown from `Retry-After`, else next UTC midnight for daily limits, else `defaultRateLimitCooldownSeconds`.
+- 401/402/403 → key invalid until restart. 5xx/network → retry once on same key, then next key (key not marked). Other 4xx → provider rejected the request itself: skip that provider's remaining keys, try next provider.
+- Per-key token usage (total/in/out/requests) is kept in memory, shown in the UI panel. Keys are never logged or sent to the browser; only labels like "Groq key 2".
+- Providers/models with a `PUT_` model id are treated as not configured.
+
+### 4.4 Server access control and limits (`server.js`)
+
+- `GET /api/access` (health check, tells if a code is required), `POST /api/access` (verify code, rate limited), `GET /api/keys/status`, `POST /api/tutor`; everything else is static files from `public/`.
+- If `ACCESS_CODE` is set, tutor and key-status routes require it (header from `access.js`); the page prompts once and stores it in the browser. Per-IP limits: `rateLimit.tutorPerWindow` and `accessAttemptsPerWindow` per `windowSeconds`.
+- Locally listens on `127.0.0.1`; if `PORT` is set listens on `0.0.0.0` and trusts the real visitor IP. JSON limits are per route: 20 MB for `/api/tutor` (images as data URLs), 8 MB for page saves.
+- Storage routes (`/api/courses`, `/api/notebooks`, `/api/pages`, `POST /api/blobs`) require the access code; `GET /files/:sha` is public (images cannot send headers; shas are unguessable).
+
+### 4.5 Frontend architecture
+
+- **`Board` (`canvas.js`)** is the heart of the frontend: owns the document model (`images`, `strokes`, `tutorItems`, `selection`, `undoStack`), a single `<canvas>` inside a scroller whose height grows as content grows, and a `requestAnimationFrame` render loop. Tools: **Pen (P)**, **Move (M)** (drags/resizes images only), **Eraser (E)** (whole-stroke), **Lasso (S)** (a single loop at a time, movable by dragging). Input via Pointer Events with pen pressure; touch is for scrolling with palm rejection (`PALM_MS`, `TOUCH_SLOP`) so Apple Pencil on iPad works. Undo (Ctrl+Z) covers strokes, erases, images, lasso moves, clears.
+- **Placement of tutor output (`canvas.js` `bestPlacement`/`occupancy`)**: builds a coarse occupancy grid of the page, asks `render.js` for several layouts of the same reply (narrow/wide, diagram beside/under text), and picks the lowest-cost spot near the anchor (the student's writing, the lasso, or the previous reply), favouring below/beside, gaps next to images, staying in the visible area, and not growing the page.
+- **`render.js`** is pure drawing/layout (stateless w.r.t. the board): ink stroke smoothing/pressure outlines, paper and empty hint, text wrapping and math markup, formula frames, `buildDiagram` (hand-wobbled "pen" ops for each element, graphs, angles), `layoutReply` (text + diagram → ops with a schedule), `scheduleWriting` (timing; capped by `WRITE.maxMs`), `drawTutorItem` (progressive playback), and `renderInkCrop` / `renderRegionCrop` (images sent to the model). Tuning constants: `WRITE`, `TEXT`, `DIAGRAM`, `COLORS`, `FONTS`.
+- **`app.js`** wires DOM events (toolbar, shortcuts, paste, composer autosize, send/stop), keeps conversation `history`, and bridges `Board` ↔ server.
+- **`mathexpr.js`** is imported by both `tutor.js` (server-side validation) and the browser (graph plotting): a tokenizer + safe evaluator with whitelisted functions (`sin, cos, tan, exp, ln, log, sqrt, abs`) and constants (`pi, e`). No `eval`.
+- **`keyPanel.js`** polls key status and shows token usage; **`access.js`** manages the access-code dialog.
+
+---
+
+### 4.6 Persistence
+- `lib/storage.js` `openStorage({dataDir})` -> `{db, dataDir}`; `createApp({storage})` (tests omit it and get a temp one). Schema is `lib/migrations.js` (id 1: courses, notebooks, pages, blobs; never edit shipped migrations, append). Ids come from `newId(prefix)`.
+- Page doc (`pages.doc`): `{v:1, strokes, images:[{blob sha}], items:[{kind, ops, content}], history}` from `Board.serialize(extra)` / `Board.load(doc)`. `validatePageDoc` limits sizes and requires image blobs to exist. Saved replies redraw instantly (no `write`).
+- Autosave in `pageController.js`: debounce 1.5 s, one request at a time, `PUT /api/pages/:id {rev, doc}`; stale rev -> 409 -> page reloads; network error -> retry every 5 s; flush before switching page and (keepalive) when the tab hides. The tutor history is `doc.history`.
+- Pasted images upload via `POST /api/blobs` (sha256 file in `data/files`) before being saved with the page.
+
+## 5. Configuration summary
+
+- `config.js`: `dataDir` ("data"), providers (`openrouter`: free image-capable model; `groq`: `qwen/qwen3.8-27b` with `reasoning_effort: "none"`), `port` 3000, `host` 127.0.0.1, `openBrowserOnStart`, `rateLimit` (600 s window, 60 tutor msgs, 10 access attempts), `temperature` 0.4, `maxTokens` 3000, `requestTimeoutSeconds` 90, `rateLimitErrorPatterns`.
+- Env/`.env`: `<PROVIDER>_API_KEY_<n>`, `PROVIDER_ORDER`, `ACCESS_CODE`, `PORT`.
+
+---
+
+## 6. Testing
+
+`npm test` runs `test/keyPool.test.js`, `test/tutor.test.js`, `test/server.test.js`, `test/access.test.js`, `test/db.test.js`, `test/courses.test.js`, `test/pagesApi.test.js` with the Node test runner (mocked providers, no network). Frontend code (`public/*`) has no automated tests besides `mathexpr` being exercised through `tutor.test.js`. Add or update tests when changing server logic, validation, or the diagram schema, and register new test files in the `npm test` script in `package.json`.
+
+---
+
+## 7. Design decisions worth knowing
+
+- Tutor is a generic helpful assistant for now (no pedagogy-specific persona such as Socratic hinting). Replies are warm and concise.
+- Whole response arrives first, then is "played back" as handwriting (no streaming).
+- Handwriting is sent as an image (not stroke data); the model's reading is echoed back to the user.
+- The conversation history sent to the model is text only (max 30 turns); the circled region image is sent each message while a lasso exists.
+- Local persistence in `data/` (SQLite + content-addressed files); undo history and lasso are not saved. No accounts, no analytics. Token counts are in-memory and reset on restart.
+- Images move only with the Move tool so writing/circling over an image never drags it.
+
+---
+
+## 8. Ideas / open questions for brainstorming
+
+Several of these are now planned in `plan/` (persistence, pedagogical "Explain" mode, course grounding, mock exams, flashcards, in-place annotation of the student's work, evaluation). The rest remain open starting points:
+- A pedagogical persona (Socratic hints, checking the student's steps, adaptive difficulty) instead of a generic assistant.
+- Export of pages to PDF/image.
+- Streaming the answer and writing as it arrives; reducing latency on free models.
+- Better handwriting recognition (send stroke data or higher-res crops, or a dedicated OCR/math-OCR step).
+- Student-facing controls: reply length, language, "show me a hint only", voice input/output.
+- Richer diagram language (3D, circuits, chemistry structures, tables) or letting the tutor write LaTeX-quality math.
+- Evaluation: logging anonymised sessions for user tests, measuring misreads, diagram quality and placement quality.
+- Tutor annotating the student's own work in place (underline errors, tick correct steps) rather than only replying in free space.
+
+---
+
+## 9. Working agreements for Claude Code
+
+- **Always update this CLAUDE.md when changing the codebase** (see the rule at the top). Keep sections 3 (layout), 4 (architecture), 5 (config), 6 (tests) and 7 (decisions) accurate; also keep `README.md` consistent for user-facing changes.
+- Run `npm test` after changes to server-side code.
+- Never commit `.env`, API keys or `data/`.
+- **No browser automation (Claude in Chrome etc.):** the user tests the UI by hand. Verify with `npm test` and `node --check`, then say what the user should try manually. Never log or send keys to the browser.
+- Keep the app dependency-light (Express only) and build-step free unless there is a strong reason.
+- Prefer small, focused changes that follow the existing style: ES modules, short comments explaining intent, no frameworks.
+- When implementing a roadmap phase, follow its spec in `plan/` exactly; record any deviation in that phase file's "Deviations" section and tick the tracker in `IMPLEMENTATION_PLAN.md`.

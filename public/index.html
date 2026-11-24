@@ -10,13 +10,35 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <section id="view-courses" class="view" hidden></section>
+  <section id="view-course" class="view" hidden></section>
+
+  <div id="view-page" hidden>
   <main id="scroller" class="scroller">
     <div id="sizer" class="sizer">
       <canvas id="board" aria-label="Writing canvas"></canvas>
+      <div id="overlay" class="overlay"></div>
     </div>
   </main>
 
   <header class="topbar">
+    <nav id="crumbs" class="crumbs" aria-label="Location">
+      <a id="crumb-back" class="icon-btn" href="#/" aria-label="Back to the course" data-tip="Back to the course">
+        <svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+      </a>
+      <span class="crumb-trail"><span id="crumb-course"></span> <span aria-hidden="true">›</span> <span id="crumb-notebook"></span> <span aria-hidden="true">›</span></span>
+      <span id="crumb-title" class="crumb-title" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Page title" data-placeholder="Untitled page"></span>
+      <button type="button" class="icon-btn" id="prev-page" aria-label="Previous page" data-tip="Previous page" disabled>
+        <svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="next-page" aria-label="Next page" data-tip="Next page" disabled>
+        <svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="new-page" aria-label="Add a page after this one" data-tip="Add page">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+      </button>
+      <span id="save-status" class="save-status" role="status" aria-live="polite"></span>
+    </nav>
     <nav class="dock" aria-label="Tools">
       <div class="dock-group" role="group">
         <button type="button" class="icon-btn" data-tool="pen" data-tip="Pen (P)" aria-label="Pen">
@@ -86,6 +108,8 @@
       </div>
     </form>
   </footer>
+
+  </div>
 
   <script type="module" src="app.js"></script>
 </body>

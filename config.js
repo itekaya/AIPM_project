@@ -19,6 +19,7 @@ export default {
     }
   },
   rateLimitErrorPatterns: ["PUT_QUOTA_ERROR_TEXT_HERE"],  // extra text to treat as quota errors besides HTTP 429
+  dataDir: "data",                // database and uploaded files (relative to the project folder)
   openBrowserOnStart: false,
   port: 3000,
   host: "127.0.0.1",              // listen on this machine only
@@ -32,6 +33,6 @@ export default {
 
   // Request settings shared by all providers.
   temperature: 0.4,
-  maxTokens: 1500,
+  maxTokens: 3000,                // room for a reply plus a detailed, colored diagram
   requestTimeoutSeconds: 90
 };
