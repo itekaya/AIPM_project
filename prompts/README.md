@@ -5,5 +5,9 @@ One module per prompt in this folder (`prompts/<id>.js`, default export). See `p
 | id | version | role | feature | used by |
 |---|---|---|---|---|
 | tutor | 1 | tutor | tutor | tutor.js runTurn |
+| doc_classify | 1 | fast | classify | lib/ingest/extract.js (classify stage) |
+| slide_extract | 1 | vision_bulk | ingest | lib/ingest/extract.js (pages with figures; shares prompts/slideExtractShared.js) |
+| slide_extract_text | 1 | fast | ingest | lib/ingest/extract.js (text-only pages; shares prompts/slideExtractShared.js) |
+| doc_pairing | 1 | reasoning | pairing | lib/ingest/exercises.js (pair stage) |
 
 Rule: bump `version` whenever you change a prompt's text or validate(); add a row for every new prompt.

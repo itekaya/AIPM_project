@@ -29,6 +29,31 @@ export const S = {
   updated: (when) => `Updated ${when}`,
   counts: (nb, pg) => `${nb} notebook${nb === 1 ? "" : "s"}, ${pg} page${pg === 1 ? "" : "s"}`,
 
+  // course materials (Phase 2A)
+  materials: "Materials",
+  dropFiles: "Drop slides, exercise sheets, solutions, past exams or notes here",
+  chooseFiles: "Choose files",
+  noMaterials: "No files yet. Add your course files and the app will read them page by page.",
+  docType: "Document type",
+  docTypes: {
+    slides: "Slides",
+    exercises: "Exercises",
+    solutions: "Solutions",
+    exercises_with_solutions: "Exercises + solutions",
+    past_exam: "Past exam",
+    past_exam_solutions: "Past exam solutions",
+    notes: "Notes",
+    other: "Other"
+  },
+  retry: "Retry",
+  confirmDeleteDoc: (t) => `Delete "${t}" and everything read from it?`,
+  docReady: (n) => `Ready, ${n} page${n === 1 ? "" : "s"}`,
+  docFailed: (why) => (why ? `Failed: ${why}` : "Failed"),
+  stagePrepare: "Preparing…",
+  stageRender: (d, t) => `Rendering pages ${d}/${t}`,
+  stageClassify: "Detecting type…",
+  stageExtract: (d, t) => `Reading pages ${d}/${t}`,
+
   // empty states
   noCourses: "No courses yet. Create one to start.",
 

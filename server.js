@@ -14,6 +14,9 @@ import { openStorage, openTestStorage } from "./lib/storage.js";
 import { coursesRouter } from "./routes/courses.js";
 import { blobsRouter } from "./routes/blobs.js";
 import { jobsRouter } from "./routes/jobs.js";
+import { documentsRouter } from "./routes/documents.js";
+import { createIngestHandler } from "./lib/ingest/extract.js";
+import { createPairHandler } from "./lib/ingest/exercises.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -81,12 +84,14 @@ export function rateLimiter({ max = 0, windowSeconds = 600, message, now = () =>
   };
 }
 
-export function createApp({ config = defaultConfig, env = {}, envFileFound = true, fetchImpl, now, logger = console, trustProxy = false, storage } = {}) {
+export function createApp({ config = defaultConfig, env = {}, envFileFound = true, fetchImpl, now, logger = console, trustProxy = false, storage, ingestDeps = {} } = {}) {
   // Tests omit storage and get a throwaway data folder; main() passes the real one.
   storage = storage || openTestStorage();
   const pool = new KeyPool({ env, config, envFileFound, fetchImpl, now, logger });
   const llm = createLlm({ pool, storage, logger });
   const runner = new JobRunner({ storage, llm, pool, logger, concurrency: config.jobs?.concurrency, maxAttempts: config.jobs?.maxAttempts, now });
+  runner.register("ingest_document", createIngestHandler({ config, getRunner: () => runner, ...ingestDeps }));
+  runner.register("pair_exercises", createPairHandler());
   const app = express();
   app.disable("x-powered-by");
   // Behind a host's proxy (Render), the client IP comes from X-Forwarded-For.
@@ -139,8 +144,9 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   });
 
   // Storage API: courses, notebooks, pages (behind the access code), blobs and /files.
-  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs"], requireCode);
+  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents"], requireCode);
   app.use(jobsRouter({ runner }));
+  app.use(documentsRouter({ storage, runner, config, findSoffice: ingestDeps.convert?.findSoffice }));
   app.use(coursesRouter({ storage }));
   app.use(blobsRouter({ storage, requireCode }));
 
@@ -151,7 +157,9 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     if (err?.type === "entity.too.large") {
       const error = req.path.startsWith("/api/tutor")
         ? "The images are too large to send. Reduce the selection or the amount of ink and send again."
-        : "The page is too large to save. Remove some images or ink.";
+        : /\/documents$/.test(req.path)
+          ? `This file is too large. The limit is ${config.ingest?.maxUploadMb || 300} MB.`
+          : "The page is too large to save. Remove some images or ink.";
       return res.status(413).json({ error, meta: null });
     }
     if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "Request body is not valid JSON.", meta: null });

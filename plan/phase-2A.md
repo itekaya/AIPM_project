@@ -255,4 +255,12 @@ Re-run triggers: after any `ingest_document` finishes (dedupe), after a type cha
 **CONTINUE** into Phase 2B. It reads the same tables (`slide_notes`, `exercises`, `documents`) and extends the same job group and UI panel; clearing would force re-reading this code.
 
 ## Deviations
-(none yet)
+- mupdf API names matched the spec (`Document.openDocument`, `page.getBounds`, `toPixmap`, `asJPEG`, `toStructuredText("preserve-images")`, `asText`, `asJSON`, `new Device({fillPath, strokePath})` + `page.runPageContents`). Worker messages use `op: "inspect" | "render"`.
+- `inspectPdf(buffer, mime)` and `renderRange(buffer, from, to, opts, mime)` take a mime so PNG/JPG uploads open as one-page documents.
+- The handlers are factories (`createIngestHandler({config, getRunner, pdf, convert})`, `createPairHandler()`) so tests can inject a counting/forged PDF module; `createApp` accepts `ingestDeps` (`{pdf, convert}`) for that. The documents router takes an injectable `findSoffice`.
+- `.ppt/.odp` are stored with the pptx mime and `.doc/.odt` with the docx mime (the blob table has no other office types); LibreOffice detects the format from content.
+- `POST /api/blobs` keeps accepting images only (new `IMAGE_MIMES` export in `lib/blobs.js`); documents go through their own route. Added `readBlob` to `lib/blobs.js`.
+- `GET /api/courses/:id/documents` also returns `pagesDone` (pages rendered or read so far) so the UI can show "Reading pages d/t"; task counts are batches, not pages.
+- `prepare` catches unreadable-file errors itself (document `failed` with the readable message, no retries) and the later stages then plan nothing.
+- Resumed extraction batches are rebuilt from the pages that still lack a current note, so batch boundaries can differ from the first run.
+- Extra file `prompts/slideExtractShared.js` (spec text, user text and validation shared by both slide prompts; bump both prompt versions when it changes). `doc_pairing`, `doc_classify` and the slide prompts keep their `validate` in their own module (no code-heavy sanitizer needed).

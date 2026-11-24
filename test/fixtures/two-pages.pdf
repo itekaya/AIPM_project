@@ -1,0 +1,74 @@
+%PDF-1.7
+%µ¶
+% Written by MuPDF 1.28.6
+
+1 0 obj
+<</Type/Catalog/Pages 2 0 R/Info<</Producer(MuPDF 1.28.6)>>>>
+endobj
+
+2 0 obj
+<</Type/Pages/Count 2/Kids[6 0 R 9 0 R]>>
+endobj
+
+3 0 obj
+<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>
+endobj
+
+4 0 obj
+<</Font<</F1 3 0 R>>>>
+endobj
+
+5 0 obj
+<</Length 481>>
+stream
+BT /F1 24 Tf 56 760 Td (Serie 1) Tj ET
+BT /F1 14 Tf 56 732 Td (Exercice 1: Calculer la derivee de x^2 par rapport a x.) Tj ET
+BT /F1 14 Tf 56 704 Td (Donner le resultat et justifier chaque etape du calcul avec soin.) Tj ET
+BT /F1 14 Tf 56 676 Td (On rappelle que la derivee d une puissance se calcule avec) Tj ET
+BT /F1 14 Tf 56 648 Td (la regle usuelle vue en cours. Verifier ensuite le resultat) Tj ET
+BT /F1 14 Tf 56 620 Td (en comparant avec la definition de la derivee.) Tj ET
+endstream
+endobj
+
+6 0 obj
+<</Type/Page/MediaBox[0 0 595 842]/Rotate 0/Resources 4 0 R/Contents 5 0 R/Parent 2 0 R>>
+endobj
+
+7 0 obj
+<</Font<</F1 3 0 R>>>>
+endobj
+
+8 0 obj
+<</Length 484>>
+stream
+BT /F1 24 Tf 56 760 Td (Serie 1 suite) Tj ET
+BT /F1 14 Tf 56 732 Td (Exercice 2: Calculer la derivee de sinx par rapport a x.) Tj ET
+BT /F1 14 Tf 56 704 Td (Donner le resultat et justifier chaque etape du calcul avec soin.) Tj ET
+BT /F1 14 Tf 56 676 Td (On peut utiliser la definition de la derivee comme limite) Tj ET
+BT /F1 14 Tf 56 648 Td (du taux d accroissement. Verifier ensuite le resultat) Tj ET
+BT /F1 14 Tf 56 620 Td (en comparant avec la table des derivees usuelles.) Tj ET
+endstream
+endobj
+
+9 0 obj
+<</Type/Page/MediaBox[0 0 595 842]/Rotate 0/Resources 7 0 R/Contents 8 0 R/Parent 2 0 R>>
+endobj
+
+xref
+0 10
+0000000000 65535 f 
+0000000042 00000 n 
+0000000120 00000 n 
+0000000178 00000 n 
+0000000267 00000 n 
+0000000306 00000 n 
+0000000837 00000 n 
+0000000943 00000 n 
+0000000982 00000 n 
+0000001516 00000 n 
+
+trailer
+<</Size 10/Root 1 0 R>>
+startxref
+1622
+%%EOF

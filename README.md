@@ -55,6 +55,10 @@ The server starts without `.env` or model ids. The page then says what is missin
 
 Courses, notebooks, pages (strokes, replies, conversation) and pasted images are saved automatically in the `data/` folder (`app.db` plus `files/`), which is not committed to git. Pages autosave about 1.5 s after each change; the top-left shows "Saved". Back up by copying `data/`; reset by deleting it (stop the server first). Undo history and the lasso are not saved. The course list is at `#/`; the last page you used reopens on start.
 
+## Course materials
+
+Open a course and use the **Materials** panel to drop in slides, exercise sheets, solutions, past exams or notes (PDF, PNG, JPG; PowerPoint and Word only if LibreOffice is installed, otherwise export them to PDF first). Each file is read page by page in the background (progress is shown; it survives a restart and waits when the free API keys are rate limited), its type is detected from the name or by the model (you can change it in the list), and exercise sheets are matched with their solutions. Pages that are plain text skip the vision model to save quota. Limit: `ingest.maxUploadMb` in `config.js` (300 MB). Which models read the pages is set per role in `config.models` (`vision_bulk` for pages with figures, `fast` for text pages).
+
 ## Use
 
 - Type in the message box at the bottom and press Enter (Shift+Enter for a new line). Anything works, including a plain "hello".
@@ -102,6 +106,6 @@ Courses, notebooks, pages (strokes, replies, conversation) and pasted images are
 - `keyPool.js`: key pool and provider requests
 - `tutor.js`: system prompt, request building, JSON extraction and validation
 - `config.js`: provider endpoints, model ids, model roles (`models`), and settings. Choosing models: `tutor` and `vision_bulk` need image input; `reasoning` needs long context and good reasoning; `fast` is text-only and cheap; `embed` is optional (search works without it). Set `model` on a candidate to switch to a paid model, no code change
-- `public/`: `index.html`, `app.js` (composer and conversation), `canvas.js` (board, input, tools), `render.js` (drawing and crops), `keyPanel.js`, `access.js` (access code prompt), `api.js`, `strings.js`, `shell.js` (course list, course view, router), `pageController.js` (page loading and autosave), `styles.css`
+- `public/`: `index.html`, `app.js` (composer and conversation), `canvas.js` (board, input, tools), `render.js` (drawing and crops), `keyPanel.js`, `access.js` (access code prompt), `api.js`, `strings.js`, `shell.js` (course list, course view, router), `materials.js` (course files panel), `pageController.js` (page loading and autosave), `styles.css`
 - `test/`: key pool, tutor, server, and access tests
-- `lib/` (database, migrations, blobs, courses repository), `routes/` (courses, blobs)
+- `lib/` (database, migrations, blobs, courses and documents repositories, `ingest/` for PDF reading, types, exercises), `routes/` (courses, blobs, jobs, documents), `prompts/`

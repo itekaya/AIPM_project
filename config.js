@@ -29,6 +29,9 @@ export default {
     embed: []                                                          // optional search embeddings, e.g. [{ provider: "openrouter", model: "PUT_EMBEDDING_MODEL" }]
   },
   jobs: { concurrency: 2, maxAttempts: 3 },   // background jobs: tasks in flight at once, attempts per task
+  // Course file ingestion (Phase 2A). batchPages = pages per vision request (capped by the model's maxImages);
+  // pages with a good text layer and no figures skip the vision model when textOnlyFastPath is on.
+  ingest: { batchPages: 4, textOnlyFastPath: true, textOnlyMinChars: 200, figurePathOps: 40, renderChunk: 20, maxUploadMb: 300, libreOfficePath: "" },
   rateLimitErrorPatterns: ["PUT_QUOTA_ERROR_TEXT_HERE"],  // extra text to treat as quota errors besides HTTP 429
   dataDir: "data",                // database and uploaded files (relative to the project folder)
   openBrowserOnStart: false,

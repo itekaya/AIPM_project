@@ -11,10 +11,11 @@
   "scripts": {
     "prestart": "node scripts/ensure-deps.js",
     "start": "node server.js",
-    "test": "node --test test/keyPool.test.js test/tutor.test.js test/server.test.js test/access.test.js test/db.test.js test/courses.test.js test/pagesApi.test.js test/roles.test.js test/llm.test.js test/jobs.test.js"
+    "test": "node --test test/keyPool.test.js test/tutor.test.js test/server.test.js test/access.test.js test/db.test.js test/courses.test.js test/pagesApi.test.js test/roles.test.js test/llm.test.js test/jobs.test.js test/labels.test.js test/ingest.test.js test/documentsApi.test.js"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "mupdf": "^1.28.6"
   }
 }

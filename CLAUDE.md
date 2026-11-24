@@ -35,6 +35,7 @@ Current state: a local single-user app (runs on the developer's computer; the ac
 - **LLM access:** OpenAI-compatible `chat/completions` HTTP APIs (OpenRouter, Groq), called with `fetch` from the server. Models must accept images. Models/endpoints are set in `config.js`, per **role** (see 4.3).
 - **Tests:** Node's built-in test runner (`npm test`), no network or real keys needed.
 - **Storage:** `better-sqlite3` (synchronous embedded SQL, prebuilt binaries for Node 20; `node:sqlite` needs Node 22). Uploaded files in `data/files` are content-addressed.
+- **PDF reading:** `mupdf` (official MuPDF WASM build): renders PDF/image pages to JPEG and extracts the text layer, image blocks and vector-drawing counts. Pure WASM (no native build). Licence AGPL-3.0: fine for this local, non-distributed app; revisit before any distribution. It runs in a worker thread so it never blocks HTTP.
 
 ---
 
@@ -46,9 +47,11 @@ keyPool.js           Key pool: ordered keys across providers, model roles, failo
 tutor.js             Tutor user message, reply/diagram validation + sanitizing, runTurn(llm, ...) (the system prompt text is prompts/tutor.js)
 config.js            Providers (endpoint, model, extraBody, maxImages), model roles (`models`), jobs, port/host, rate limits, temperature, maxTokens, timeouts
 lib/                 ids.js, db.js (openDb/migrate/tx), migrations.js (append-only), storage.js, blobs.js, courses.js (repository + validatePageDoc),
+                     documents.js (documents / doc_pages / slide_notes / exercises repository),
+                     ingest/ (detect.js filename types, labels.js exercise labels, pdf.js + pdfWorker.js mupdf in a worker, convert.js LibreOffice, extract.js job `ingest_document`, exercises.js job `pair_exercises`),
                      json.js (replyText/extractJson), llm.js (callJson/callText/embed, cache, call log, usageSummary), jobs.js (JobRunner)
-prompts/             One versioned prompt module per prompt (tutor.js) + README.md table (id, version, role, feature)
-routes/              courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list)
+prompts/             One versioned prompt module per prompt (tutor, doc_classify, slide_extract, slide_extract_text, doc_pairing; slideExtractShared.js holds the shared slide output spec and validation) + README.md table (id, version, role, feature)
+routes/              courses.js (courses/notebooks/pages API), blobs.js (POST /api/blobs, public GET /files/:sha), jobs.js (job status/cancel/list), documents.js (course files: upload, list, type, delete, retry, page notes, exercises)
 scripts/ensure-deps.js   `prestart` hook: runs npm install if node_modules is missing
 .env.example         Template for API keys (GROQ_API_KEY_n, OPENROUTER_API_KEY_n, PROVIDER_ORDER, ACCESS_CODE)
 public/
@@ -57,6 +60,7 @@ public/
   canvas.js          `Board` class: document model, input handling, tools, undo, placement of tutor output
   render.js          All drawing: ink strokes, paper, text/handwriting layout, diagrams, graphs, playback animation, image crops
   mathexpr.js        Safe formula parser/compiler for function graphs (no eval); shared by browser AND server
+  materials.js       "Materials" panel of the course view (drop zone, document list with type select and reading progress, polls while jobs run)
   keyPanel.js        "API keys" status panel (polls /api/keys/status)
   access.js          Access-code prompt and storage (sent as a header)
   api.js             fetch wrapper (access header, ApiError, 401 retry), uploadBlob
@@ -64,7 +68,7 @@ public/
   shell.js           Hash router (#/, #/c/<id>, #/p/<id>), course list and course views
   pageController.js  Page load, autosave, breadcrumb (not named pageView.js: ad blockers block URLs containing "pageview")
   styles.css         All styling
-test/                keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi tests (node --test); helpers.js (makeStorage, mockFetch, startApp)
+test/                keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
 IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
 spike/handwriting/   Phase S throwaway spike (not part of the app; scripts, README, FINDINGS.md)
 plan/                Decision-complete specs: architecture.md (shared target architecture) + phase-<X>.md per phase
@@ -142,18 +146,27 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - `JobRunner({storage, llm, pool, logger, concurrency, maxAttempts, now})`; `register(kind, handler)` before `start()`; `enqueue(kind, {courseId, payload})` (same `payload.dedupeKey` + kind + course returns the active job); `cancel`, `status`, `listActive(courseId)`, `runOnce()`/`drain()` for tests, `recover()` (running → pending/queued; called by `start()`).
 - Handler: `{group?, role?, stages, plan(ctx, stage) → [{key, input}] (sync, idempotent), run(ctx, task) → result, finish(ctx) → result}`; `ctx.addTasks(stage, list)` adds tasks for a later stage. Stages run in order with up to `config.jobs.concurrency` tasks in flight; one job per (course, group) works at a time (group defaults to the kind).
 - Failures: a task is retried up to `maxAttempts` (backoff 2 s, 10 s); a `keys_unavailable` error pauses the job (30 s to 15 min, until `pool.nextAvailableAt(role)`) without using an attempt; `no_role`/`no_keys`/`not_configured` fail the job. A job is `done` even if some tasks failed (`failed` count), and `failed` if every task failed or plan/finish throws.
-- `GET /api/jobs/:id`, `POST /api/jobs/:id/cancel`, `GET /api/courses/:id/jobs?active=1` (behind the access code). `createApp` creates the runner and returns it; only `main()` starts it. No job kinds are registered yet (Phase 2A adds them).
+- `GET /api/jobs/:id`, `POST /api/jobs/:id/cancel`, `GET /api/courses/:id/jobs?active=1` (behind the access code). `createApp` creates the runner and returns it; only `main()` starts it. Job kinds registered in `createApp`: `ingest_document`, `pair_exercises` (both group `knowledge`; see 4.9).
+
+### 4.9 Course ingestion (Phase 2A: `lib/ingest/*`, `lib/documents.js`, `routes/documents.js`)
+- **Upload:** `POST /api/courses/:id/documents` (raw body, headers `X-Filename` URI-encoded, optional `X-Doc-Type`; limit `ingest.maxUploadMb`). PDF, PNG/JPG, and PPTX/DOCX (PPT/ODP/DOC/ODT too) only when LibreOffice is found (`convert.js`), else 415 with an "export to PDF" message. The file is stored as a blob (dedupe by sha per course: a second upload returns `duplicate: true`), a `documents` row is created with a type from the file name (`detect.js`; `type_source` `filename` when confident, `auto` otherwise, `user` for `X-Doc-Type`/PATCH) and job `ingest_document` is queued.
+- **Job `ingest_document`** (stages `prepare`, `render`, `classify`, `extract`; handler `createIngestHandler({config, getRunner, pdf?, convert?})`, deps injectable via `createApp({ingestDeps})` for tests): prepare converts Office files, counts pages (an unreadable file sets the document `failed` at once, no retries); render turns pages into JPEG blobs plus text layer, `has_images`, `path_ops` (`doc_pages`, chunks of `ingest.renderChunk`, skips existing pages); classify asks the `fast` role only while `type_source = 'auto'`; extract sends **vision batches** (role `vision_bulk`, up to min(`batchPages`, the role's `maxImages`) pages with their text layer) or, for pages with a good text layer and no figures (`usesTextPath`), **text batches** of 8 (role `fast`) and stores `slide_notes` (title, kind, `text_md` Markdown+LaTeX, figures, topics, `exercise_parts`). Pages whose note is current for the prompt version are skipped, so restarts, retries and prompt bumps only redo what is missing. `finish` writes `text_layer_fallback` notes for pages the model never delivered, marks the document `ready` (or `failed` if every extract task failed), and queues `pair_exercises` when the course has exercise-type documents.
+- **Job `pair_exercises`** (stages `segment`, `pair`): `segment` (no model) groups `exercise_parts` of every ready exercise/solution/exam document by `(role, normalizeLabel(label).key)`, an empty label continuing the previous exercise, and rewrites that document's `exercises` rows (`exercises_with_solutions` pairs itself: `pair_method = 'same_doc'`); `pair` asks `doc_pairing` (role `reasoning`) which solution file belongs to which sheet/exam, then matches exercises to solution groups by label key (`'label'`), or in order when no key matched and counts are equal (`'order'`). It re-runs after any ingestion, type change (PATCH) and delete.
+- **PDF rendering** runs in one worker thread (`pdfWorker.js`, created lazily, terminated after 60 s idle): longest side <= 1600 px, JPEG quality 85.
+- **Endpoints** (all behind the access code, routed under `/api/courses` and `/api/documents`): list documents (with job progress and `pagesDone`), `PATCH /api/documents/:id` (`type`, `title`), `DELETE`, `POST /:id/retry`, `GET /:id/pages/:n` (image URL + notes), `GET /api/courses/:id/exercises`.
+- **UI:** `public/materials.js` shows the drop zone and document list in the course view and polls every 2 s while anything is queued or processing.
+- Tables (migration 3): `documents`, `doc_pages`, `slide_notes`, `exercises`. Blobs now also accept `pdf`, `pptx`, `docx`; `POST /api/blobs` still accepts only images.
 
 ## 5. Configuration summary
 
-- `config.js`: `dataDir` ("data"), providers (`openrouter`: free image-capable model, `maxImages` 8, `embeddingsEndpoint`; `groq`: `qwen/qwen3.8-27b` with `reasoning_effort: "none"`, `maxImages` 3, no embeddings), `models` (roles `tutor`, `vision_bulk`, `reasoning`, `fast`, `embed`: ordered `{provider, model?, extraBody?, maxImages?}` candidates; defaults use each provider's default model; `embed: []`), `jobs` (`concurrency` 2, `maxAttempts` 3), `port` 3000, `host` 127.0.0.1, `openBrowserOnStart`, `rateLimit` (600 s window, 60 tutor msgs, 10 access attempts), `temperature` 0.4, `maxTokens` 3000, `requestTimeoutSeconds` 90, `rateLimitErrorPatterns`.
+- `config.js`: `dataDir` ("data"), providers (`openrouter`: free image-capable model, `maxImages` 8, `embeddingsEndpoint`; `groq`: `qwen/qwen3.8-27b` with `reasoning_effort: "none"`, `maxImages` 3, no embeddings), `models` (roles `tutor`, `vision_bulk`, `reasoning`, `fast`, `embed`: ordered `{provider, model?, extraBody?, maxImages?}` candidates; defaults use each provider's default model; `embed: []`), `jobs` (`concurrency` 2, `maxAttempts` 3), `ingest` (`batchPages` 4, `textOnlyFastPath` true, `textOnlyMinChars` 200, `figurePathOps` 40, `renderChunk` 20, `maxUploadMb` 300, `libreOfficePath` ""), `port` 3000, `host` 127.0.0.1, `openBrowserOnStart`, `rateLimit` (600 s window, 60 tutor msgs, 10 access attempts), `temperature` 0.4, `maxTokens` 3000, `requestTimeoutSeconds` 90, `rateLimitErrorPatterns`.
 - Env/`.env`: `<PROVIDER>_API_KEY_<n>`, `PROVIDER_ORDER`, `ACCESS_CODE`, `PORT`.
 
 ---
 
 ## 6. Testing
 
-`npm test` runs `test/keyPool.test.js`, `test/tutor.test.js`, `test/server.test.js`, `test/access.test.js`, `test/db.test.js`, `test/courses.test.js`, `test/pagesApi.test.js`, `test/roles.test.js`, `test/llm.test.js`, `test/jobs.test.js` with the Node test runner (mocked providers, no network). Frontend code (`public/*`) has no automated tests besides `mathexpr` being exercised through `tutor.test.js`. Add or update tests when changing server logic, validation, or the diagram schema, and register new test files in the `npm test` script in `package.json`.
+`npm test` runs `test/keyPool.test.js`, `test/tutor.test.js`, `test/server.test.js`, `test/access.test.js`, `test/db.test.js`, `test/courses.test.js`, `test/pagesApi.test.js`, `test/roles.test.js`, `test/llm.test.js`, `test/jobs.test.js`, `test/labels.test.js`, `test/ingest.test.js`, `test/documentsApi.test.js` with the Node test runner (mocked providers, no network). Frontend code (`public/*`) has no automated tests besides `mathexpr` being exercised through `tutor.test.js`. Add or update tests when changing server logic, validation, or the diagram schema, and register new test files in the `npm test` script in `package.json`.
 
 ---
 
@@ -165,6 +178,8 @@ Diagram elements (max 90, coordinates in the diagram's own box, y down): `line, 
 - The conversation history sent to the model is text only (max 30 turns); the circled region image is sent each message while a lasso exists.
 - Local persistence in `data/` (SQLite + content-addressed files); undo history and lasso are not saved. No accounts, no analytics. Token counts are in-memory and reset on restart.
 - Images move only with the Move tool so writing/circling over an image never drags it.
+- Course knowledge is extracted **once at upload time**; per-page notes (`slide_notes`) are the base layer that later phases (lecture notes, course map, search, exams) build on. Pages with a good text layer and no figures skip the vision model to save free-tier quota.
+- Original files, converted PDFs and rendered page images are kept as content-addressed blobs; deleting a document removes its rows but not its files.
 
 ---
 

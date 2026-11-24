@@ -2,6 +2,7 @@
 // The page view (#/p/<id>) is the canvas UI; the shell only shows or hides it and asks pageView to open a page.
 import { api } from "./api.js";
 import { S } from "./strings.js";
+import { renderMaterials } from "./materials.js";
 
 const LAST_PAGE_KEY = "tutor-last-page";
 
@@ -394,6 +395,7 @@ async function renderCourse(root, courseId, go) {
         h("a", { class: "btn", href: "#/" }, "← ", S.courses),
         h("h1", {}, tree.course.title),
         addNotebook),
+      renderMaterials(courseId),
       formSlot,
       errorEl,
       sections)

@@ -1,11 +1,11 @@
 // Uploaded images (pasted pictures) and the public /files/:sha route.
 import express from "express";
-import { putBlob, blobInfo, MIME_EXT } from "../lib/blobs.js";
+import { putBlob, blobInfo, IMAGE_MIMES } from "../lib/blobs.js";
 
 export function blobsRouter({ storage, requireCode }) {
   const r = express.Router();
 
-  r.post("/api/blobs", requireCode, express.raw({ type: Object.keys(MIME_EXT), limit: "15mb" }), (req, res) => {
+  r.post("/api/blobs", requireCode, express.raw({ type: IMAGE_MIMES, limit: "15mb" }), (req, res) => {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
       return res.status(415).json({ error: "Only PNG, JPEG or WebP images can be stored." });
     }
