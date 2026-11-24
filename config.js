@@ -28,6 +28,7 @@ export default {
     fast: [{ provider: "groq" }, { provider: "openrouter" }],          // classification and quick judgements; text only, low latency
     embed: []                                                          // optional search embeddings, e.g. [{ provider: "openrouter", model: "PUT_EMBEDDING_MODEL" }]
   },
+  exams: { solves: 3, maxRegenerations: 2, duplicateJaccard: 0.6, duplicateCosine: 0.92 },   // mock exam generation and checking
   tutor: { contextChars: 9000, maxSources: 8 },   // course excerpts given to the tutor per message
   jobs: { concurrency: 2, maxAttempts: 3 },   // background jobs: tasks in flight at once, attempts per task
   // Course file ingestion (Phase 2A). batchPages = pages per vision request (capped by the model's maxImages);

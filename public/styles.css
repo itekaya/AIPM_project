@@ -1372,3 +1372,78 @@ svg {
 .mode-switch button.disabled {
   opacity: 0.5;
 }
+
+/* ---------- mock exams (Phase 4A) ---------- */
+.exams-panel {
+  margin: 0 0 28px;
+}
+.exams-panel h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.exam-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.exam-form select,
+.exam-form input {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.exam-form input {
+  width: 130px;
+}
+.exam-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.exam-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--border);
+}
+.exam-title {
+  flex: 1;
+  font-size: 14px;
+}
+.exam-row.failed .doc-status {
+  color: var(--danger);
+}
+.exam-question {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.exam-question h2 {
+  font-size: 18px;
+  margin: 0 0 6px;
+}
+.subparts {
+  padding-left: 20px;
+}
+.solution {
+  margin-top: 10px;
+  padding: 10px 14px;
+  background: var(--accent-soft);
+  border-radius: 12px;
+}
+.solution h3 {
+  margin: 10px 0 4px;
+  font-size: 14px;
+}
+.exam-instructions {
+  font-style: italic;
+}
+.md .tex.display {
+  display: block;
+  text-align: center;
+  margin: 6px 0;
+}

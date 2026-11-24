@@ -295,4 +295,8 @@ Process in this order on the content between `$` delimiters (and on bare LaTeX c
 **CONTINUE** into Phase 4B: it reuses the exam tables, repo and UI loaded here.
 
 ## Deviations
-(none yet)
+- `createExamHandler({ config })` takes the config (the job context has none); the task result for a dropped question is `{dropped, index, reason}` and `exams.notes` stores `{index, reason}` entries.
+- The exam `exam_generate` prompt's `system` is a function of the input (language, tone, formatting, point scheme are interpolated).
+- Profile language fallback: `courses.language` when set, else a small FR/EN stopword vote over the first exercises or slide notes.
+- The duplicate cosine check loads the chunk embeddings by id from the DB (`retrieve()` does not return vectors).
+- `exam_generate` validation does not check the number of sub-questions against the slot, only that each sub-question has a label, text, positive points and a final answer.

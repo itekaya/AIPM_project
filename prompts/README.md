@@ -4,6 +4,11 @@ One module per prompt in this folder (`prompts/<id>.js`, default export). See `p
 
 | id | version | role | feature | used by |
 |---|---|---|---|---|
+| exam_profile | 1 | reasoning | exam_profile | lib/exams/profile.js |
+| exam_generate | 1 | reasoning | exam_generate | lib/exams/generate.js |
+| exam_solve | 1 | reasoning | exam_verify | lib/exams/verify.js |
+| exam_judge | 1 | fast | exam_verify | lib/exams/verify.js |
+| exam_repair | 1 | reasoning | exam_generate | lib/exams/generate.js |
 | tutor | 2 | tutor | tutor | tutor.js runTurn (v2: course context + sources) |
 | tutor_query | 1 | fast | query | lib/grounding.js |
 | doc_classify | 1 | fast | classify | lib/ingest/extract.js (classify stage) |

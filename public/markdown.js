@@ -1,3 +1,5 @@
+import { latexToPlain } from "./latex.js";
+
 // Tiny safe Markdown -> HTML. Input is escaped first; only the syntax below produces tags.
 // Supported: # headings, paragraphs, - * and 1. lists, **bold**, *italic*, `code`, | tables |. LaTeX stays text inside <span class="tex">.
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -6,8 +8,8 @@ function inline(text) {
   const keep = [];
   const hold = (html) => `\u0000${keep.push(html) - 1}\u0000`;
   let s = esc(text);
-  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => hold(`<span class="tex">$$${t}$$</span>`));
-  s = s.replace(/\$([^$\n]+?)\$/g, (_, t) => hold(`<span class="tex">$${t}$</span>`));
+  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => hold(`<span class="tex display">${latexToPlain(t)}</span>`));
+  s = s.replace(/\$([^$\n]+?)\$/g, (_, t) => hold(`<span class="tex">${latexToPlain(t)}</span>`));
   s = s.replace(/`([^`\n]+)`/g, (_, t) => hold(`<code>${t}</code>`));
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");

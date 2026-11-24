@@ -11,7 +11,7 @@
   "scripts": {
     "prestart": "node scripts/ensure-deps.js",
     "start": "node server.js",
-    "test": "node --test test/keyPool.test.js test/tutor.test.js test/server.test.js test/access.test.js test/db.test.js test/courses.test.js test/pagesApi.test.js test/roles.test.js test/llm.test.js test/jobs.test.js test/labels.test.js test/ingest.test.js test/documentsApi.test.js test/search.test.js test/knowledge.test.js test/grounding.test.js"
+    "test": "node --test test/keyPool.test.js test/tutor.test.js test/server.test.js test/access.test.js test/db.test.js test/courses.test.js test/pagesApi.test.js test/roles.test.js test/llm.test.js test/jobs.test.js test/labels.test.js test/ingest.test.js test/documentsApi.test.js test/search.test.js test/knowledge.test.js test/grounding.test.js test/slots.test.js test/latex.test.js test/exams.test.js"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",

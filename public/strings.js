@@ -77,6 +77,32 @@ export const S = {
   slideAdded: "Slide added. Circle part of it and ask.",
   noSlides: "No slides yet. Add course files in the course view.",
 
+  // mock exams (Phase 4A)
+  exams: "Exams",
+  examPreset: "Kind of exam",
+  examTopic: "Topic",
+  examDifficulty: "Difficulty",
+  examMinutes: "Minutes (optional)",
+  presets: { full: "Full mock exam", topic: "One topic", quiz: "Quick quiz" },
+  difficulties: { easier: "Easier", exam: "Like the exam", harder: "Harder" },
+  generateExam: "Generate",
+  refreshProfile: "Refresh profile",
+  noProfile: "No exam profile yet. It is built when you generate the first exam.",
+  profileLine: (basis, p) => (basis === "past_exams" ? "Based on your past exams" : basis === "exercises" ? "Based on your exercises (no past exams found)" : "No past exams found: using a typical exam format") + `: ${p.durationMinutes} min, ${p.totalPoints} points, ${p.questionCount.min}-${p.questionCount.max} exercises`,
+  confirmDeleteExam: (t) => `Delete "${t}"?`,
+  examGenerating: (d, t) => `Writing and checking questions… (${d}/${t})`,
+  examFailed: "No question could be verified. Try again or choose another topic.",
+  examSummary: (n, pts, min) => `${n} question${n === 1 ? "" : "s"}, ${pts} points, ${min} min`,
+  points: (n) => `${n} pt${n === 1 ? "" : "s"}`,
+  showSolutions: "Show solutions",
+  hideSolutions: "Hide solutions",
+  solution: "Solution",
+  finalAnswers: "Final answers",
+  markingScheme: "Marking scheme",
+  verified: "verified ✓",
+  repaired: "repaired and verified ✓",
+  droppedNote: (n) => `${n} question${n === 1 ? " was" : "s were"} left out because they could not be verified.`,
+
   // empty states
   noCourses: "No courses yet. Create one to start.",
 

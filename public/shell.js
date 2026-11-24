@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { S } from "./strings.js";
 import { renderMaterials } from "./materials.js";
 import { renderCourseMap, renderSearch } from "./courseMap.js";
+import { renderExamsPanel, renderExam } from "./exams.js";
 
 const LAST_PAGE_KEY = "tutor-last-page";
 
@@ -133,6 +134,7 @@ export function startShell({ openPage, leavePage }) {
   const views = {
     courses: document.getElementById("view-courses"),
     course: document.getElementById("view-course"),
+    exam: document.getElementById("view-exam"),
     page: document.getElementById("view-page")
   };
   let routeToken = 0;
@@ -147,8 +149,8 @@ export function startShell({ openPage, leavePage }) {
   };
 
   function parse() {
-    const m = location.hash.match(/^#\/(c|p)\/([\w-]+)$/);
-    if (m) return { name: m[1] === "c" ? "course" : "page", id: m[2] };
+    const m = location.hash.match(/^#\/(c|p|e)\/([\w-]+)$/);
+    if (m) return { name: { c: "course", p: "page", e: "exam" }[m[1]], id: m[2] };
     if (location.hash === "#/" ) return { name: "courses", id: null };
     return { name: "start", id: null };
   }
@@ -172,6 +174,9 @@ export function startShell({ openPage, leavePage }) {
     if (next.name === "courses") {
       show("courses");
       await renderCourses(views.courses, go);
+    } else if (next.name === "exam") {
+      show("exam");
+      await renderExam(views.exam, next.id);
     } else if (next.name === "course") {
       show("course");
       await renderCourse(views.course, next.id, go);
@@ -398,6 +403,7 @@ async function renderCourse(root, courseId, go) {
         addNotebook),
       renderMaterials(courseId),
       renderCourseMap(courseId),
+      renderExamsPanel(courseId),
       renderSearch(courseId),
       formSlot,
       errorEl,
