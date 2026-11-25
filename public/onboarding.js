@@ -1,4 +1,4 @@
-// First-run welcome (no courses yet) and the dismissible "Getting started" checklist of a course.
+// First-run welcome (no courses yet) and the "Set up your course" guide of a course view.
 import { api } from "./api.js";
 import { S } from "./strings.js";
 
@@ -10,7 +10,10 @@ function h(tag, attrs = {}, ...children) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;   // conditional children: cond ? el : null
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
   return el;
 }
 
@@ -23,7 +26,7 @@ export function renderWelcome(onCreate) {
     h("button", { type: "button", class: "btn primary", onclick: onCreate }, S.onboarding.createFirst));
 }
 
-const dismissedKey = (courseId) => `tutor-checklist-dismissed-${courseId}`;
+const dismissedKey = (courseId) => `tutor-setup-dismissed-${courseId}`;
 const isDismissed = (courseId) => {
   try {
     return localStorage.getItem(dismissedKey(courseId)) === "1";
@@ -32,9 +35,10 @@ const isDismissed = (courseId) => {
   }
 };
 
-// The checklist items tick from /api/courses/:id/progress. `firstPageId` is where "Ask the tutor" leads.
-export function renderChecklist(courseId, { firstPageId = null } = {}) {
-  const root = h("section", { class: "checklist", hidden: true });
+// "Set up your course": three steps (material -> course map -> whiteboard), shown above the course tabs until the
+// student has asked the tutor once or hides it. Ticks from /api/courses/:id/progress.
+export function renderSetup(courseId, { goTab, openWhiteboard }) {
+  const root = h("section", { class: "setup", hidden: true });
   if (isDismissed(courseId)) return root;
   let timer = null;
 
@@ -47,35 +51,39 @@ export function renderChecklist(courseId, { firstPageId = null } = {}) {
     } catch {
       return;
     }
-    const items = [
-      [p.documents >= 1, S.onboarding.items.upload, null],
-      [p.hasMap, S.onboarding.items.map, null],
-      [p.turns >= 1, S.onboarding.items.ask, firstPageId ? `#/p/${firstPageId}` : null],
-      [p.explainSessions >= 1, S.onboarding.items.explain, firstPageId ? `#/p/${firstPageId}` : null],
-      [p.gradedAttempts >= 1, S.onboarding.items.quiz, null],
-      [p.cardReviews >= 1, S.onboarding.items.cards, null]
-    ];
-    if (items.every((i) => i[0])) {
+    if (p.turns >= 1) {
       root.hidden = true;
       return;
     }
+    const T = S.setup;
+    const steps = [
+      { done: p.documents >= 1, title: T.materialTitle, text: T.materialText, cta: T.materialCta, run: () => goTab("materials") },
+      { done: p.hasMap, title: T.mapTitle, text: p.documents >= 1 && !p.hasMap ? T.mapWaiting : T.mapText, cta: p.hasMap ? T.mapCta : null, run: () => goTab("map") },
+      { done: false, title: T.writeTitle, text: T.writeText, cta: T.writeCta, run: openWhiteboard }
+    ];
+    const current = steps.findIndex((x) => !x.done);
     root.hidden = false;
     root.replaceChildren(
-      h("div", { class: "checklist-head" },
-        h("strong", {}, S.onboarding.title),
+      h("div", { class: "setup-head" },
+        h("strong", {}, T.title),
         h("button", {
           type: "button", class: "btn small", onclick: () => {
             try {
               localStorage.setItem(dismissedKey(courseId), "1");
             } catch { /* storage blocked: it comes back next time */ }
             root.hidden = true;
+            clearTimeout(timer);
           }
-        }, S.onboarding.dismiss)),
-      h("ul", {}, items.map(([done, label, href]) => h("li", { class: done ? "done" : "" },
-        h("span", { class: "check", "aria-hidden": "true" }, done ? "✓" : "○"), " ",
-        href && !done ? h("a", { href }, label) : label))));
-    timer = setTimeout(refresh, 5000);
+        }, T.hide)),
+      h("ol", { class: "setup-steps" }, steps.map((x, i) => h("li", { class: x.done ? "done" : i === current ? "current" : "" },
+        h("span", { class: "setup-num", "aria-hidden": "true" }, x.done ? "✓" : String(i + 1)),
+        h("div", { class: "setup-body" },
+          h("strong", {}, x.title),
+          h("p", {}, x.text),
+          x.cta && (i === current || x.done) ? h("button", { type: "button", class: `btn small${i === current ? " primary" : ""}`, onclick: x.run }, x.cta) : null,
+          i === 0 && current === 0 ? h("button", { type: "button", class: "btn small link", onclick: openWhiteboard }, T.skip) : null)))));
+    timer = setTimeout(refresh, 4000);
   }
-  queueMicrotask(refresh);
+  setTimeout(refresh, 0);   // after the caller has attached the section
   return root;
 }

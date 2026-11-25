@@ -16,6 +16,32 @@
   <section id="view-attempt" class="view" hidden></section>
   <div id="exam-banner" class="exam-banner" hidden></div>
 
+  <!-- Debug: a small button on every screen that opens a side panel (activity, API keys, usage) -->
+  <button type="button" class="pill-btn keys-fab" id="keys-toggle" aria-expanded="false" aria-controls="key-panel">
+    <span class="status-dot" data-status-dot title="API key status"></span>
+    <span data-s="ui.debug">Debug</span>
+  </button>
+  <aside id="key-panel" class="key-panel debug-panel" aria-label="Debug" hidden data-s-attr="aria-label:ui.debug">
+    <div class="key-head">
+      <h2 data-s="ui.debug">Debug</h2>
+      <span class="key-sub" data-s="ui.debugSub">What the backend is doing right now, and how much of each API key has been used.</span>
+    </div>
+    <div class="key-tabs" role="tablist">
+      <button type="button" class="key-tab" role="tab" data-tab="activity" aria-selected="true" data-s="ui.tabActivity">Activity</button>
+      <button type="button" class="key-tab" role="tab" data-tab="keys" aria-selected="false" data-s="ui.tabKeys">API keys</button>
+      <button type="button" class="key-tab" role="tab" data-tab="usage" aria-selected="false" data-s="ui.tabUsage">Usage</button>
+    </div>
+    <div data-tabpane="activity" class="activity-pane"></div>
+    <div data-tabpane="keys" hidden>
+      <p class="notices" data-notices></p>
+      <ul class="keys" data-keys></ul>
+      <p class="key-total" data-total></p>
+      <div class="key-roles" data-roles hidden></div>
+      <p class="event" data-event hidden></p>
+    </div>
+    <div data-tabpane="usage" class="usage-pane" hidden></div>
+  </aside>
+
   <div id="view-page" hidden>
   <main id="scroller" class="scroller">
     <div id="sizer" class="sizer">
@@ -71,12 +97,6 @@
       </div>
     </nav>
 
-    <div class="topbar-right">
-      <button type="button" class="pill-btn" id="keys-toggle" aria-expanded="false" aria-controls="key-panel">
-        <span class="status-dot" data-status-dot></span>
-        <span data-s="ui.apiKeys">API keys</span>
-      </button>
-    </div>
   </header>
 
   <aside id="slide-picker" class="slide-picker" aria-label="Course slides" hidden data-s-attr="aria-label:ui.courseSlides">
@@ -89,24 +109,6 @@
     <div class="thumbs"></div>
   </aside>
 
-  <aside id="key-panel" class="key-panel" aria-label="API keys" hidden data-s-attr="aria-label:ui.apiKeys">
-    <div class="key-head">
-      <h2 data-s="ui.apiKeys">API keys</h2>
-      <span class="key-sub" data-s="ui.apiKeysSub">Requests use the first available key. Token counts are reported by the provider.</span>
-    </div>
-    <div class="key-tabs" role="tablist">
-      <button type="button" class="key-tab" role="tab" data-tab="keys" aria-selected="true" data-s="ui.tabKeys">Keys</button>
-      <button type="button" class="key-tab" role="tab" data-tab="usage" aria-selected="false" data-s="ui.tabUsage">Usage</button>
-    </div>
-    <div data-tabpane="keys">
-      <p class="notices" data-notices></p>
-      <ul class="keys" data-keys></ul>
-      <p class="key-total" data-total></p>
-      <div class="key-roles" data-roles hidden></div>
-      <p class="event" data-event hidden></p>
-    </div>
-    <div data-tabpane="usage" class="usage-pane" hidden></div>
-  </aside>
 
   <footer class="composer-wrap">
     <div id="toast" class="toast" role="status" aria-live="polite"></div>

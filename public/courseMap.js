@@ -1,7 +1,9 @@
 // Course view panels: "Course map" (topics, weights, lecture notes, glossary, formulas) and "Search".
+import { setError } from "./errors.js";
 import { api } from "./api.js";
 import { S } from "./strings.js";
 import { renderMarkdown } from "./markdown.js";
+import { renderMindMap } from "./mindmap.js";
 
 const POLL_MS = 2000;
 
@@ -13,7 +15,10 @@ function h(tag, attrs = {}, ...children) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;   // conditional children: cond ? el : null
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
   return el;
 }
 
@@ -34,7 +39,7 @@ async function showLecture(courseId, docId) {
   }
 }
 
-export function renderCourseMap(courseId) {
+export function renderCourseMap(courseId, courseTitle = "Course") {
   const root = h("section", { class: "course-map" });
   const status = h("p", { class: "view-note" });
   const errorEl = h("p", { class: "view-error", hidden: true });
@@ -45,12 +50,13 @@ export function renderCourseMap(courseId) {
       await api(`/api/courses/${courseId}/consolidate`, { method: "POST" });
       refresh();
     } catch (e) {
-      errorEl.textContent = e.message;
-      errorEl.hidden = false;
+      setError(errorEl, e);
     }
   } }, S.rebuildMap);
   let timer = null;
   let titles = new Map();
+  let counts = new Map();
+  let stats = null;
   let lastShownVersion = null;
   let mastery = new Map();
 
@@ -69,8 +75,10 @@ export function renderCourseMap(courseId) {
     try {
       const { documents } = await api(`/api/courses/${courseId}/documents`);
       titles = new Map(documents.map((d) => [d.id, d.title || d.filename]));
+      counts = new Map(documents.map((d) => [d.id, d.pageCount]));
       const m = await api(`/api/courses/${courseId}/map`);
       mastery = new Map((await api(`/api/courses/${courseId}/mastery`).catch(() => ({ topics: [] }))).topics.map((t) => [t.topicId, t.score]));
+      stats = m.stats;
       const stamp = `${m.version}|${[...mastery].join(",")}`;
       if (lastShownVersion !== stamp) {
         lastShownVersion = stamp;
@@ -79,30 +87,18 @@ export function renderCourseMap(courseId) {
     } catch (e) {
       if (e.status === 404 && !job) status.textContent = S.mapNotBuilt;
       else if (e.status !== 404) {
-        errorEl.textContent = e.message;
-        errorEl.hidden = false;
+        setError(errorEl, e);
       }
     }
     if (job) timer = setTimeout(refresh, POLL_MS);
   }
 
   function draw(map) {
-    const names = new Map(map.topics.map((t) => [t.id, t.name]));
     const sorted = [...map.topics].sort((a, b) => b.weight - a.weight);
-    const top = sorted[0]?.weight || 1;
-    const topics = sorted.map((t) => h("li", { class: "topic" },
-      h("div", { class: "topic-head" },
-        mastery.has(t.id) ? h("span", { class: `mastery-dot ${mastery.get(t.id) < 0.4 ? "low" : mastery.get(t.id) < 0.7 ? "mid" : "high"}`, title: `${Math.round(mastery.get(t.id) * 100)}%` }) : null,
-        h("strong", {}, t.name),
-        h("span", { class: "weight", title: S.topicWeight }, h("span", { class: "weight-bar", style: `width:${Math.max(3, Math.round((t.weight / top) * 100))}%` })),
-        h("span", { class: "weight-pct" }, `${Math.round(t.weight * 100)}%`)),
-      t.summary ? h("p", {}, t.summary) : null,
-      t.prerequisites.length ? h("p", { class: "card-sub" }, S.prerequisites, ": ", t.prerequisites.map((p) => names.get(p)).filter(Boolean).join(", ")) : null,
-      t.docs.length ? h("p", { class: "topic-lectures" }, t.docs.map((d) => h("button", { type: "button", class: "btn small", onclick: () => showLecture(courseId, d) }, titles.get(d) || S.lecture))) : null));
     const weak = sorted.filter((t) => mastery.has(t.id) && mastery.get(t.id) < 0.6).sort((a, b) => mastery.get(a.id) - mastery.get(b.id));
     content.replaceChildren(
       weak.length ? h("p", { class: "weak-line" }, h("strong", {}, S.weakTopics, ": "), weak.map((t) => t.name).join(", ")) : null,
-      h("ul", { class: "topics" }, topics),
+      renderMindMap({ courseId, courseTitle, map, stats, mastery, titles, counts, showLecture: (docId) => showLecture(courseId, docId) }),
       map.glossary.length ? h("details", {}, h("summary", {}, S.glossary(map.glossary.length)),
         h("dl", {}, map.glossary.flatMap((g) => [h("dt", {}, g.term), h("dd", {}, g.definition)]))) : null,
       map.formulas.length ? h("details", {}, h("summary", {}, S.formulas(map.formulas.length)),
@@ -132,8 +128,7 @@ export function renderSearch(courseId) {
         h("span", { class: "card-sub" }, ` ${r.ref.documentTitle}${r.ref.page ? `, p. ${r.ref.page}${r.ref.pageTo && r.ref.pageTo !== r.ref.page ? `–${r.ref.pageTo}` : ""}` : ""}`),
         h("p", {}, r.text.slice(0, 300)))) : [h("li", { class: "view-note" }, S.noResults)]));
     } catch (e) {
-      errorEl.textContent = e.message;
-      errorEl.hidden = false;
+      setError(errorEl, e);
     }
   };
   input.addEventListener("keydown", (e) => e.key === "Enter" && run());

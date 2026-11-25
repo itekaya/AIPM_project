@@ -66,5 +66,5 @@ export function createUsageView(root) {
     );
   }
 
-  return { load };
+  return { load, root };
 }

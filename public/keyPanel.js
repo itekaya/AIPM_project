@@ -21,9 +21,7 @@ export class KeyPanel {
     this.lastEventAt = 0;
 
     toggle.addEventListener("click", () => this.setOpen(root.hidden));
-    document.addEventListener("pointerdown", (e) => {
-      if (!root.hidden && !root.contains(e.target) && !toggle.contains(e.target)) this.setOpen(false);
-    });
+    // The panel stays open while the student works (to watch uploads and jobs); the button or Escape closes it.
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") this.setOpen(false);
     });

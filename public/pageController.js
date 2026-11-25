@@ -126,7 +126,7 @@ export function createPageView({ board, getExtra = () => ({}), onPageLoaded = ()
     rev = page.rev;
     nav = { prevId: data.prevId, nextId: data.nextId, notebookId: page.notebookId };
     savedTitle = page.title;
-    els.back.href = `#/c/${page.courseId}`;
+    els.back.href = `#/c/${page.courseId}/notebooks`;
     els.course.textContent = page.courseTitle;
     els.notebook.textContent = page.notebookTitle;
     els.title.textContent = page.title;

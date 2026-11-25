@@ -1,5 +1,6 @@
 // Hash router and the two list views: all courses (#/) and one course with its notebooks and pages (#/c/<id>).
 // The page view (#/p/<id>) is the canvas UI; the shell only shows or hides it and asks pageView to open a page.
+import { setError } from "./errors.js";
 import { api } from "./api.js";
 import { S } from "./strings.js";
 import { renderMaterials } from "./materials.js";
@@ -7,7 +8,8 @@ import { renderCourseMap, renderSearch } from "./courseMap.js";
 import { renderExamsPanel, renderExam } from "./exams.js";
 import { renderAttempt } from "./attempt.js";
 import { renderCardsPanel } from "./cardsPanel.js";
-import { renderWelcome, renderChecklist } from "./onboarding.js";
+import { renderWelcome, renderSetup } from "./onboarding.js";
+import { renderProblems } from "./problems.js";
 
 const LAST_PAGE_KEY = "tutor-last-page";
 
@@ -20,7 +22,10 @@ function h(tag, attrs = {}, ...children) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;   // conditional children: cond ? el : null
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
   return el;
 }
 
@@ -153,8 +158,8 @@ export function startShell({ openPage, leavePage }) {
   };
 
   function parse() {
-    const m = location.hash.match(/^#\/(c|p|e|a)\/([\w-]+)$/);
-    if (m) return { name: { c: "course", p: "page", e: "exam", a: "attempt" }[m[1]], id: m[2] };
+    const m = location.hash.match(/^#\/(c|p|e|a)\/([\w-]+)(?:\/(\w+))?$/);
+    if (m) return { name: { c: "course", p: "page", e: "exam", a: "attempt" }[m[1]], id: m[2], tab: m[3] || null };
     if (location.hash === "#/" ) return { name: "courses", id: null };
     return { name: "start", id: null };
   }
@@ -186,7 +191,7 @@ export function startShell({ openPage, leavePage }) {
       await renderExam(views.exam, next.id);
     } else if (next.name === "course") {
       show("course");
-      await renderCourse(views.course, next.id, go);
+      await renderCourse(views.course, next.id, go, next.tab);
     } else {
       show("page");
       try {
@@ -223,8 +228,7 @@ async function renderCourses(root, go) {
   const errorEl = h("p", { class: "view-error", hidden: true });
   const formSlot = h("div", { class: "form-slot" });
   const showError = (e) => {
-    errorEl.textContent = e.message;
-    errorEl.hidden = false;
+    setError(errorEl, e);
   };
   const reload = () => renderCourses(root, go);
 
@@ -240,7 +244,7 @@ async function renderCourses(root, go) {
           onSubmit: async (title) => {
             try {
               const created = await api("/api/courses", { method: "POST", body: { title } });
-              go(`#/p/${created.page.id}`);
+              go(`#/c/${created.course.id}/materials`);
             } catch (e) {
               showError(e);
             }
@@ -298,13 +302,20 @@ async function renderCourses(root, go) {
   );
 }
 
-// ---------- one course ----------
 
-async function renderCourse(root, courseId, go) {
+// ---------- one course ----------
+// Four tabs in workflow order: Materials -> Course map -> Notebooks (the whiteboards) -> Practice (exams, flashcards).
+// A "Set up your course" guide sits above the tabs until the student has asked the tutor once.
+
+const TABS = ["materials", "map", "notebooks", "practice"];
+
+async function renderCourse(root, courseId, go, wantedTab) {
   root.replaceChildren(h("p", { class: "view-note" }, "…"));
   let tree;
+  let progress;
   try {
     tree = await api(`/api/courses/${courseId}`);
+    progress = await api(`/api/courses/${courseId}/progress`);
   } catch (err) {
     root.replaceChildren(
       h("div", { class: "view-inner" },
@@ -313,12 +324,73 @@ async function renderCourse(root, courseId, go) {
     );
     return;
   }
+  const reload = () => renderCourse(root, courseId, go, active);
+  const firstPageId = tree.notebooks?.[0]?.pages?.[0]?.id ?? null;
+
+  // A new course (no map yet, nothing asked) starts on Materials; a used one on its notebooks.
+  let active = TABS.includes(wantedTab) ? wantedTab : (progress.hasMap || progress.turns > 0 ? "notebooks" : "materials");
+
+  const panes = Object.fromEntries(TABS.map((t) => [t, h("div", { class: `tab-pane${t === "map" ? " wide" : ""}`, hidden: true })]));
+  const built = new Set();
+  const tabButtons = {};
+
+  const build = {
+    materials: () => panes.materials.append(h("p", { class: "tab-intro" }, S.tabIntro.materials), renderMaterials(courseId)),
+    map: () => panes.map.append(
+      h("p", { class: "tab-intro" }, S.tabIntro.map),
+      renderSearch(courseId),
+      renderCourseMap(courseId, tree.course.title)),
+    notebooks: () => panes.notebooks.append(h("p", { class: "tab-intro" }, S.tabIntro.notebooks), notebooksView(tree, courseId, go, reload)),
+    practice: async () => {
+      // Exams and flashcards need the course map; rebuilt on each visit so the gate reflects the current state.
+      panes.practice.replaceChildren(h("p", { class: "tab-intro" }, S.tabIntro.practice));
+      const p = await api(`/api/courses/${courseId}/progress`).catch(() => progress);
+      if (!p.hasMap) {
+        panes.practice.append(h("div", { class: "empty-state" },
+          h("p", {}, S.practiceNeedsMap),
+          h("button", { type: "button", class: "btn primary", onclick: () => select("materials") }, S.tabs.materials)));
+        return;
+      }
+      panes.practice.append(
+        h("div", { class: "practice-block" }, renderCardsPanel(courseId)),
+        h("div", { class: "practice-block" }, renderExamsPanel(courseId)));
+    }
+  };
+
+  function select(tab) {
+    active = tab;
+    for (const t of TABS) {
+      panes[t].hidden = t !== tab;
+      tabButtons[t].setAttribute("aria-selected", String(t === tab));
+    }
+    if (tab === "practice" || !built.has(tab)) {
+      built.add(tab);
+      build[tab]();
+    }
+    history.replaceState(null, "", `#/c/${courseId}/${tab}`);
+  }
+
+  const tabBar = h("div", { class: "tabs", role: "tablist" },
+    TABS.map((t) => (tabButtons[t] = h("button", { type: "button", class: "tab", role: "tab", onclick: () => select(t) }, S.tabs[t]))));
+
+  root.replaceChildren(
+    h("div", { class: "view-inner course-view" },
+      h("header", { class: "view-head" },
+        h("a", { class: "btn", href: "#/" }, "← ", S.courses),
+        h("h1", {}, tree.course.title)),
+      tabBar,
+      renderProblems(courseId),
+      renderSetup(courseId, { goTab: select, openWhiteboard: () => firstPageId && go(`#/p/${firstPageId}`) }),
+      TABS.map((t) => panes[t])));
+  select(active);
+}
+
+// The notebooks tab: each notebook with its pages, plus "+ Notebook".
+function notebooksView(tree, courseId, go, reload) {
   const errorEl = h("p", { class: "view-error", hidden: true });
   const showError = (e) => {
-    errorEl.textContent = e.message;
-    errorEl.hidden = false;
+    setError(errorEl, e);
   };
-  const reload = () => renderCourse(root, courseId, go);
   const act = (fn) => async (...args) => {
     try {
       await fn(...args);
@@ -404,20 +476,5 @@ async function renderCourse(root, courseId, go) {
     }
   }, S.newNotebook);
 
-  root.replaceChildren(
-    h("div", { class: "view-inner" },
-      h("header", { class: "view-head" },
-        h("a", { class: "btn", href: "#/" }, "← ", S.courses),
-        h("h1", {}, tree.course.title),
-        addNotebook),
-      renderChecklist(courseId, { firstPageId: tree.notebooks?.[0]?.pages?.[0]?.id ?? null }),
-      renderMaterials(courseId),
-      renderCourseMap(courseId),
-      renderExamsPanel(courseId),
-      renderCardsPanel(courseId),
-      renderSearch(courseId),
-      formSlot,
-      errorEl,
-      sections)
-  );
+  return h("div", { class: "notebooks" }, h("div", { class: "panel-head" }, h("span", {}), addNotebook), formSlot, errorEl, sections);
 }

@@ -1,4 +1,5 @@
 // Results view of a graded exam attempt (#/a/<attemptId>).
+import { setError } from "./errors.js";
 import { api } from "./api.js";
 import { S } from "./strings.js";
 
@@ -10,7 +11,10 @@ function h(tag, attrs = {}, ...children) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;   // conditional children: cond ? el : null
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
   return el;
 }
 
@@ -27,8 +31,7 @@ export async function renderAttempt(root, attemptId, go) {
       btn.textContent = S.cardsQueued;
     } catch (e) {
       btn.disabled = false;
-      errorEl.textContent = e.message;
-      errorEl.hidden = false;
+      setError(errorEl, e);
     }
   };
   const cardsBtn = h("button", { type: "button", class: "btn", onclick: () => makeCards(cardsBtn) }, S.makeCardsMistakesFromAttempt);
@@ -44,16 +47,15 @@ export async function renderAttempt(root, attemptId, go) {
   const practice = async (topicId) => {
     try {
       await api(`/api/courses/${attempt.courseId}/exams`, { method: "POST", body: { preset: "topic", topicId } });
-      go(`#/c/${attempt.courseId}`);
+      go(`#/c/${attempt.courseId}/practice`);
     } catch (e) {
-      errorEl.textContent = e.message;
-      errorEl.hidden = false;
+      setError(errorEl, e);
     }
   };
 
   root.replaceChildren(h("div", { class: "view-inner" },
     h("header", { class: "view-head" },
-      h("a", { class: "btn", href: `#/c/${attempt.courseId}` }, "← ", S.course),
+      h("a", { class: "btn", href: `#/c/${attempt.courseId}/practice` }, "← ", S.course),
       h("h1", {}, data.exam.title),
       attempt.pageId ? h("a", { class: "btn", href: `#/p/${attempt.pageId}` }, S.openExamPage) : null),
     attempt.status === "graded"

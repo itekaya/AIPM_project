@@ -134,6 +134,7 @@ export function documentsRouter({ storage, runner, config, findSoffice = realFin
 function present(d) {
   return {
     id: d.id, filename: d.filename, title: d.title, type: d.type, typeSource: d.typeSource, status: d.status,
-    pageCount: d.pageCount, error: d.error, job: d.job ?? null, pagesDone: d.pagesDone ?? null
+    pageCount: d.pageCount, error: d.error, job: d.job ?? null, pagesDone: d.pagesDone ?? null,
+    unreadPages: d.unreadPages ?? 0, readError: d.readError ?? null
   };
 }

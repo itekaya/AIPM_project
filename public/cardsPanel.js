@@ -1,4 +1,5 @@
 // Course view "Review cards" panel: due counts, links to the review page, card generation and a card browser.
+import { setError } from "./errors.js";
 import { api } from "./api.js";
 import { S } from "./strings.js";
 import { renderMarkdown } from "./markdown.js";
@@ -13,7 +14,10 @@ function h(tag, attrs = {}, ...children) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;   // conditional children: cond ? el : null
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
   return el;
 }
 
@@ -29,8 +33,7 @@ export function renderCardsPanel(courseId) {
   let showing = false;
 
   const showError = (e) => {
-    errorEl.textContent = e?.message || String(e);
-    errorEl.hidden = false;
+    setError(errorEl, e);
   };
 
   async function refresh() {
@@ -125,6 +128,7 @@ export function renderCardsPanel(courseId) {
     errorEl.hidden = true;
     try {
       await api(`/api/courses/${courseId}/cards/generate`, { method: "POST", body });
+      generator.hidden = true;
       line.textContent = S.cardsQueued;
       timer = setTimeout(refresh, POLL_MS);
     } catch (e) {
@@ -132,11 +136,17 @@ export function renderCardsPanel(courseId) {
     }
   }
 
+  // Review is the main action; creating cards is on demand and hidden until "Create cards…" is pressed.
+  const generator = h("div", { class: "generator", hidden: true },
+    topicSelect,
+    h("div", { class: "exam-form" },
+      h("button", { type: "button", class: "btn primary", onclick: () => generate({ topicIds: [...topicSelect.selectedOptions].map((o) => o.value) }) }, S.makeCards),
+      h("button", { type: "button", class: "btn", onclick: () => generate({ fromMistakes: true }) }, S.makeCardsMistakes)));
+
   actions.append(
     h("a", { class: "btn primary", href: `review.html#c=${courseId}` }, S.reviewCards),
     h("a", { class: "btn", href: `review.html#c=${courseId}&mode=train` }, S.trainAudio),
-    h("button", { type: "button", class: "btn", onclick: () => generate({ topicIds: [...topicSelect.selectedOptions].map((o) => o.value) }) }, S.makeCards),
-    h("button", { type: "button", class: "btn", onclick: () => generate({ fromMistakes: true }) }, S.makeCardsMistakes),
+    h("button", { type: "button", class: "btn", onclick: () => { generator.hidden = !generator.hidden; } }, S.makeCardsBtn),
     h("button", {
       type: "button", class: "btn", onclick: async (e) => {
         showing = !showing;
@@ -146,7 +156,7 @@ export function renderCardsPanel(courseId) {
       }
     }, S.cardsBrowse));
 
-  root.append(h("h2", {}, S.cardsTitle), line, actions, topicSelect, errorEl, browser);
+  root.append(h("h2", {}, S.cardsTitle), line, actions, generator, errorEl, browser);
   queueMicrotask(refresh);
   return root;
 }

@@ -2,6 +2,9 @@
 // The shell (shell.js) decides which view is visible; pageController.js loads and autosaves the page.
 import { Board } from "./canvas.js";
 import { KeyPanel } from "./keyPanel.js";
+import { renderDebug } from "./debugTab.js";
+import { startActivity } from "./activity.js";
+import { explainError } from "./errors.js";
 import { accessHeaders, ensureAccess, onAccessDenied } from "./access.js";
 import { FONTS } from "./render.js";
 import { S, applyStrings } from "./strings.js";
@@ -39,7 +42,7 @@ function showMessage(text, kind = "info") {
   toastEl.textContent = text || "";
   toastEl.dataset.kind = kind;
   toastEl.classList.toggle("show", Boolean(text));
-  if (text) toastTimer = setTimeout(() => toastEl.classList.remove("show"), kind === "error" ? 9000 : 3500);
+  if (text) toastTimer = setTimeout(() => toastEl.classList.remove("show"), kind === "error" ? 14000 : 3500);
 }
 
 function updateComposer() {
@@ -113,6 +116,16 @@ const keyPanel = new KeyPanel($("#key-panel"), {
     state.startupNoticeShown = true;
     const important = notices.find((n) => n.startsWith("No API keys") || n.startsWith("No provider"));
     if (important) showMessage(important, "error");
+  }
+});
+
+$("#key-panel [data-tabpane=activity]").append(renderDebug());
+// Colored "what is running" cards (bottom left) and a live badge on the Debug button, on every screen.
+startActivity({
+  toggle: $("#keys-toggle"),
+  openDetails: () => {
+    keyPanel.setOpen(true);
+    $('#key-panel [data-tab="activity"]').click();
   }
 });
 
@@ -282,7 +295,7 @@ $("#explain-finish").addEventListener("click", async () => {
     updateComposer();
   } catch (e) {
     setWaiting(false);
-    showMessage(e.message, "error");
+    showMessage(explainError(e), "error");
   }
 });
 setMode("ask");
@@ -376,7 +389,7 @@ async function send() {
   };
   const fail = (message) => {
     putBack();
-    showMessage(message, "error");
+    showMessage(explainError({ message }), "error");
     updateComposer();
   };
   state.cancel = () => {

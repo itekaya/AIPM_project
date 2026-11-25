@@ -224,19 +224,34 @@ export const S = {
   onboarding: {
     welcomeTitle: (app) => `Welcome to ${app}`,
     pitch: "Your course, your handwriting, a tutor that knows both.",
-    steps: ["Create a course.", "Drop in your slides, exercises and past exams.", "Ask questions on a page, explain topics, take a mock exam, review cards."],
-    createFirst: "Create my first course",
-    title: "Getting started",
-    dismiss: "Hide",
-    items: {
-      upload: "Upload course material",
-      map: "Wait for the course map",
-      ask: "Ask the tutor on a page",
-      explain: "Try Explain mode",
-      quiz: "Take a quick quiz",
-      cards: "Review flashcards"
-    }
+    steps: ["Create a course.", "Add your slides, exercises and past exams.", "Check the course map the app builds from them.", "Open the whiteboard and ask questions. Mock exams and flashcards are there when you want them."],
+    createFirst: "Create my first course"
   },
+  setup: {
+    title: "Set up your course",
+    hide: "Hide",
+    materialTitle: "Add your course material",
+    materialText: "Slides, exercises, past exams, lecture notes (PDF, images, PowerPoint). The app reads them page by page.",
+    materialCta: "Add files",
+    skip: "Skip, I just want to write",
+    mapTitle: "Review the course map",
+    mapText: "Built automatically from your files: topics, how much each one weighs, key formulas.",
+    mapWaiting: "Your files are being read. The map appears here when they are done.",
+    mapCta: "View the course map",
+    writeTitle: "Start writing",
+    writeText: "Open the whiteboard: write or circle something and the tutor answers on the page, using your course.",
+    writeCta: "Open the whiteboard"
+  },
+  tabs: { materials: "Materials", map: "Course map", notebooks: "Notebooks", practice: "Practice" },
+  tabIntro: {
+    materials: "The files the tutor, the mock exams and the flashcards are built from.",
+    map: "A mind map of the course. Bigger bubbles matter more, colours show your mastery, arrows say what to learn first. Click a bubble for its details.",
+    notebooks: "Your whiteboards. Write by hand or type, circle something, and the tutor answers on the page.",
+    practice: "On demand: flashcards to review and mock exams to take."
+  },
+  practiceNeedsMap: "Flashcards and mock exams are built from the course map. Add your material first and wait for the map.",
+  newExamBtn: "New mock exam…",
+  makeCardsBtn: "Create cards…",
 
   // key panel, access code and composer buttons (Phase 8 sweep)
   keyPanel: {
@@ -289,6 +304,9 @@ export const S = {
     undo: "Undo",
     clearTip: "Clear page",
     apiKeys: "API keys",
+    debug: "Debug",
+    debugSub: "What the backend is doing right now, and how much of each API key has been used.",
+    tabActivity: "Activity",
     close: "Close",
     document: "Document",
     apiKeysSub: "Requests use the first available key. Token counts are reported by the provider.",
@@ -304,7 +322,7 @@ export const S = {
     send: "Send",
     circledRegion: "Circled region",
     handwriting: "Handwriting",
-    tabKeys: "Keys",
+    tabKeys: "API keys",
     tabUsage: "Usage",
     reviewTitle: "Review",
   },

@@ -1,4 +1,5 @@
 // Course view "Exams" panel (profile, generator form, exam list) and the exam preview view (#/e/<id>).
+import { setError } from "./errors.js";
 import { api } from "./api.js";
 import { S } from "./strings.js";
 import { renderMarkdown } from "./markdown.js";
@@ -13,7 +14,10 @@ function h(tag, attrs = {}, ...children) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;   // conditional children: cond ? el : null
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
   return el;
 }
 
@@ -33,8 +37,7 @@ export function renderExamsPanel(courseId) {
   let topics = [];
 
   const showError = (e) => {
-    errorEl.textContent = e?.message || String(e);
-    errorEl.hidden = false;
+    setError(errorEl, e);
   };
 
   async function refresh() {
@@ -87,6 +90,7 @@ export function renderExamsPanel(courseId) {
       await api(`/api/courses/${courseId}/exams`, { method: "POST", body: {
         preset: preset.value, topicId: preset.value === "topic" ? topicSelect.value : null, difficulty: difficulty.value, minutes: minutes.value ? Number(minutes.value) : null
       } });
+      generator.hidden = true;
       refresh();
     } catch (e) {
       showError(e);
@@ -101,10 +105,15 @@ export function renderExamsPanel(courseId) {
     }
   } }, S.refreshProfile);
 
-  root.append(
-    h("div", { class: "panel-head" }, h("h2", {}, S.exams), refreshProfile),
+  // The generator is on demand: hidden until "New mock exam…" is pressed.
+  const generator = h("div", { class: "generator", hidden: true },
     profileLine,
-    h("div", { class: "exam-form" }, preset, topicSelect, difficulty, minutes, generate),
+    h("div", { class: "exam-form" }, preset, topicSelect, difficulty, minutes, generate, refreshProfile));
+  const toggleGenerator = h("button", { type: "button", class: "btn primary", onclick: () => { generator.hidden = !generator.hidden; } }, S.newExamBtn);
+
+  root.append(
+    h("div", { class: "panel-head" }, h("h2", {}, S.exams), toggleGenerator),
+    generator,
     errorEl, list);
   setTimeout(refresh, 0);
   return root;
@@ -150,7 +159,7 @@ export async function renderExam(root, examId) {
         h("h3", {}, S.finalAnswers), h("ul", {}, (q.finalAnswers || []).map((a) => h("li", {}, `${a.part} ${a.answer}`))),
         h("h3", {}, S.markingScheme), h("ul", {}, (q.markingScheme || []).map((m) => h("li", {}, `${m.part} ${m.criterion} (${S.points(m.points)})`)))) : null));
     root.replaceChildren(h("div", { class: "view-inner exam-view" },
-      h("header", { class: "view-head" }, h("a", { class: "btn", href: `#/c/${exam.courseId}` }, "← ", S.course), h("h1", {}, exam.title), toggle, takeButton(exam)),
+      h("header", { class: "view-head" }, h("a", { class: "btn", href: `#/c/${exam.courseId}/practice` }, "← ", S.course), h("h1", {}, exam.title), toggle, takeButton(exam)),
       h("p", { class: "card-sub" }, S.examSummary(exam.questions.length, exam.totalPoints, exam.minutes)),
       exam.instructions ? h("p", { class: "exam-instructions" }, exam.instructions) : null,
       exam.notes?.length ? h("p", { class: "view-note" }, S.droppedNote(exam.notes.length)) : null,

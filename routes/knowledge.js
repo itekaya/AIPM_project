@@ -8,6 +8,27 @@ import { retrieve } from "../lib/search/retrieve.js";
 
 const LEVELS = ["slide", "lecture", "exercise"];
 
+// What each topic weight is made of, so the map can explain it: past-exam questions, other exercises and slide pages per topic.
+function mapStats(db, courseId, map) {
+  const exercises = docs.listExercises(db, courseId);
+  const byTopic = {};
+  for (const t of map.topics) {
+    const pages = new Set();
+    for (const ref of t.slideRefs || []) for (let p = ref.pageFrom; p <= ref.pageTo; p++) pages.add(`${ref.documentId}:${p}`);
+    byTopic[t.id] = { pastExam: 0, exercises: 0, slidePages: pages.size };
+  }
+  let pastExam = 0;
+  let others = 0;
+  for (const e of exercises) {
+    const past = e.sourceType === "past_exam";
+    if (past) pastExam++;
+    else others++;
+    if (e.topicId && byTopic[e.topicId]) byTopic[e.topicId][past ? "pastExam" : "exercises"]++;
+  }
+  const slidePages = Object.values(byTopic).reduce((n, s) => n + s.slidePages, 0);
+  return { basis: pastExam ? "past_exams" : others ? "exercises" : "slides", totals: { pastExam, exercises: others, slidePages }, byTopic };
+}
+
 export function knowledgeRouter({ storage, llm, pool, runner, logger = console }) {
   const { db } = storage;
   const r = express.Router();
@@ -25,7 +46,7 @@ export function knowledgeRouter({ storage, llm, pool, runner, logger = console }
     if (!getCourse(db, req.params.id)) return notFound(res, "Course");
     const m = getCourseMap(db, req.params.id);
     if (!m) return bad(res, "The course map is not built yet.", 404);
-    res.json(m);
+    res.json({ ...m, stats: mapStats(db, req.params.id, m.map) });
   });
 
   r.get("/api/courses/:id/lectures/:docId", (req, res) => {

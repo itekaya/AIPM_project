@@ -1,4 +1,5 @@
 // "Materials" panel of the course view: drop files, see their type and reading progress.
+import { setError, errorHint } from "./errors.js";
 import { api } from "./api.js";
 import { S } from "./strings.js";
 
@@ -13,7 +14,10 @@ function h(tag, attrs = {}, ...children) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;   // conditional children: cond ? el : null
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
   return el;
 }
 
@@ -39,8 +43,7 @@ export function renderMaterials(courseId) {
   let uploading = 0;
 
   const showError = (e) => {
-    errorEl.textContent = e?.message || String(e);
-    errorEl.hidden = false;
+    setError(errorEl, e);
   };
 
   async function refresh() {
@@ -103,8 +106,12 @@ export function renderMaterials(courseId) {
       h("div", { class: "doc-main" },
         h("span", { class: "doc-name", title: d.filename }, d.title || d.filename),
         h("span", { class: "doc-status" }, statusText(d)),
+        d.status === "failed" && errorHint(d.error) ? h("span", { class: "doc-warn" }, "What to do: ", errorHint(d.error)) : null,
+        d.status === "ready" && d.unreadPages ? h("span", { class: "doc-warn" },
+          `⚠ ${d.unreadPages} of ${d.pageCount} pages could not be read by the AI; only their plain text is used.`,
+          d.readError ? ` Reason: ${d.readError}` : "") : null,
         busy ? h("progress", { max: d.pageCount || 1, value: d.pagesDone ?? 0, hidden: !d.pageCount }) : null),
-      typeSelect, d.status === "failed" ? retry : null, del);
+      typeSelect, d.status === "failed" || (d.status === "ready" && d.unreadPages) ? retry : null, del);
   }
 
   function draw(docs) {

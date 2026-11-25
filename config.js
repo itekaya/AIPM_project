@@ -4,7 +4,7 @@ export default {
     openrouter: {
       label: "OpenRouter",
       endpoint: "https://openrouter.ai/api/v1/chat/completions",
-      model: "poolside/laguna-xs-2.1:free",   // free chat model that accepts images
+      model: "inclusionai/ling-3.2-flash:free",   // free chat model that accepts images
       defaultRateLimitCooldownSeconds: 60,
       extraHeaders: {},           // placeholder for any provider-specific headers
       extraBody: {}               // extra request fields sent only to this provider

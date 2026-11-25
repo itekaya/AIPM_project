@@ -23,7 +23,7 @@ export function coursesRouter({ storage }) {
     res.status(201).json(repo.createCourse(db, { title: t }));
   });
 
-  // What the student has done in this course, for the "Getting started" checklist.
+  // What the student has done in this course, for the "Set up your course" guide.
   r.get("/api/courses/:id/progress", (req, res) => {
     if (!repo.getCourse(db, req.params.id)) return notFound(res, "Course");
     const one = (sql) => db.prepare(sql).get(req.params.id).n;

@@ -27,6 +27,11 @@ import { explainRouter } from "./routes/explain.js";
 import { reviewRouter } from "./routes/review.js";
 import { usageRouter } from "./routes/usage.js";
 import { cardsRouter } from "./routes/cards.js";
+import { debugRouter } from "./routes/debug.js";
+import { problemsRouter } from "./routes/problems.js";
+import { activityRouter } from "./routes/activity.js";
+import { createDebugLog } from "./lib/debugLog.js";
+import { createTerminalLogger, bannerLines, colorEnabled, notice } from "./lib/pretty.js";
 import { createCardsHandler } from "./lib/cardsJob.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -98,6 +103,10 @@ export function rateLimiter({ max = 0, windowSeconds = 600, message, now = () =>
 export function createApp({ config = defaultConfig, env = {}, envFileFound = true, fetchImpl, now, logger = console, trustProxy = false, storage, ingestDeps = {} } = {}) {
   // Tests omit storage and get a throwaway data folder; main() passes the real one.
   storage = storage || openTestStorage();
+  // Everything logged below is kept in a ring buffer for the Debug tab (and still printed).
+  // The default logger (console) becomes the formatted terminal logger; tests pass their own.
+  const debug = createDebugLog({ base: logger === console ? createTerminalLogger() : logger });
+  logger = debug.logger;
   const pool = new KeyPool({ env, config, envFileFound, fetchImpl, now, logger });
   const llm = createLlm({ pool, storage, logger, config });
   const runner = new JobRunner({ storage, llm, pool, logger, concurrency: config.jobs?.concurrency, maxAttempts: config.jobs?.maxAttempts, now });
@@ -122,6 +131,18 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   };
   const limitAccessAttempts = rateLimiter({ max: limits.accessAttemptsPerWindow, windowSeconds, message: "Too many access code attempts.", now });
   const limitTutor = rateLimiter({ max: limits.tutorPerWindow, windowSeconds, message: "Too many messages from this device.", now });
+
+  // One line per API request for the Debug tab (not the Debug tab's own polling).
+  app.use("/api", (req, res, next) => {
+    if (req.originalUrl.startsWith("/api/debug") || req.originalUrl.startsWith("/api/activity")) return next();
+    const started = Date.now();
+    res.on("finish", () => {
+      const line = `[http] ${req.method} ${req.originalUrl.split("?")[0]} -> ${res.statusCode} (${Date.now() - started} ms)`;
+      if (res.statusCode >= 400) logger.error(line);
+      else logger.log(line);
+    });
+    next();
+  });
 
   app.get("/api/access", (req, res) => {
     res.json({ required: Boolean(accessCode) });
@@ -159,12 +180,15 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   });
 
   // Storage API: courses, notebooks, pages (behind the access code), blobs and /files.
-  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain", "/api/review", "/api/cards", "/api/train", "/api/usage"], requireCode);
+  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain", "/api/review", "/api/cards", "/api/train", "/api/usage", "/api/debug", "/api/activity"], requireCode);
   app.use(jobsRouter({ runner }));
   app.use(documentsRouter({ storage, runner, config, findSoffice: ingestDeps.convert?.findSoffice }));
   app.use(slidesRouter({ storage }));
   app.use(examsRouter({ storage, runner }));
   app.use(usageRouter({ storage, config }));
+  app.use(debugRouter({ storage, debug, runner }));
+  app.use(problemsRouter({ storage }));
+  app.use(activityRouter({ storage, runner }));
   app.use(reviewRouter({ storage, llm, pool, logger, config, limit: limitTutor }));
   app.use(cardsRouter({ storage, runner, llm, config }));
   app.use(explainRouter({ storage, llm, pool, logger, config }));
@@ -188,7 +212,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     next(err);
   });
 
-  return { app, pool, llm, runner, storage };
+  return { app, pool, llm, runner, storage, debug };
 }
 
 function openBrowser(url) {
@@ -196,10 +220,10 @@ function openBrowser(url) {
   const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
   try {
     const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
-    child.on("error", () => console.log(`Could not open a browser. Open ${url} manually.`));
+    child.on("error", () => notice("warn", `Could not open a browser. Open ${url} manually.`));
     child.unref();
   } catch {
-    console.log(`Could not open a browser. Open ${url} manually.`);
+    notice("warn", `Could not open a browser. Open ${url} manually.`);
   }
 }
 
@@ -215,30 +239,24 @@ function main() {
   const storage = openStorage({ dataDir: path.resolve(ROOT, defaultConfig.dataDir || "data") });
   try {
     const removed = pruneCache(storage);
-    if (removed) console.log(`Removed ${removed} unused cache rows.`);
+    if (removed) notice("info", `Removed ${removed} unused cache rows.`);
   } catch (err) {
-    console.error("Could not prune the cache:", err.message);
+    notice("error", `Could not prune the cache: ${err.message}`);
   }
   const { app, pool, runner } = createApp({ config: defaultConfig, env, envFileFound: found || keysFromProcess, trustProxy: hosted, storage });
   runner.start();
   const url = hosted ? `http://${host}:${port}` : `http://localhost:${port}`;
 
   const server = app.listen(port, host, () => {
-    console.log(`Server running at ${url}`);
-    console.log(`Data folder: ${storage.dataDir}`);
-    const status = pool.status();
-    if (!found && !keysFromProcess) console.log("No .env file found. Copy .env.example to .env and add keys.");
-    if (!found && keysFromProcess) console.log("Using API keys from environment variables.");
-    if (env.ACCESS_CODE) console.log("Access code is on: visitors must enter ACCESS_CODE.");
-    for (const n of status.notices) console.log(`Note: ${n}`);
-    if (status.keys.length) console.log(`Keys loaded: ${status.keys.map((k) => (k.model ? `${k.label} (${k.model})` : k.label)).join(", ")}`);
+    const lines = bannerLines({ url, dataDir: storage.dataDir, found, keysFromProcess, accessCodeOn: Boolean(env.ACCESS_CODE), status: pool.status(), hosted }, { color: colorEnabled() });
+    console.log(lines.join(String.fromCharCode(10)));
     if (defaultConfig.openBrowserOnStart && !hosted) openBrowser(url);
   });
   server.on("error", (err) => {
     if (err.code === "EADDRINUSE") {
-      console.error(`Port ${port} is already in use. Stop the other process or change port in config.js.`);
+      notice("error", `Port ${port} is already in use. Stop the other process or change port in config.js.`);
     } else {
-      console.error(`Server failed to start: ${err.message}`);
+      notice("error", `Server failed to start: ${err.message}`);
     }
     process.exit(1);
   });

@@ -17,7 +17,10 @@ function h(tag, attrs = {}, ...children) {
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;   // conditional children: cond ? el : null
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
   return el;
 }
 
@@ -106,14 +109,14 @@ async function start() {
   try {
     q = await api(`/api/courses/${courseId}/cards/due`);
   } catch (e) {
-    root.replaceChildren(h("p", { class: "view-error" }, e.message), h("a", { class: "btn", href: `index.html#/c/${courseId}` }, S.backToCourse));
+    root.replaceChildren(h("p", { class: "view-error" }, e.message), h("a", { class: "btn", href: `index.html#/c/${courseId}/practice` }, S.backToCourse));
     return;
   }
   const queue = [...q.cards];
   const counts = { due: q.due, fresh: q.newAvailable };
   const state = { reviewed: 0 };
   const header = h("header", { class: "review-head" },
-    h("a", { class: "btn small", href: `index.html#/c/${courseId}` }, "← ", S.backToCourse),
+    h("a", { class: "btn small", href: `index.html#/c/${courseId}/practice` }, "← ", S.backToCourse),
     h("strong", {}, q.course.title),
     h("span", { class: "review-count" }, S.dueLine(counts.due, counts.fresh)));
   const body = h("div", { class: "review-card" });
@@ -134,7 +137,7 @@ async function start() {
       h("h2", {}, state.reviewed ? S.doneToday : S.nothingDue),
       state.reviewed ? h("p", {}, S.doneTodayDetail(state.reviewed)) : null,
       nextLine ? h("p", { class: "card-sub" }, nextLine) : null,
-      h("a", { class: "btn primary", href: `index.html#/c/${courseId}` }, S.backToCourse));
+      h("a", { class: "btn primary", href: `index.html#/c/${courseId}/practice` }, S.backToCourse));
   };
 
   const advance = (card, wasNew) => {

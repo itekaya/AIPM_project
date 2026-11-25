@@ -57,7 +57,7 @@ Two more knobs in `config.js`:
 
 1. Press **Create my first course** on the welcome card and give it a name.
 2. In the course view, drop your files into **Materials**: slides, exercise sheets, solutions, past exams, notes (PDF, PNG, JPG; PowerPoint and Word only if LibreOffice is installed, otherwise export to PDF first). Each file is read page by page in the background; progress is shown and survives a restart.
-3. Wait for the **Course map** (topics and weights). The **Getting started** checklist at the top of the course ticks as you go.
+3. Wait for the **Course map** (topics and weights). The **Set up your course** guide at the top of the course walks you through it; the course has four tabs: Materials, Course map, Notebooks (the whiteboards) and Practice (flashcards and mock exams, created on demand).
 4. Open a page and ask: type, write, or circle something and press send. Replies cite the slides they used (tap a chip to open the slide). The slide picker (screen icon) inserts a slide onto the page.
 5. Try the other modes (below).
 
