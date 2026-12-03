@@ -9,8 +9,8 @@ One module per prompt in this folder (`prompts/<id>.js`, default export). See `p
 | train_grade | 1 | fast | train_grade | routes/cards.js (POST /api/train/grade) |
 | review_read | 1 | tutor | review | lib/review/review.js (transcription of the lines of a worked solution) |
 | review_check | 1 | reasoning | review | lib/review/review.js (explains code-flagged steps, judges unchecked ones) |
-| explain_analyze | 1 | reasoning | explain | lib/explain.js |
-| explain_classmate | 1 | tutor | explain | lib/explain.js |
+| explain_analyze | 2 | reasoning | explain | lib/explain.js (v2: honors enableFreehandDiagram kill-switch) |
+| explain_classmate | 2 | tutor | explain | lib/explain.js (v2: honors enableFreehandDiagram kill-switch) |
 | explain_leak_check | 1 | fast | explain | lib/explain.js |
 | explain_summary | 1 | reasoning | explain | lib/explain.js |
 | exam_read | 1 | tutor | exam_grade | lib/exams/grade.js |
@@ -20,7 +20,7 @@ One module per prompt in this folder (`prompts/<id>.js`, default export). See `p
 | exam_solve | 1 | reasoning | exam_verify | lib/exams/verify.js |
 | exam_judge | 1 | fast | exam_verify | lib/exams/verify.js |
 | exam_repair | 1 | reasoning | exam_generate | lib/exams/generate.js |
-| tutor | 2 | tutor | tutor | tutor.js runTurn (v2: course context + sources) |
+| tutor | 3 | tutor | tutor | tutor.js runTurn (v3: Socratic MAX_HINTS=3 ladder, post-Hint-#3 analogous + solo check, diagram kill-switch, grounding & abstention) |
 | tutor_query | 1 | fast | query | lib/grounding.js |
 | doc_classify | 1 | fast | classify | lib/ingest/extract.js (classify stage) |
 | slide_extract | 1 | vision_bulk | ingest | lib/ingest/extract.js (pages with figures; shares prompts/slideExtractShared.js) |

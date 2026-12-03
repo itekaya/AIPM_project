@@ -17,7 +17,7 @@ const PLACE_GAP = 14;     // free space kept between a placed block and anything
 const VIEW_TOP = 76;      // floating toolbar height: page above this is hidden behind it
 const VIEW_BOTTOM = 120;  // message box height at the bottom of the screen
 const OFFSCREEN_COST = 6; // placement cost per pixel of a reply that would need scrolling to see
-const CHIP_ROW = 30;      // height reserved under a reply for its source chips
+const CHIP_ROW = 38;      // height reserved under a reply for stage badge, source chips, and flag button
 const PALM_MS = 700;     // touches this soon after pen activity are treated as a resting palm
 const TOUCH_SLOP = 12;    // finger travel (px) before a touch starts scrolling the page
 
@@ -39,6 +39,7 @@ export class Board {
     this.undoStack = [];
     this.selection = null;  // { stroke, polygon, bounds }
     this.tool = "pen";
+    this.inputMode = "laptop"; // "laptop" (Mode A) or "stylus" (Mode B)
     this.gesture = null;
     this.hoverImage = null;
     this.eraserPos = null;
@@ -130,7 +131,7 @@ export class Board {
     const now = performance.now();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     R.drawPaper(ctx, top, this.viewWidth, this.viewHeight);
-    if (this.isEmpty() && !this.waitingAt) R.drawEmptyHint(ctx, this.viewWidth, this.viewHeight);
+    if (this.isEmpty() && !this.waitingAt) R.drawEmptyHint(ctx, this.viewWidth, this.viewHeight, this.inputMode);
     ctx.translate(0, -top);
 
     for (const z of this.zones) {
@@ -187,12 +188,18 @@ export class Board {
     this.requestRender();
   }
 
+  setInputMode(mode) {
+    this.inputMode = mode === "stylus" ? "stylus" : "laptop";
+    this.updateCursor();
+    this.requestRender();
+  }
+
   updateCursor(handle = null) {
-    let c = this.tool === "move" ? "default" : "crosshair";
+    let c = this.inputMode === "laptop" || this.tool === "move" ? "default" : "crosshair";
     if (handle === "move") c = "grabbing";
     else if (handle === "resize") c = "nwse-resize";
     else if (handle === "grab") c = "grab";
-    else if (this.tool === "eraser") c = "none";
+    else if (this.inputMode === "stylus" && this.tool === "eraser") c = "none";
     this.canvas.style.cursor = c;
   }
 
@@ -279,6 +286,10 @@ export class Board {
 
     if (handle) {
       this.startImageGesture(handle.type, handle.image, e.pointerId, pt);
+    } else if (this.inputMode === "laptop" && e.pointerType !== "pen") {
+      // In Mode A (Laptop + Photo), prevent stray mouse ink dots on empty paper; still allow moving placed images.
+      const im = this.imageAt(pt);
+      if (im) this.startImageGesture("move", im, e.pointerId, pt);
     } else if (lassoTool && this.onLasso(pt)) {
       // Pressing on the lasso or inside it drags the loop to circle another spot.
       this.gesture = { type: "lasso", selection: this.selection, pointerId: e.pointerId, last: pt, start: pt };
@@ -553,7 +564,7 @@ export class Board {
     this.onChange();
   }
 
-  async pasteImage(blob) {
+  async pasteImage(blob, { column = false, maxW: customMaxW = null, anchor = null } = {}) {
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.src = url;
@@ -562,18 +573,26 @@ export class Board {
     } catch {
       URL.revokeObjectURL(url);
       this.onMessage(S.imageUnreadable);
-      return;
+      return null;
     }
     const dpr = window.devicePixelRatio || 1;
     let w = img.naturalWidth / dpr;
     let h = img.naturalHeight / dpr;
-    const maxW = Math.min(640, this.docWidth - 4 * MARGIN);
+    const col = this.columnMetrics();
+    const maxW = customMaxW ?? (column ? Math.min(360, col.w) : Math.min(640, this.docWidth - 4 * MARGIN));
     if (w > maxW) {
       h = (h * maxW) / w;
       w = maxW;
     }
-    const x = 2 * MARGIN;
-    const y = this.findFreeY(x, this.scroller.scrollTop + 80, w, h);
+    let x = 2 * MARGIN;
+    let y;
+    if (column) {
+      x = Math.max(MARGIN, col.x + col.w - w);
+      const startY = anchor ? Math.max(84, anchor.y + anchor.h + 14) : Math.max(84, this.contentBottom() ? this.contentBottom() + 18 : this.scroller.scrollTop + 84);
+      y = this.findFreeY(col.x, startY, col.w, h, 14);
+    } else {
+      y = this.findFreeY(x, this.scroller.scrollTop + 80, w, h);
+    }
     const item = { id: this.nextId++, kind: "image", img, x, y, w, h };
     this.images.push(item);
     this.undoStack.push({ type: "paste", image: item });
@@ -581,6 +600,7 @@ export class Board {
     this.scrollIntoView({ x, y: y - 30, w, h: h + 30 });
     this.requestRender();
     if (this.uploadImage) this.storeImage(item, blob);
+    return item;
   }
 
   // ---------- exam pages ----------
@@ -914,36 +934,77 @@ export class Board {
     return item;
   }
 
+  columnMetrics() {
+    const w = Math.max(280, Math.min(680, this.docWidth - 2 * MARGIN));
+    const x = Math.max(MARGIN, Math.round((this.docWidth - w) / 2));
+    return { x, w };
+  }
+
   // Places a tutor reply near the anchor, reshaping it (narrow beside content, wide below, diagram
-  // beside or under the text) to fit the free space; it is then written out as handwriting.
-  addTutorReply(reply, reading, anchor, { mode = "ask" } = {}) {
+  // beside or under the text) to fit the free space; in Mode B it is written out as handwriting,
+  // while in Mode A (`card: true, instant: true`) it appears instantaneously as a clean card.
+  addTutorReply(reply, reading, anchor, { mode = "ask", card = false, instant = false, column = false, allowDiagram = false, meta = {} } = {}) {
     const sources = Array.isArray(reply.sources) ? reply.sources : [];
+    const diagram = allowDiagram && reply.diagram && Array.isArray(reply.diagram.elements) && reply.diagram.elements.length ? reply.diagram : null;
     const ink = mode === "explain" ? R.COLORS.classmate : undefined;
-    const content = { mode, reading, text: reply.text, diagram: reply.diagram, sources };
+    const content = {
+      mode,
+      reading,
+      text: reply.text,
+      diagram,
+      sources,
+      hintLevel: meta.hintLevel ?? null,
+      maxHints: meta.maxHints ?? 3,
+      turnStage: meta.turnStage ?? null,
+      callId: meta.callId ?? null,
+      turnId: meta.turnId ?? null,
+      inputMode: meta.inputMode ?? this.inputMode,
+      flagged: false,
+      flagReason: null
+    };
+    const needsChipRow = mode === "ask" || sources.length > 0 || Boolean(content.turnStage) || (content.hintLevel > 0);
+    content.hasChipRow = needsChipRow;
     const seed = this.nextId * 7919;
-    const full = this.docWidth - 2 * MARGIN;
-    const layouts = [];
-    // Several shapes (narrow or wide text, diagram in the text or beside it, large or smaller
-    // diagram); placement picks the one that fits in view closest to the question.
-    const diagramHeights = reply.diagram ? [R.DIAGRAM.maxH, 320, 230] : [R.DIAGRAM.maxH];
-    for (const wrap of [200, 260, 320, 380, 440, 520, 620]) {
-      if (wrap > full) continue;
-      for (const dh of diagramHeights) {
-        layouts.push(R.layoutReply(this.ctx, content, Math.max(wrap, 420), seed, wrap, dh, { ink }));
-        // Beside: give the diagram as much of the remaining width as it can use.
-        if (reply.diagram && wrap + 32 + R.DIAGRAM.minBeside <= full) {
-          layouts.push(R.layoutReply(this.ctx, content, Math.min(full, wrap + 32 + R.DIAGRAM.maxW), seed, wrap, dh, { ink }));
+    let item;
+
+    if (column) {
+      const col = this.columnMetrics();
+      const layout = R.layoutReply(this.ctx, content, col.w, seed, col.w, undefined, { ink, card });
+      if (needsChipRow) layout.h += CHIP_ROW;
+      const startY = anchor ? Math.max(84, anchor.y + anchor.h + 14) : Math.max(84, this.contentBottom() + 18);
+      const y = this.findFreeY(col.x, startY, col.w, layout.h, 14);
+      item = { id: this.nextId++, author: "tutor", kind: "reply", x: col.x, y, w: layout.w, h: layout.h, ops: layout.ops, content };
+      this.tutorItems.push(item);
+      this.ensureHeight(y + layout.h);
+      this.scrollIntoView(item);
+    } else {
+      const full = this.docWidth - 2 * MARGIN;
+      const layouts = [];
+      // Several shapes (narrow or wide text, diagram in the text or beside it, large or smaller
+      // diagram); placement picks the one that fits in view closest to the question.
+      const diagramHeights = diagram ? [R.DIAGRAM.maxH, 320, 230] : [R.DIAGRAM.maxH];
+      for (const wrap of [200, 260, 320, 380, 440, 520, 620]) {
+        if (wrap > full) continue;
+        for (const dh of diagramHeights) {
+          layouts.push(R.layoutReply(this.ctx, content, Math.max(wrap, 420), seed, wrap, dh, { ink, card }));
+          // Beside: give the diagram as much of the remaining width as it can use.
+          if (diagram && !card && wrap + 32 + R.DIAGRAM.minBeside <= full) {
+            layouts.push(R.layoutReply(this.ctx, content, Math.min(full, wrap + 32 + R.DIAGRAM.maxW), seed, wrap, dh, { ink, card }));
+          }
         }
       }
+      if (!layouts.length) layouts.push(R.layoutReply(this.ctx, content, full, seed, full, undefined, { ink, card }));
+      // Room under the reply for its stage badge, source chips, and flag button.
+      if (needsChipRow) for (const l of layouts) l.h += CHIP_ROW;
+      item = this.placeBlock(layouts, anchor, "reply");
+      item.content = content;
     }
-    if (!layouts.length) layouts.push(R.layoutReply(this.ctx, content, full, seed, full, undefined, { ink }));
-    // Room under the reply for its source chips.
-    if (sources.length) for (const l of layouts) l.h += CHIP_ROW;
-    const item = this.placeBlock(layouts, anchor, "reply");
-    item.content = content;
-    const total = R.scheduleWriting(this.ctx, item.ops);
-    // speed > 1 plays a very long reply faster so it stays under WRITE.maxMs.
-    if (total > 0) item.write = { start: performance.now(), total, speed: Math.max(1, total / R.WRITE.maxMs) };
+
+    if (!instant) {
+      const total = R.scheduleWriting(this.ctx, item.ops);
+      // speed > 1 plays a very long reply faster so it stays under WRITE.maxMs.
+      if (total > 0) item.write = { start: performance.now(), total, speed: Math.max(1, total / R.WRITE.maxMs) };
+    }
     this.requestRender();
     this.onChange();
     return item;
@@ -963,7 +1024,21 @@ export class Board {
     this.requestRender();
   }
 
-  addUserNote(text, anchor) {
+  addUserNote(text, anchor, { column = false } = {}) {
+    if (column) {
+      const col = this.columnMetrics();
+      const layout = R.layoutUserNote(this.ctx, text, col.w);
+      const x = Math.max(col.x, col.x + col.w - layout.w);
+      const startY = anchor ? Math.max(84, anchor.y + anchor.h + 14) : Math.max(84, this.contentBottom() ? this.contentBottom() + 18 : this.scroller.scrollTop + 84);
+      const y = this.findFreeY(col.x, startY, col.w, layout.h, 14);
+      const item = { id: this.nextId++, author: "tutor", kind: "note", x, y, w: layout.w, h: layout.h, ops: layout.ops, content: { text } };
+      this.tutorItems.push(item);
+      this.ensureHeight(y + layout.h);
+      this.scrollIntoView(item);
+      this.requestRender();
+      this.onChange();
+      return item;
+    }
     const item = this.placeBlock([R.layoutUserNote(this.ctx, text, this.docWidth - 2 * MARGIN)], anchor, "note");
     item.content = { text };
     this.onChange();
@@ -979,6 +1054,10 @@ export class Board {
   // Default spot for new output when nothing anchors it: near the top of the visible area,
   // below the floating toolbar.
   defaultAnchor() {
+    if (this.inputMode === "laptop") {
+      const col = this.columnMetrics();
+      return { x: col.x, y: Math.max(84, this.scroller.scrollTop + 84), w: 0, h: 0 };
+    }
     return { x: 3 * MARGIN, y: this.scroller.scrollTop + 64, w: 0, h: 0 };
   }
 
@@ -996,8 +1075,8 @@ export class Board {
 
   setWaiting(anchor) {
     if (anchor) {
-      const x = Math.max(MARGIN, anchor.x);
-      this.waitingAt = { x, y: this.findFreeY(x, anchor.y + anchor.h + 18, 60, 26, 8) };
+      const x = this.inputMode === "laptop" ? this.columnMetrics().x : Math.max(MARGIN, anchor.x);
+      this.waitingAt = { x, y: this.findFreeY(x, anchor.y + anchor.h + 16, 60, 26, 8) };
     } else {
       this.waitingAt = null;
     }

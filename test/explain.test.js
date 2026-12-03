@@ -13,8 +13,10 @@ const config = {
   rateLimitErrorPatterns: [], tutor: {}
 };
 
-test("the tutor system prompt is byte-identical after moving shared parts to prompts/shared.js", () => {
-  assert.equal(createHash("sha256").update(SYSTEM_PROMPT).digest("hex"), "2a4882e737f4f8366a6a6756194f835671341432cc4afe063f241ac658df320c");
+test("the default tutor system prompt disables freehand DIAGRAM_SPEC and enforces Socratic hinting", () => {
+  assert.doesNotMatch(SYSTEM_PROMPT, /Making a good diagram/);
+  assert.match(SYSTEM_PROMPT, /Always set "diagram" to null/);
+  assert.match(SYSTEM_PROMPT, /Socratic Hint Ladder/);
 });
 
 test("mergeState keeps ids, continues numbering and resolves beliefs when their target is addressed", () => {
@@ -72,9 +74,9 @@ function model(b = {}) {
   return fn;
 }
 
-async function setup(b) {
+async function setup(b, configOverride = {}) {
   const fetchImpl = model(b);
-  const t = await startApp({ config, fetchImpl });
+  const t = await startApp({ config: { ...config, ...configOverride }, fetchImpl });
   const { course, page, notebook } = createCourse(t.storage.db, { title: "Maths" });
   t.storage.db.prepare("INSERT INTO chunks (id, course_id, level, title, text, content_hash, updated_at) VALUES ('c1', ?, 'slide', 'Bayes', 'SECRET-MATERIAL-XYZ conditional probability and Bayes theorem', 'h', 1)").run(course.id);
   const post = (path, body) => fetch(`${t.base}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
@@ -152,20 +154,35 @@ test("a leak makes the classmate answer again with the leaked fact to avoid; a s
   }
 });
 
-test("a wrong drawing is sanitized and remembered as a belief of the classmate", async () => {
+test("a wrong drawing is sanitized when enableFreehandDiagram=true, and blocked when false", async () => {
   const drawing = { width: 200, height: 100, elements: [{ type: "line", x1: 0, y1: 0, x2: 50, y2: 50 }, { type: "rocket", x: 1 }, { type: "label", x: 5, y: 5, text: "wrong idea" }] };
-  const { t, page, post, begin } = await setup({
+  const on = await setup({
     analysis: () => analysis({ strategy: "wrong_drawing", misconception: "the arrow points the other way" }),
     classmate: () => ({ reply: { text: "Is it like this? [[diagram]]", diagram: drawing } })
-  });
+  }, { enableFreehandDiagram: true });
   try {
-    const s = await begin("Vectors");
-    const data = await (await post("/api/explain", { pageId: page.id, text: "A vector has a direction." })).json();
+    const s = await on.begin("Vectors");
+    const data = await (await on.post("/api/explain", { pageId: on.page.id, text: "A vector has a direction." })).json();
     assert.deepEqual(data.result.reply.diagram.elements.map((e) => e.type), ["line", "label"]);
-    const state = JSON.parse(t.storage.db.prepare("SELECT state FROM explain_sessions WHERE id = ?").get(s.id).state);
+    const state = JSON.parse(on.t.storage.db.prepare("SELECT state FROM explain_sessions WHERE id = ?").get(s.id).state);
     assert.deepEqual(state.beliefs.map((b) => [b.targetId, b.belief, b.resolved]), [["e1", "the arrow points the other way", false]]);
   } finally {
-    t.close();
+    on.t.close();
+  }
+
+  // With the default kill-switch off (enableFreehandDiagram=false), wrong_drawing coerces to question and diagram is stripped.
+  const off = await setup({
+    analysis: () => analysis({ strategy: "wrong_drawing", misconception: "the arrow points the other way" }),
+    classmate: () => ({ reply: { text: "Is it like this?\n[[diagram]]", diagram: drawing } })
+  }, { enableFreehandDiagram: false });
+  try {
+    await off.begin("Vectors");
+    const data = await (await off.post("/api/explain", { pageId: off.page.id, text: "A vector has a direction." })).json();
+    assert.equal(data.result.reply.diagram, null);
+    assert.doesNotMatch(data.result.reply.text, /\[\[diagram\]\]/i);
+    assert.doesNotMatch(off.fetchImpl.log.classmate[0].raw, /Making a good diagram/);
+  } finally {
+    off.t.close();
   }
 });
 

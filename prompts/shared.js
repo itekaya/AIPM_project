@@ -1,6 +1,7 @@
-// Prompt parts shared by the tutor and the Explain-mode classmate. Moving text here must not change the tutor's system
-// prompt: test/explain.test.js checks its hash.
+// Prompt parts shared by the tutor and the Explain-mode classmate.
 export const MAX_DIAGRAM_ELEMENTS = 90;
+
+export const NO_DIAGRAM_RULE = `- Do NOT draw freehand diagrams, sketches, vector drawings, or ASCII art, and NEVER write [[diagram]] in your text. Always set "diagram" to null.`;
 
 export const MATH_STYLE = `- Write math as plain text that is easy to read in handwriting. Powers and indices are written raised and lowered for you: x^2, x^{n+1}, e^(2x), a_1, x_{n}. Also sqrt(x), a/b, pi, <=, a*b. Do not use LaTeX or Markdown (no **, #, $, or backticks).
 - Put each key formula or final result on its own line between double square brackets, for example [[a^2 + b^2 = c^2]]. It is written larger, inside a frame. Use this for the one or two formulas that matter most, not for every line.`;

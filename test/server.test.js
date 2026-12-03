@@ -69,7 +69,7 @@ test("POST /api/tutor returns the validated result and meta with switches", asyn
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.equal(data.result.reply.text, reply.reply.text);
-  assert.equal(data.result.reply.diagram.elements.length, 1);
+  assert.equal(data.result.reply.diagram, null, "freehand diagram kill-switch defaults to off");
   assert.equal(data.meta.keyLabel, "Groq key 2");
   assert.match(data.meta.switches[0], /^Groq key 1 \(.+?\) hit a rate limit .*, switched to Groq key 2 \(.+\)$/);
   assert.ok(calls.every((c) => !c.url.includes("/or")), "unconfigured provider is never called");

@@ -13,6 +13,7 @@ export default {
       label: "Groq",
       endpoint: "https://api.groq.com/openai/v1/chat/completions",
       model: "qwen/qwen3.8-27b",  // accepts text and images (max 3 per request)
+      maxImages: 3,
       defaultRateLimitCooldownSeconds: 60,
       extraHeaders: {},
       extraBody: { reasoning_effort: "none" }  // answer directly, without a thinking phase
@@ -31,10 +32,28 @@ export default {
   // Route one prompt to another role (and so to other models) without code changes, for example the three
   // independent exam solves to a cheaper model: promptRoles: { exam_solve: "fast" }. The prompt ids are in prompts/README.md.
   promptRoles: {},
-  // Optional prices in USD per million tokens, used only for the Usage view. Keys are "<provider>/<model>" or just the model id;
-  // free models can be left out (their cost is shown as free/unknown). Example:
-  // pricing: { "groq/qwen/qwen3.8-27b": { inputPerMillion: 0.3, outputPerMillion: 0.6 } }
+  // Optional prices in USD per million tokens, used by the legacy Usage view. Keys are "<provider>/<model>" or "<model>".
   pricing: {},
+  // CHF per million tokens for live telemetry cost estimates (estimated_cost_chf).
+  // Free-tier models are 0; paid models reflect published rates converted at ~0.88 CHF/USD.
+  usdToChf: 0.88,
+  pricingChfPer1M: {
+    "groq/qwen/qwen3.8-27b": { input: 0.26, output: 0.52 },
+    "qwen/qwen3.8-27b": { input: 0.26, output: 0.52 },
+    "groq/meta-llama/llama-4-scout-17b-16e-instruct": { input: 0.10, output: 0.30 },
+    "openrouter/inclusionai/ling-3.2-flash:free": { input: 0, output: 0 },
+    "inclusionai/ling-3.2-flash:free": { input: 0, output: 0 },
+    "openai/gpt-4o-mini": { input: 0.13, output: 0.53 },
+    "google/gemini-2.5-flash": { input: 0.13, output: 0.53 },
+    "anthropic/claude-3.5-haiku": { input: 0.70, output: 3.50 }
+  },
+  // Crossover MVP v2 safety & pedagogy flags:
+  // - enableFreehandDiagram: hard kill-switch for broken LLM freehand coordinate drawings (default false).
+  // - disableFreeFallback: prevents OpenRouter ":free" data-logging endpoints from firing in FADP pilots (default true).
+  enableFreehandDiagram: process.env.ENABLE_FREEHAND_LLM_DIAGRAM === "true",
+  disableFreeFallback: process.env.DISABLE_FREE_FALLBACK !== "false",
+  maxHints: 3,
+  modeDefault: "laptop",
   exams: { solves: 3, maxRegenerations: 2, duplicateJaccard: 0.6, duplicateCosine: 0.92 },   // mock exam generation and checking
   tutor: { contextChars: 9000, maxSources: 8 },   // course excerpts given to the tutor per message
   cards: { newPerDay: 20, retention: 0.9, maxIntervalDays: 365, perTopic: 8 },   // flashcards: new cards per day, FSRS target retention, cards per topic
@@ -57,6 +76,6 @@ export default {
 
   // Request settings shared by all providers.
   temperature: 0.4,
-  maxTokens: 3000,                // room for a reply plus a detailed, colored diagram
+  maxTokens: process.env.ENABLE_FREEHAND_LLM_DIAGRAM === "true" ? 3000 : 1200,
   requestTimeoutSeconds: 90
 };

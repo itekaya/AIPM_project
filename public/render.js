@@ -134,19 +134,25 @@ export function drawPaper(ctx, top, w, h) {
   }
 }
 
-export function drawEmptyHint(ctx, w, h) {
+export function drawEmptyHint(ctx, w, h, inputMode = "laptop") {
   ctx.save();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const cx = w / 2;
   const cy = Math.max(160, h * 0.38);
+  const laptop = inputMode !== "stylus";
   ctx.fillStyle = COLORS.hintStrong;
   ctx.font = `600 22px ${FONTS.ui}`;
-  ctx.fillText("Start anywhere", cx, cy);
+  ctx.fillText(laptop ? "Laptop + Photo Mode" : "Stylus Canvas Mode", cx, cy);
   ctx.fillStyle = COLORS.hint;
   ctx.font = `15px ${FONTS.ui}`;
-  ctx.fillText("Write with the pen, paste an image with Ctrl+V, or just type a message below.", cx, cy + 34);
-  ctx.fillText("Circle something with the lasso to ask about it.", cx, cy + 58);
+  if (laptop) {
+    ctx.fillText("Type a question below, paste an image (Ctrl+V), or snap a photo of your work.", cx, cy + 34);
+    ctx.fillText("Step-by-step Socratic hints (1–3) grounded in your course slides.", cx, cy + 58);
+  } else {
+    ctx.fillText("Write with your stylus, paste an image with Ctrl+V, or type a message below.", cx, cy + 34);
+    ctx.fillText("Circle something with the lasso to ask about it.", cx, cy + 58);
+  }
   ctx.restore();
 }
 
@@ -399,7 +405,7 @@ export function parseMath(text) {
 // Segments of a text op with their x offsets, plus every letter boundary (for the writing sweep).
 function segLayout(ctx, op) {
   if (op._segs) return op._segs;
-  const segs = op.font === "ui" ? [{ s: op.text, k: 0 }] : parseMath(op.text);
+  const segs = op.font === "ui" && !op.math ? [{ s: op.text, k: 0 }] : parseMath(op.text);
   const out = { segs: [], stops: [{ x: 0, space: false }], width: 0 };
   let x = 0;
   ctx.save();
@@ -432,15 +438,34 @@ function drawSegs(ctx, op) {
 }
 
 // With `write` set, the line ops are played back as handwriting.
-function textOps(ctx, text, { x, y, size, lineHeight, color, weight = 400, maxWidth, font = "hand", write = false }) {
+function textOps(ctx, text, { x, y, size, lineHeight, color, weight = 400, maxWidth, font = "hand", write = false, math = false }) {
   const { lines } = wrapText(ctx, text, fontFor({ size, weight, font }), maxWidth);
   const ops = lines.map((line, i) => {
     const op = { t: "text", x, y: y + i * lineHeight, text: line, size, color, weight, font };
     if (write) op.write = true;
+    if (math) op.math = true;
     return op;
   });
   const width = Math.max(0, ...ops.map((op) => segLayout(ctx, op).width));
   return { ops, w: width, h: lines.length * lineHeight };
+}
+
+// Crisp formula pill used in Mode A (Laptop + Photo) card replies.
+function formulaCardOps(ctx, text, { x, y, maxWidth }) {
+  const clean = latexToPlain(text);
+  const padX = 14, padY = 9;
+  let size = 16;
+  let op = { t: "text", x: 0, y: 0, text: clean, size, color: "#2338a8", weight: 600, font: "ui", math: true };
+  while (size > 12 && segLayout(ctx, op).width + 2 * padX > maxWidth) {
+    size -= 1;
+    op = { ...op, size, _segs: undefined };
+  }
+  const w = Math.min(maxWidth, Math.max(80, segLayout(ctx, op).width + 2 * padX));
+  const h = Math.round(size * 1.45) + 2 * padY;
+  op.x = x + padX;
+  op.y = y + padY;
+  const bg = { t: "card", x, y, w, h, r: 10, color: "#f4f6ff", stroke: "rgba(52, 81, 209, 0.18)" };
+  return { ops: [bg, op], w, h };
 }
 
 // A key formula on its own line, written larger and framed by a hand-drawn box.
@@ -878,9 +903,98 @@ export function buildDiagram(ctx, spec, maxW, maxH, seed) {
   return { w: b.w, h: b.h, ops: all };
 }
 
+function cardAccentFor(turnStage, ink) {
+  if (ink === COLORS.classmate) return COLORS.classmate;
+  if (turnStage === "completed") return COLORS.green;
+  if (turnStage === "analogous_solo_check" || turnStage === "analogous_example") return "#6d4aff";
+  if (turnStage === "hint_3") return "#d97706";
+  if (turnStage === "out_of_scope") return "#71717a";
+  return COLORS.tutor;
+}
+
 // Lays out a tutor reply: an optional "Read as" line, the wrapped text, and an optional diagram
 // placed to the right of the text when there is room, otherwise below it.
-export function layoutReply(ctx, { reading, text, diagram }, availableWidth, seed, wrapWidth = TEXT.wrapWidth, diagramH = DIAGRAM.maxH, { ink } = {}) {
+// When `card` is true (Mode A: Laptop + Photo), renders an instant crisp UI-font response card.
+export function layoutReply(ctx, { reading, text, diagram, turnStage }, availableWidth, seed, wrapWidth = TEXT.wrapWidth, diagramH = DIAGRAM.maxH, { ink, card = false } = {}) {
+  const activeDiagram = diagram && Array.isArray(diagram.elements) && diagram.elements.length ? diagram : null;
+
+  // Blocks: paragraphs (split at blank lines), [[formula]] lines set apart in a frame, and the
+  // [[diagram]] line that marks where the drawing comes in the explanation.
+  const blocks = [];
+  let para = null;
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const m = line.match(/^\s*\[\[(.+?)\]\]\s*$/);
+    if (m && DIAGRAM_MARK.test(m[1])) {
+      para = null;
+      if (activeDiagram && !blocks.some((b) => b.diagram)) blocks.push({ diagram: true });
+    } else if (m) {
+      para = null;
+      blocks.push({ formula: m[1].trim() });
+    } else if (!line.trim()) {
+      para = null;
+    } else {
+      const clean = line.replace(/\[\[|\]\]/g, "");
+      if (para) para.push(clean);
+      else blocks.push({ para: (para = [clean]) });
+    }
+  }
+  if (activeDiagram && !blocks.some((b) => b.diagram)) {
+    const first = blocks.findIndex((b) => b.para);
+    blocks.splice(first >= 0 ? first + 1 : blocks.length, 0, { diagram: true });
+  }
+
+  if (card) {
+    const padL = 22, padR = 20, padY = 16;
+    const cardW = Math.min(Math.max(240, wrapWidth), Math.max(240, availableWidth));
+    const innerW = Math.max(160, cardW - padL - padR);
+    const bodyOps = [];
+    let y = padY;
+    let contentW = 0;
+
+    if (reading) {
+      const shown = reading.length > 160 ? reading.slice(0, 157) + "..." : reading;
+      const rBlock = textOps(ctx, `Read from image: "${shown}"`, {
+        x: padL, y, size: 12.5, lineHeight: 18, color: COLORS.tutorSoft, weight: 500, maxWidth: innerW, font: "ui"
+      });
+      bodyOps.push(...rBlock.ops);
+      y += rBlock.h + 8;
+      contentW = Math.max(contentW, rBlock.w);
+    }
+
+    for (const b of blocks) {
+      if (b.diagram && activeDiagram) {
+        const d = buildDiagram(ctx, activeDiagram, innerW, diagramH, seed);
+        shiftOps(d.ops, padL, y + 4);
+        bodyOps.push(...d.ops);
+        y += d.h + 14;
+        contentW = Math.max(contentW, d.w);
+      } else if (b.formula) {
+        const f = formulaCardOps(ctx, b.formula, { x: padL, y: y + 2, maxWidth: innerW });
+        bodyOps.push(...f.ops);
+        y += f.h + 12;
+        contentW = Math.max(contentW, f.w);
+      } else {
+        const plain = b.para.map((ln) => latexToPlain(ln)).join("\n");
+        const main = textOps(ctx, plain, {
+          x: padL, y, size: 15.5, lineHeight: 24, color: "#18181b", weight: 400, maxWidth: innerW, font: "ui", math: true
+        });
+        bodyOps.push(...main.ops);
+        y += main.h + 10;
+        contentW = Math.max(contentW, main.w);
+      }
+    }
+    const w = Math.max(Math.min(cardW, Math.max(280, Math.ceil(contentW + padL + padR))), Math.min(cardW, 420));
+    const h = Math.max(54, Math.ceil(y - 10 + padY));
+    const bg = {
+      t: "card", x: 0, y: 0, w, h, r: 14,
+      color: "#ffffff",
+      stroke: "rgba(24, 24, 27, 0.09)",
+      shadow: true,
+      accent: cardAccentFor(turnStage, ink)
+    };
+    return { w, h, ops: [bg, ...bodyOps] };
+  }
+
   const wrap = Math.min(wrapWidth, Math.max(160, availableWidth));
   const ops = [];
   let y = 0;
@@ -894,47 +1008,21 @@ export function layoutReply(ctx, { reading, text, diagram }, availableWidth, see
     w = Math.max(w, block.w);
   }
 
-  // Blocks: paragraphs (split at blank lines), [[formula]] lines set apart in a frame, and the
-  // [[diagram]] line that marks where the drawing comes in the explanation.
   const textTop = y;
-  const blocks = [];
-  let para = null;
-  for (const line of String(text).split(/\r?\n/)) {
-    const m = line.match(/^\s*\[\[(.+?)\]\]\s*$/);
-    if (m && DIAGRAM_MARK.test(m[1])) {
-      para = null;
-      if (diagram && !blocks.some((b) => b.diagram)) blocks.push({ diagram: true });
-    } else if (m) {
-      para = null;
-      blocks.push({ formula: m[1].trim() });
-    } else if (!line.trim()) {
-      para = null;
-    } else {
-      const clean = line.replace(/\[\[|\]\]/g, "");
-      if (para) para.push(clean);
-      else blocks.push({ para: (para = [clean]) });
-    }
-  }
-  // No marker: draw after the first paragraph, before the text that is likely to refer to it.
-  if (diagram && !blocks.some((b) => b.diagram)) {
-    const first = blocks.findIndex((b) => b.para);
-    blocks.splice(first >= 0 ? first + 1 : blocks.length, 0, { diagram: true });
-  }
-
   // The diagram goes beside the text when there is room, otherwise in the text where it is drawn.
   let d = null;
   let beside = false;
-  if (diagram) {
+  if (activeDiagram) {
     const besideRoom = availableWidth - wrap - 32;
     beside = besideRoom >= DIAGRAM.minBeside;
-    d = buildDiagram(ctx, diagram, Math.min(DIAGRAM.maxW, beside ? besideRoom : availableWidth), diagramH, seed);
+    d = buildDiagram(ctx, activeDiagram, Math.min(DIAGRAM.maxW, beside ? besideRoom : availableWidth), diagramH, seed);
     for (const op of d.ops) op.diagram = true;
   }
 
   let h = 0;
   let k = 0;
   for (const b of blocks) {
-    if (b.diagram) {
+    if (b.diagram && d) {
       const dx = beside ? wrap + 32 : 0;
       const dy = beside ? textTop : y + 4;
       shiftOps(d.ops, dx, dy);
@@ -1211,9 +1299,31 @@ export function drawTutorItem(ctx, item, now = performance.now()) {
     const f = timed ? (e - op.t0) / (op.t1 - op.t0) : 1;
     ctx.globalAlpha = 1;
     if (op.t === "card") {
+      ctx.save();
+      if (op.shadow) {
+        ctx.shadowColor = "rgba(15, 15, 30, 0.08)";
+        ctx.shadowBlur = 18;
+        ctx.shadowOffsetY = 4;
+      }
       ctx.fillStyle = op.color;
       roundRect(ctx, op.x, op.y, op.w, op.h, op.r);
       ctx.fill();
+      ctx.shadowColor = "transparent";
+      if (op.stroke) {
+        ctx.strokeStyle = op.stroke;
+        ctx.lineWidth = 1;
+        roundRect(ctx, op.x + 0.5, op.y + 0.5, op.w - 1, op.h - 1, op.r);
+        ctx.stroke();
+      }
+      if (op.accent) {
+        ctx.save();
+        roundRect(ctx, op.x, op.y, op.w, op.h, op.r);
+        ctx.clip();
+        ctx.fillStyle = op.accent;
+        ctx.fillRect(op.x, op.y, 4, op.h);
+        ctx.restore();
+      }
+      ctx.restore();
     } else if (op.t === "fill") {
       ctx.globalAlpha = f;
       ctx.fillStyle = op.color;
@@ -1322,4 +1432,26 @@ export function renderRegionCrop(polygon, images, strokes, maxSide = 1024) {
   }
   ctx.restore();
   return c.toDataURL("image/jpeg", 0.9);
+}
+
+// Mode A Photo-Snap / pasted photo encoder: resizes to <= maxSide on white background as JPEG.
+export async function renderPhotoDataUrl(blob, maxSide = 1024) {
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.src = url;
+  try {
+    await img.decode();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  const nw = img.naturalWidth || img.width || 1;
+  const nh = img.naturalHeight || img.height || 1;
+  const scale = Math.min(1, maxSide / Math.max(nw, nh));
+  const c = makeCanvas(nw * scale, nh * scale);
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return { dataUrl: c.toDataURL("image/jpeg", 0.88), width: c.width, height: c.height };
 }

@@ -1,15 +1,24 @@
-// Tutor prompt, request building, JSON extraction and validation of the model reply.
+// Tutor prompt, request building, Socratic hint ladder, diagram kill-switch, JSON validation and telemetry.
 import { compileFormula } from "./public/mathexpr.js";
 import { replyText, extractJson } from "./lib/json.js";
-import basePrompt, { MAX_DIAGRAM_ELEMENTS } from "./prompts/tutor.js";
+import basePrompt, {
+  MAX_DIAGRAM_ELEMENTS,
+  MAX_HINTS,
+  TURN_STAGES,
+  SYSTEM_PROMPT,
+  SYSTEM_PROMPT_V1,
+  buildTutorSystemPrompt
+} from "./prompts/tutor.js";
 import { getPage } from "./lib/courses.js";
 import { recentTurns, addTurn } from "./lib/turns.js";
 import { buildContext } from "./lib/grounding.js";
+import { updateCallTelemetry } from "./lib/llm.js";
+import { appendTelemetryJsonl } from "./lib/telemetry.js";
 
-export { replyText, extractJson };
-export const SYSTEM_PROMPT = basePrompt.system;
+export { replyText, extractJson, SYSTEM_PROMPT, SYSTEM_PROMPT_V1, MAX_HINTS, TURN_STAGES, buildTutorSystemPrompt };
 
 export const DIAGRAM_TYPES = ["line", "arrow", "rect", "ellipse", "dot", "curve", "polygon", "fill", "angle", "graph", "label"];
+export const INPUT_MODES = ["laptop", "photo", "stylus"];
 
 const MAX_HISTORY_TURNS = 30;
 const MAX_TEXT_LENGTH = 4000;
@@ -21,8 +30,65 @@ function quote(s) {
   return JSON.stringify(String(s ?? ""));
 }
 
+// Removes standalone or inline [[diagram]] / [[drawing]] / [[figure]] / [[sketch]] tags when freehand diagrams are disabled.
+export function stripDiagramMarkers(text) {
+  if (typeof text !== "string") return "";
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*\[\[\s*(?:diagram|drawing|figure|picture|sketch)\s*\]\]\s*$/i.test(line))
+    .map((line) => line.replace(/\[\[\s*(?:diagram|drawing|figure|picture|sketch)\s*\]\]/gi, "").replace(/[ \t]{2,}/g, " ").trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// Hints already given on the current problem: latest positive hint_level in history since any completed exercise.
+export function hintsUsed(history, clientHintLevel = null) {
+  const all = Array.isArray(history) ? history : [];
+  for (let i = all.length - 1; i >= 0; i--) {
+    const stage = all[i]?.turn_stage ?? all[i]?.turnStage;
+    if (stage === "completed") return 0;
+    const n = Number(all[i]?.hint_level ?? all[i]?.hintLevel);
+    if (Number.isInteger(n) && n > 0) return Math.min(n, MAX_HINTS);
+  }
+  const c = Number(clientHintLevel);
+  if (Number.isInteger(c) && c > 0) return Math.min(c, MAX_HINTS);
+  return 0;
+}
+
+// A reply can advance at most one step up the hint ladder per turn, whatever the model says.
+export function capHintLevel(level, history, clientHintLevel = null) {
+  const n = Number(level);
+  if (!Number.isInteger(n) || n <= 0) return 0;
+  return Math.max(0, Math.min(n, hintsUsed(history, clientHintLevel) + 1, MAX_HINTS));
+}
+
+export function resolveStageAndHint(rawLevel, rawStage, history, clientHintLevel = null) {
+  const prev = hintsUsed(history, clientHintLevel);
+  const stage = TURN_STAGES.includes(rawStage) ? rawStage : null;
+  if (stage === "out_of_scope") return { hintLevel: 0, turnStage: "out_of_scope" };
+  if (stage === "completed") {
+    return { hintLevel: capHintLevel(rawLevel, history, clientHintLevel), turnStage: "completed" };
+  }
+  if (stage === "analogous_solo_check") {
+    if (prev >= MAX_HINTS) return { hintLevel: MAX_HINTS, turnStage: "analogous_solo_check" };
+    const capped = capHintLevel(Math.max(1, Number(rawLevel) || 1), history, clientHintLevel);
+    return { hintLevel: capped, turnStage: `hint_${capped}` };
+  }
+  const capped = capHintLevel(rawLevel, history, clientHintLevel);
+  if (capped === 0) return { hintLevel: 0, turnStage: "concept" };
+  return { hintLevel: capped, turnStage: `hint_${capped}` };
+}
+
+export function inferInputMode(input) {
+  if (INPUT_MODES.includes(input?.inputMode)) return input.inputMode;
+  if (input?.inkImage) return "stylus";
+  if (input?.regionImage) return "photo";
+  return "laptop";
+}
+
 // Builds the chat messages for one turn. `input` comes from the browser:
-// { text, inkImage, regionImage, history: [{ student, tutor, had_diagram }], context?: { courseTitle, mapText, sources, regionPages } }
+// { text, inkImage, regionImage, hintLevel?, inputMode?, history: [{ student, tutor, had_diagram, hint_level? }], context?: { courseTitle, mapText, sources, regionPages } }
 export function buildUserContent(input) {
   const lines = [];
   const ctx = input.context;
@@ -48,14 +114,23 @@ export function buildUserContent(input) {
     lines.push("");
   }
 
+  if (input._variant !== "v1") {
+    const used = hintsUsed(all, input.hintLevel);
+    lines.push(`Hints already given on the current problem: ${used} of ${MAX_HINTS}.`);
+    if (used >= MAX_HINTS) {
+      lines.push("(Hint limit reached: if the student is still stuck on the same problem, do NOT solve their problem — give a Worked Analogous Example with different numbers/functions and a 1-Step Solo Mastery Check, setting turn_stage=\"analogous_solo_check\".)");
+    }
+    lines.push("");
+  }
+
   lines.push("New message from the student:");
   const text = typeof input.text === "string" ? input.text.trim() : "";
   if (text) lines.push(`Typed: ${quote(text)}`);
   let n = 0;
-  if (input.regionImage) lines.push(`Image ${++n} is the region of the page the student circled.`);
+  if (input.regionImage) lines.push(`Image ${++n} is the region of the page or photo the student attached.`);
   if (ctx?.regionPages?.length) lines.push(`The circled region shows these course pages: ${ctx.regionPages.join(", ")}`);
   if (input.inkImage) lines.push(`Image ${++n} is the student's new handwriting.`);
-  if (!text && !input.inkImage) lines.push("(No typed text or handwriting. Respond to the circled region.)");
+  if (!text && !input.inkImage) lines.push("(No typed text or handwriting. Respond to the attached/circled image.)");
   lines.push("");
   lines.push("Return only the JSON object.");
 
@@ -66,10 +141,11 @@ export function buildUserContent(input) {
   return content;
 }
 
-export function buildMessages(input) {
+export function buildMessages(input, { enableFreehandDiagram = false, variant = "v2" } = {}) {
+  const full = { ...input, _enableFreehandDiagram: enableFreehandDiagram, _variant: variant };
   return [
-    { role: "system", content: SYSTEM_PROMPT },
-    { role: "user", content: buildUserContent(input) }
+    { role: "system", content: buildTutorSystemPrompt({ enableFreehandDiagram, variant }) },
+    { role: "user", content: buildUserContent(full) }
   ];
 }
 
@@ -223,13 +299,36 @@ export function validateTutorReply(obj, input = null) {
   const reading = obj.student_ink_reading == null ? "" : obj.student_ink_reading;
   if (typeof reading !== "string") errors.push("student_ink_reading must be a string");
 
+  const isV1 = input?._variant === "v1";
+  const allowFreehand = isV1 ? true : input?._enableFreehandDiagram === true;
+
+  let hintLevel = 0;
+  if (!isV1) {
+    const rawLevel = obj.hint_level ?? obj.hintLevel;
+    if (rawLevel != null) {
+      const n = Number(rawLevel);
+      if (!Number.isInteger(n) || n < 0 || n > MAX_HINTS) {
+        errors.push(`hint_level must be an integer from 0 to ${MAX_HINTS}`);
+      } else {
+        hintLevel = n;
+      }
+    }
+  }
+
   // A bare string is accepted as the reply text.
   const reply = typeof obj.reply === "string" ? { text: obj.reply } : obj.reply;
-  if (!reply || typeof reply !== "object" || typeof reply.text !== "string" || !reply.text.trim()) {
+  const rawText = typeof reply?.text === "string" ? reply.text : "";
+  const cleanText = allowFreehand ? rawText.trim() : stripDiagramMarkers(rawText);
+  if (!reply || typeof reply !== "object" || !cleanText) {
     errors.push("reply.text must be a non-empty string");
   }
 
   if (errors.length) return { ok: false, errors };
+
+  const rawStage = typeof (obj.turn_stage ?? obj.turnStage) === "string" ? String(obj.turn_stage ?? obj.turnStage).trim() : "";
+  const turnStage = !isV1 && TURN_STAGES.includes(rawStage)
+    ? rawStage
+    : hintLevel > 0 ? `hint_${hintLevel}` : "concept";
 
   // Source labels must be ones that were offered in the prompt; unique, at most 3.
   const known = new Set((input?.context?.sources || []).map((x) => x.label));
@@ -243,7 +342,13 @@ export function validateTutorReply(obj, input = null) {
     ok: true,
     value: {
       student_ink_reading: reading.trim(),
-      reply: { text: reply.text.trim(), diagram: sanitizeDiagram(reply.diagram), sources }
+      hint_level: hintLevel,
+      turn_stage: turnStage,
+      reply: {
+        text: cleanText,
+        diagram: allowFreehand ? sanitizeDiagram(reply.diagram) : null,
+        sources
+      }
     }
   };
 }
@@ -267,25 +372,39 @@ export function checkTurnInput(input) {
   if (input.regionImage != null && !dataUrl.test(input.regionImage)) return "regionImage must be a base64 PNG, JPEG or WebP data URL.";
   if (input.history != null && !Array.isArray(input.history)) return "history must be a list.";
   if (input.pageId != null && typeof input.pageId !== "string") return "pageId must be a string.";
+  if (input.inputMode != null && !INPUT_MODES.includes(input.inputMode)) return `inputMode must be one of ${INPUT_MODES.join(", ")}.`;
+  if (input.hintLevel != null) {
+    const h = Number(input.hintLevel);
+    if (!Number.isInteger(h) || h < 0 || h > MAX_HINTS) return `hintLevel must be an integer from 0 to ${MAX_HINTS}.`;
+  }
+  if (input.promptVariant != null && !["v1", "v2"].includes(input.promptVariant)) return 'promptVariant must be "v1" or "v2".';
   if (input.regionSources != null) {
     if (!Array.isArray(input.regionSources) || input.regionSources.length > 6) return "regionSources must be a list of at most 6 slides.";
     if (!input.regionSources.every((r) => r && typeof r.documentId === "string" && Number.isInteger(r.page))) return "regionSources entries need a documentId and a page number.";
   }
   if (!input.text?.trim() && !input.inkImage && !input.regionImage) {
-    return "Type a message, write on the page, or circle something before sending.";
+    return "Type a message, write on the page, attach a photo, or circle something before sending.";
   }
   return null;
 }
 
-// The prompt module plus the pieces that live here (user message and reply validation).
+// The prompt modules plus user message and reply validation.
 export const tutorPrompt = { ...basePrompt, user: buildUserContent, validate: validateTutorReply };
+export const tutorPromptV1 = {
+  ...basePrompt,
+  version: 2,
+  maxTokens: 3000,
+  system: SYSTEM_PROMPT_V1,
+  user: buildUserContent,
+  validate: validateTutorReply
+};
 
-// The student's side of a turn as stored in the conversation, built like the browser used to.
+// The student's side of a turn as stored in the conversation.
 function studentLine({ text, ink, reading, region, regionPages }) {
   return [
     text?.trim(),
     ink ? `(handwritten) ${reading || "[unreadable]"}` : "",
-    region ? "[circled a region of the page]" : "",
+    region ? "[attached/circled image]" : "",
     regionPages?.length ? `[circled: ${regionPages.join(", ")}]` : ""
   ].filter(Boolean).join(" ");
 }
@@ -293,30 +412,128 @@ function studentLine({ text, ink, reading, region, regionPages }) {
 // Runs one tutor turn through the LLM layer (one retry on invalid JSON happens there).
 // deps is { llm, storage, pool, logger, config }; a bare llm (old call style) is accepted for tests.
 // With input.pageId the turn is grounded in the course and stored; without it, the body's history is used.
-export async function runTurn(deps, input, { temperature, maxTokens } = {}) {
+export async function runTurn(deps, input, { temperature, maxTokens, promptVariant = "v2", isInternal = false } = {}) {
   const llm = deps.llm || deps;
-  let full = input;
+  const variant = promptVariant === "v1" ? "v1" : "v2";
+  const allowFreehand = variant === "v1" ? true : deps.config?.enableFreehandDiagram === true;
+  const maxHints = deps.config?.maxHints ?? MAX_HINTS;
+  const inputMode = inferInputMode(input);
+  const effectiveMaxTokens = maxTokens ?? (allowFreehand ? 3000 : 1200);
+  const promptMod = variant === "v1" ? tutorPromptV1 : tutorPrompt;
+
+  let full = { ...input, _enableFreehandDiagram: allowFreehand, _variant: variant };
   let page = null;
   if (deps.llm && deps.storage && input.pageId) {
     page = getPage(deps.storage.db, input.pageId);
     if (!page) throw new TutorError("This page no longer exists. Go back to the course and open it again.", { status: 404 });
     const { courseId, notebookId, courseTitle } = page.page;
     const context = await buildContext(deps, { courseId, text: input.text, inkImage: input.inkImage, regionImage: input.regionImage, regionSources: input.regionSources });
-    full = { ...input, history: recentTurns(deps.storage.db, notebookId, { mode: "ask" }), context: { ...context, courseTitle } };
+    full = {
+      ...input,
+      history: recentTurns(deps.storage.db, notebookId, { mode: "ask" }),
+      context: { ...context, courseTitle },
+      _enableFreehandDiagram: allowFreehand,
+      _variant: variant
+    };
   }
+  const started = Date.now();
   try {
-    const { value, meta } = await llm.callJson(tutorPrompt, full, { cache: false, feature: "tutor", temperature, maxTokens, courseId: page?.page.courseId });
+    const { value, meta } = await llm.callJson(promptMod, full, {
+      cache: false,
+      feature: "tutor",
+      temperature,
+      maxTokens: effectiveMaxTokens,
+      courseId: page?.page.courseId,
+      inputMode,
+      isInternal
+    });
     const labelled = new Map((full.context?.sources || []).map((x) => [x.label, x]));
     const sources = value.reply.sources.map((l) => ({ label: l, ...labelled.get(l).ref }));
-    const result = { student_ink_reading: value.student_ink_reading, reply: { ...value.reply, sources } };
+
+    const resolved = variant === "v1"
+      ? { hintLevel: 0, turnStage: "concept" }
+      : resolveStageAndHint(value.hint_level, value.turn_stage, full.history, input.hintLevel);
+
+    const callId = meta.callId ?? null;
+    if (deps.storage && callId) {
+      updateCallTelemetry(deps.storage, callId, {
+        hintLevel: resolved.hintLevel,
+        turnStage: resolved.turnStage,
+        inputMode,
+        isInternal
+      });
+    }
+
+    let turnId = null;
     if (page) {
-      addTurn(deps.storage.db, {
-        notebookId: page.page.notebookId, pageId: page.page.id, mode: "ask", hadDiagram: Boolean(value.reply.diagram), sources,
+      turnId = addTurn(deps.storage.db, {
+        notebookId: page.page.notebookId,
+        pageId: page.page.id,
+        mode: "ask",
+        hadDiagram: Boolean(value.reply.diagram),
+        sources,
+        hintLevel: resolved.hintLevel,
+        turnStage: resolved.turnStage,
+        inputMode,
+        callId,
         student: studentLine({ text: input.text, ink: Boolean(input.inkImage), reading: value.student_ink_reading, region: Boolean(input.regionImage), regionPages: full.context?.regionPages }),
         tutor: value.reply.text
       });
     }
-    return { result, meta };
+
+    const latencyMs = meta.latencyMs ?? Math.max(0, Date.now() - started);
+    const ttftMs = meta.ttftMs ?? latencyMs;
+    const estimatedCostChf = meta.estimatedCostChf ?? null;
+
+    if (deps.storage) {
+      appendTelemetryJsonl(deps.storage, {
+        event: "turn",
+        callId,
+        turnId,
+        courseId: page?.page.courseId ?? null,
+        promptId: promptMod.id,
+        promptVersion: promptMod.version,
+        promptVariant: variant,
+        model: meta.model ?? null,
+        ttftMs,
+        latencyMs,
+        promptTokens: meta.usage?.promptTokens ?? 0,
+        completionTokens: meta.usage?.completionTokens ?? 0,
+        estimatedCostChf,
+        hintLevel: resolved.hintLevel,
+        turnStage: resolved.turnStage,
+        inputMode,
+        hadDiagram: Boolean(value.reply.diagram),
+        isInternal: Boolean(isInternal),
+        flagged: false,
+        ok: true
+      }, deps.logger);
+    }
+
+    const result = {
+      student_ink_reading: value.student_ink_reading,
+      hint_level: resolved.hintLevel,
+      hintLevel: resolved.hintLevel,
+      maxHints,
+      turn_stage: resolved.turnStage,
+      turnStage: resolved.turnStage,
+      callId,
+      turnId,
+      reply: { ...value.reply, sources }
+    };
+    const enrichedMeta = {
+      ...meta,
+      callId,
+      turnId,
+      hintLevel: resolved.hintLevel,
+      maxHints,
+      turnStage: resolved.turnStage,
+      inputMode,
+      latencyMs,
+      ttftMs,
+      estimatedCostChf
+    };
+    return { result, meta: enrichedMeta };
   } catch (err) {
     if (err?.code === "invalid_output") {
       throw new TutorError(

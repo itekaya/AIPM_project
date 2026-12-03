@@ -1,4 +1,5 @@
-// Page-view controller: toolbar, paste, composer, conversation history, and the send flow.
+// Page-view controller: toolbar, Mode A/B parity toggle, photo-snap/paste, composer,
+// Socratic tutor send flow, flag feedback, and optional ?debug=1 / ?metrics=1 panels.
 // The shell (shell.js) decides which view is visible; pageController.js loads and autosaves the page.
 import { Board } from "./canvas.js";
 import { KeyPanel } from "./keyPanel.js";
@@ -6,7 +7,7 @@ import { renderDebug } from "./debugTab.js";
 import { startActivity } from "./activity.js";
 import { explainError } from "./errors.js";
 import { accessHeaders, ensureAccess, onAccessDenied } from "./access.js";
-import { FONTS } from "./render.js";
+import { FONTS, renderPhotoDataUrl } from "./render.js";
 import { S, applyStrings } from "./strings.js";
 import { api, uploadBlob } from "./api.js";
 import { startShell } from "./shell.js";
@@ -17,22 +18,75 @@ import { createSlidePicker } from "./slidePicker.js";
 import { createExamPage } from "./examPage.js";
 import { createExplainMode } from "./explainMode.js";
 import { createReviewMode } from "./reviewMode.js";
+import { createTelemetryPanel } from "./telemetryPanel.js";
 
 applyStrings();   // fills the static HTML from strings.js before anything reads it
 const $ = (sel) => document.querySelector(sel);
+
+const urlParams = new URLSearchParams(location.search);
+const DEBUG_UI = urlParams.get("debug") === "1";
+const METRICS_UI = urlParams.get("metrics") === "1";
+const INTERNAL_RUN = urlParams.get("internal") === "1";
+const INPUT_MODE_KEY = "tutor-input-mode";
+
 const toastEl = $("#toast");
 const composer = $("#composer");
 const promptEl = $("#prompt");
 const sendBtn = $("#send");
 const attachmentsEl = $("#attachments");
+const photoChip = $("#photo-chip");
+const photoThumbEl = $("#photo-thumb");
+const photoNameEl = $("#photo-name");
+const photoInputEl = $("#photo-input");
+const photoBtn = $("#photo-btn");
 const regionChip = $("#region-chip");
 const inkChip = $("#ink-chip");
 const toolButtons = [...document.querySelectorAll("[data-tool]")];
+const inputModeButtons = [...document.querySelectorAll("[data-input-mode]")];
+
+// Public runtime config loaded from GET /api/config (safe defaults until loaded).
+const appConfig = {
+  enableFreehandDiagram: false,
+  disableFreeFallback: true,
+  maxHints: 3,
+  modelLabel: "",
+  modeDefault: "laptop"
+};
+
+function parseModeParam(raw) {
+  const v = String(raw || "").trim().toLowerCase();
+  if (v === "stylus" || v === "b" || v === "mode_b" || v === "canvas") return "stylus";
+  if (v === "laptop" || v === "a" || v === "mode_a" || v === "photo") return "laptop";
+  return null;
+}
+
+function readStoredInputMode() {
+  try {
+    return parseModeParam(localStorage.getItem(INPUT_MODE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+const urlModeOverride = parseModeParam(urlParams.get("mode"));
+const storedModePref = readStoredInputMode();
 
 // lastItem: the most recent block on the page. The conversation itself lives in the database (per notebook).
-const state = { mode: "ask", examLocked: false, lastItem: null, waiting: false, token: 0, cancel: null, startupNoticeShown: false };
+const state = {
+  mode: "ask",
+  inputMode: urlModeOverride || storedModePref || "laptop",
+  pendingPhoto: null,   // { dataUrl, file, name }
+  examLocked: false,
+  lastItem: null,
+  sending: false,
+  waiting: false,
+  token: 0,
+  cancel: null,
+  startupNoticeShown: false
+};
 let reviewMode = null;    // "Check my work", created further down
 let sourceChips = null;   // created further down; Board renders before that
+let explainMode = null;   // created further down
 const SEND_ICON = sendBtn.innerHTML;
 const STOP_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>';
 let toastTimer = 0;
@@ -45,12 +99,24 @@ function showMessage(text, kind = "info") {
   if (text) toastTimer = setTimeout(() => toastEl.classList.remove("show"), kind === "error" ? 14000 : 3500);
 }
 
+function syncPlaceholder() {
+  if (state.examLocked) {
+    promptEl.placeholder = S.examTutorOff;
+  } else if (state.mode === "explain" && explainMode?.hasSession()) {
+    return; // explainMode sets its topic-specific placeholder
+  } else {
+    promptEl.placeholder = state.inputMode === "laptop" ? S.composerPlaceholderLaptop : S.composerPlaceholder;
+  }
+}
+
 function updateComposer() {
+  const hasPhoto = Boolean(state.pendingPhoto);
   const hasRegion = Boolean(board.selection);
   const hasInk = board.pendingInk().length > 0;
+  photoChip.hidden = !hasPhoto;
   regionChip.hidden = !hasRegion;
   inkChip.hidden = !hasInk;
-  attachmentsEl.hidden = !hasRegion && !hasInk;
+  attachmentsEl.hidden = !hasPhoto && !hasRegion && !hasInk;
   const busy = state.waiting || board.isWriting(state.lastItem);
   const mode = busy ? "stop" : "send";
   if (sendBtn.dataset.mode !== mode) {
@@ -59,9 +125,11 @@ function updateComposer() {
     sendBtn.setAttribute("aria-label", busy ? S.stopLabel : S.sendLabel);
   }
   const checkBtn = $("#check-work");
-  checkBtn.hidden = state.mode === "explain";
+  checkBtn.hidden = state.mode === "explain" || state.inputMode === "laptop";
   checkBtn.disabled = state.examLocked || state.waiting || Boolean(reviewMode?.isBusy()) || !(hasRegion ? board.strokesInSelection(board.selection).length : hasInk);
-  sendBtn.disabled = state.examLocked || (!busy && !promptEl.value.trim() && !hasRegion && !hasInk);
+  photoBtn.hidden = state.mode === "explain";
+  photoBtn.disabled = state.examLocked || state.waiting;
+  sendBtn.disabled = state.examLocked || (!busy && !promptEl.value.trim() && !hasPhoto && !hasRegion && !hasInk);
 }
 
 // Stops the tutor: cancels a pending answer (the message goes back into the box), or stops the
@@ -104,30 +172,115 @@ const board = new Board({
     pageView.markDirty();
   }
 });
+
 // Safari still pinch-zooms the page from a resting palm in some cases despite touch-action, through
 // its own gesture events. Cancelling them keeps the page at 100%.
 for (const type of ["gesturestart", "gesturechange"]) {
   document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
 }
-const keyPanel = new KeyPanel($("#key-panel"), {
-  toggle: $("#keys-toggle"),
-  onNotices(notices) {
-    if (state.startupNoticeShown) return;
-    state.startupNoticeShown = true;
-    const important = notices.find((n) => n.startsWith("No API keys") || n.startsWith("No provider"));
-    if (important) showMessage(important, "error");
-  }
-});
 
-$("#key-panel [data-tabpane=activity]").append(renderDebug());
-// Colored "what is running" cards (bottom left) and a live badge on the Debug button, on every screen.
-startActivity({
-  toggle: $("#keys-toggle"),
-  openDetails: () => {
-    keyPanel.setOpen(true);
-    $('#key-panel [data-tab="activity"]').click();
-  }
+// Developer Debug drawer + bottom-left activity tray: strictly gated behind ?debug=1.
+let keyPanel = { poll() {}, showSwitches() {} };
+if (DEBUG_UI) {
+  document.body.classList.add("debug-ui");
+  const keysToggle = $("#keys-toggle");
+  keysToggle.hidden = false;
+  keyPanel = new KeyPanel($("#key-panel"), {
+    toggle: keysToggle,
+    onNotices(notices) {
+      if (state.startupNoticeShown) return;
+      state.startupNoticeShown = true;
+      const important = notices.find((n) => n.startsWith("No API keys") || n.startsWith("No provider"));
+      if (important) showMessage(important, "error");
+    }
+  });
+  $("#key-panel [data-tabpane=activity]").append(renderDebug());
+  startActivity({
+    toggle: keysToggle,
+    openDetails: () => {
+      keyPanel.setOpen(true);
+      $('#key-panel [data-tab="activity"]').click();
+    }
+  });
+}
+
+// Optional Live Telemetry pill & collapsible popover (?metrics=1 or Alt+M during live demos).
+const telemetryPanel = createTelemetryPanel({
+  toggleBtn: $("#metrics-toggle"),
+  panelEl: $("#metrics-panel"),
+  refreshBtn: $("#metrics-refresh"),
+  getConfig: () => appConfig
 });
+if (METRICS_UI) telemetryPanel.setVisible(true);
+
+// ---------- Mode A (Laptop + Photo) vs Mode B (Stylus Canvas) ----------
+
+function setInputMode(mode, { persist = false } = {}) {
+  const next = mode === "stylus" ? "stylus" : "laptop";
+  state.inputMode = next;
+  document.body.classList.toggle("mode-laptop", next === "laptop");
+  document.body.classList.toggle("mode-stylus", next === "stylus");
+  for (const b of inputModeButtons) b.setAttribute("aria-pressed", String(b.dataset.inputMode === next));
+  board.setInputMode(next);
+  syncPlaceholder();
+  updateComposer();
+
+  if (persist) {
+    try {
+      localStorage.setItem(INPUT_MODE_KEY, next);
+    } catch {
+      // Private mode or blocked storage; URL still reflects the selection.
+    }
+    const u = new URL(location.href);
+    u.searchParams.set("mode", next);
+    history.replaceState(null, "", `${u.pathname}${u.search}${u.hash}`);
+  }
+}
+
+for (const b of inputModeButtons) {
+  b.addEventListener("click", () => setInputMode(b.dataset.inputMode, { persist: true }));
+}
+setInputMode(state.inputMode);
+
+// ---------- Photo-Snap / Direct Image Attachment ----------
+
+const shortenName = (name) => {
+  if (!name) return S.ui.photoAttached;
+  return name.length > 22 ? `${name.slice(0, 19)}…` : name;
+};
+
+async function attachPhoto(file) {
+  if (!file) return;
+  try {
+    const { dataUrl } = await renderPhotoDataUrl(file, 1024);
+    state.pendingPhoto = { dataUrl, file, name: file.name || "" };
+    photoThumbEl.src = dataUrl;
+    photoNameEl.textContent = shortenName(file.name);
+    updateComposer();
+    showMessage(S.photoAttachedToast);
+    promptEl.focus();
+  } catch {
+    showMessage(S.photoReadFailed, "error");
+  }
+}
+
+function clearPhoto() {
+  state.pendingPhoto = null;
+  photoThumbEl.removeAttribute("src");
+  photoNameEl.textContent = S.ui.photoAttached;
+  photoInputEl.value = "";
+  updateComposer();
+}
+
+photoBtn.addEventListener("click", () => {
+  if (!state.examLocked && !state.waiting) photoInputEl.click();
+});
+photoInputEl.addEventListener("change", () => {
+  const file = photoInputEl.files?.[0];
+  photoInputEl.value = "";
+  if (file) attachPhoto(file);
+});
+$("#photo-remove").addEventListener("click", clearPhoto);
 
 // ---------- tools ----------
 
@@ -146,6 +299,11 @@ const pageVisible = () => !$("#view-page").hidden;
 
 window.addEventListener("keydown", (e) => {
   if (!pageVisible()) return;
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "m") {
+    e.preventDefault();
+    telemetryPanel.toggleEnabled();
+    return;
+  }
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && !e.shiftKey && e.key.toLowerCase() === "z") {
@@ -154,7 +312,7 @@ window.addEventListener("keydown", (e) => {
   } else if (mod && e.key === "Enter") {
     e.preventDefault();
     send();
-  } else if (!mod && !e.altKey) {
+  } else if (!mod && !e.altKey && state.inputMode === "stylus") {
     const tool = { p: "pen", m: "move", e: "eraser", s: "select" }[e.key.toLowerCase()];
     if (tool) selectTool(tool);
   }
@@ -170,8 +328,27 @@ window.addEventListener("paste", (e) => {
     return;
   }
   e.preventDefault();
-  board.pasteImage(file);
-  showMessage(S.imagePasted);
+  if (state.inputMode === "laptop") {
+    // Mode A CRITICAL FIX: pasted images attach directly as regionImage with zero Lasso step!
+    attachPhoto(file);
+  } else {
+    board.pasteImage(file);
+    showMessage(S.imagePasted);
+  }
+});
+
+// Ergonomic laptop drag-and-drop onto page view attaches photo directly in Mode A.
+const viewPageEl = $("#view-page");
+viewPageEl.addEventListener("dragover", (e) => {
+  if (state.inputMode !== "laptop" || state.mode === "explain") return;
+  if ([...(e.dataTransfer?.types || [])].includes("Files")) e.preventDefault();
+});
+viewPageEl.addEventListener("drop", (e) => {
+  if (state.inputMode !== "laptop" || state.mode === "explain") return;
+  const file = [...(e.dataTransfer?.files || [])].find((f) => f.type.startsWith("image/"));
+  if (!file) return;
+  e.preventDefault();
+  attachPhoto(file);
 });
 
 // ---------- composer ----------
@@ -193,7 +370,7 @@ promptEl.addEventListener("keydown", (e) => {
 });
 // Tapping anywhere on the composer (not just the thin text line) opens the keyboard.
 composer.addEventListener("click", (e) => {
-  if (e.target.closest("button")) return;
+  if (e.target.closest("button") || e.target.closest("input")) return;
   promptEl.focus();
 });
 composer.addEventListener("submit", (e) => {
@@ -204,7 +381,7 @@ composer.addEventListener("submit", (e) => {
 });
 updateComposer();
 
-// Tutor text is laid out with the handwriting font; redraw once fonts are available.
+// Tutor text is laid out with the handwriting font in Mode B; redraw once fonts are available.
 document.fonts?.load(`27px ${FONTS.hand}`).then(() => board.requestRender()).catch(() => {});
 document.fonts?.ready.then(() => board.requestRender());
 
@@ -215,6 +392,7 @@ const pageView = createPageView({
   onMessage: (t) => showMessage(t),
   onPageLoaded(doc, page) {
     state.lastItem = null;
+    clearPhoto();
     slidePicker.reset();
     examPage.open(doc, page);
     switchMode(page?.mode === "explain" ? "explain" : "ask", { save: false });
@@ -222,6 +400,7 @@ const pageView = createPageView({
     if (state.waiting) setWaiting(false);
     promptEl.value = "";
     autosize();
+    syncPlaceholder();
     updateComposer();
   }
 });
@@ -239,7 +418,31 @@ sourceChips = createSourceChips({
   board,
   overlayEl: $("#overlay"),
   tooltip: S.openSlide,
-  onOpen: (src) => slideViewer.open({ documentId: src.documentId, page: src.page || 1 })
+  onOpen: (src) => slideViewer.open({ documentId: src.documentId, page: src.page || 1 }),
+  async onFlag(item, reason = "other") {
+    const c = item.content || {};
+    const body = { reason };
+    if (c.callId != null) body.callId = c.callId;
+    if (c.turnId != null) body.turnId = c.turnId;
+    try {
+      if (body.callId != null || body.turnId != null) {
+        await api("/api/telemetry/flag", { method: "POST", body });
+      }
+      pageView.markDirty();
+      telemetryPanel.refresh();
+      return true;
+    } catch {
+      showMessage(S.flagFailed, "error");
+      return false;
+    }
+  },
+  async onCopy(text) {
+    try {
+      await navigator.clipboard?.writeText(text);
+    } catch {
+      // Clipboard API may be unavailable on non-HTTPS origins.
+    }
+  }
 });
 const examPage = createExamPage({
   board,
@@ -250,7 +453,7 @@ const examPage = createExamPage({
   onLock(locked) {
     state.examLocked = locked;
     promptEl.disabled = locked;
-    promptEl.placeholder = locked ? S.examTutorOff : S.composerPlaceholder;
+    syncPlaceholder();
     updateComposer();
   },
   onExamPage(isExam) {
@@ -264,15 +467,18 @@ $("#slide-picker-close").addEventListener("click", () => slidePicker.toggle());
 function setMode(mode) {
   for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
 }
-const explainMode = createExplainMode({
+explainMode = createExplainMode({
   pickerEl: $("#explain-picker"),
   finishBtn: $("#explain-finish"),
   promptEl,
   getPageId: () => pageView.getPageId(),
   getCourseId: () => pageView.getCourseId(),
   showMessage,
-  defaultPlaceholder: promptEl.placeholder,
-  onChange: updateComposer
+  defaultPlaceholder: S.composerPlaceholder,
+  onChange() {
+    syncPlaceholder();
+    updateComposer();
+  }
 });
 
 // Switches Ask / Explain for the current page and remembers it with the page.
@@ -280,6 +486,8 @@ async function switchMode(mode, { save = true } = {}) {
   state.mode = mode;
   setMode(mode);
   await explainMode.setActive(mode === "explain");
+  syncPlaceholder();
+  updateComposer();
   if (save && pageView.getPageId()) api(`/api/pages/${pageView.getPageId()}`, { method: "PATCH", body: { mode } }).catch(() => {});
 }
 $("#mode-ask").addEventListener("click", () => switchMode("ask"));
@@ -290,7 +498,15 @@ $("#explain-finish").addEventListener("click", async () => {
   try {
     const result = await explainMode.finish();
     setWaiting(false);
-    state.lastItem = board.addTutorReply(result.reply, "", anchor);   // teacher voice: the normal ink color
+    const isLaptopMode = state.inputMode === "laptop";
+    const reply = appConfig.enableFreehandDiagram ? result.reply : { ...result.reply, diagram: null };
+    state.lastItem = board.addTutorReply(reply, "", anchor, {
+      mode: "explain",
+      card: isLaptopMode,
+      instant: isLaptopMode,
+      column: isLaptopMode,
+      allowDiagram: Boolean(appConfig.enableFreehandDiagram)
+    });
     pageView.markDirty();
     updateComposer();
   } catch (e) {
@@ -320,8 +536,29 @@ $("#check-work").addEventListener("click", () => {
   else reviewMode.run();
 });
 
+async function loadPublicConfig() {
+  try {
+    const res = await fetch("/api/config", { cache: "no-store" });
+    if (!res.ok) return;
+    const cfg = await res.json();
+    if (cfg && typeof cfg === "object") {
+      Object.assign(appConfig, cfg);
+      if (!urlModeOverride && !storedModePref && cfg.modeDefault) {
+        const def = parseModeParam(cfg.modeDefault);
+        if (def) setInputMode(def);
+      }
+      telemetryPanel.refresh();
+    }
+  } catch {
+    // Keep safe defaults if /api/config is unreachable.
+  }
+}
+
+loadPublicConfig();
+
 ensureAccess().then(() => {
   keyPanel.poll();
+  telemetryPanel.refresh();
   // The page is saved (with its exam state) before the exam page controller lets go of it.
   startShell({ openPage: pageView.open, leavePage: async () => { await pageView.leave(); examPage.leave(); } });
 });
@@ -330,6 +567,7 @@ ensureAccess().then(() => {
 
 function clearAll() {
   board.clear();
+  clearPhoto();
   state.lastItem = null;
   state.token++;
   if (state.waiting) setWaiting(false);
@@ -347,7 +585,7 @@ function nextAnchor(inkCrop) {
 }
 
 async function send() {
-  if (state.waiting) return;
+  if (state.waiting || state.sending) return;
   const explain = state.mode === "explain";
   if (explain && !explainMode.hasSession()) {
     showMessage(S.explainPickTopic);
@@ -355,36 +593,67 @@ async function send() {
   }
   const text = promptEl.value.trim();
   const selection = explain ? null : board.selection;
+  const photo = explain ? null : state.pendingPhoto;
   if (explain && board.selection) showMessage(S.explainNoRegion);
   const ink = board.pendingInk();
-  if (!text && !selection && !ink.length) {
+  if (!text && !selection && !ink.length && !photo) {
     showMessage(S.nothingToSend);
     promptEl.focus();
     return;
   }
 
+  state.sending = true;
+  const isLaptopMode = state.inputMode === "laptop";
   const inkCrop = ink.length ? board.inkCrop(ink) : null;
   const inkImage = inkCrop?.dataUrl ?? null;
-  const regionImage = selection ? board.regionCrop(selection) : null;
+  const regionImage = photo ? photo.dataUrl : (selection ? board.regionCrop(selection) : null);
+  const effectiveInputMode = state.inputMode === "stylus"
+    ? (photo && !ink.length && !selection ? "photo" : "stylus")
+    : (photo || regionImage ? "photo" : "laptop");
+
   let anchor = nextAnchor(inkCrop);
+  let pastedPhotoItem = null;
+  try {
+    if (photo) {
+      clearPhoto();
+      if (photo.file && isLaptopMode) {
+        pastedPhotoItem = await board.pasteImage(photo.file, { column: true, maxW: 340, anchor });
+        if (pastedPhotoItem) anchor = pastedPhotoItem;
+      }
+    }
+  } finally {
+    state.sending = false;
+  }
 
   // Show the typed message on the page right away.
-  const note = text ? board.addUserNote(text, anchor) : null;
+  const note = text ? board.addUserNote(text, anchor, { column: isLaptopMode }) : null;
   if (note) anchor = note;
   promptEl.value = "";
   autosize();
 
   const regionSources = selection ? board.selectionSources() : [];
-  const body = explain ? { pageId: pageView.getPageId(), text, inkImage } : { pageId: pageView.getPageId(), text, inkImage, regionImage, regionSources };
+  const body = explain
+    ? { pageId: pageView.getPageId(), text, inkImage }
+    : { pageId: pageView.getPageId(), text, inkImage, regionImage, regionSources, inputMode: effectiveInputMode };
   const token = ++state.token;
   const controller = new AbortController();
 
-  // Put the message back so it can be sent again.
+  // Put the message and attached photo back so they can be sent again on failure or Stop.
   const putBack = () => {
     if (note) {
       board.removeItem(note);
       promptEl.value = text;
       autosize();
+    }
+    if (pastedPhotoItem) {
+      board.images = board.images.filter((im) => im !== pastedPhotoItem);
+      board.requestRender();
+    }
+    if (photo) {
+      state.pendingPhoto = photo;
+      photoThumbEl.src = photo.dataUrl;
+      photoNameEl.textContent = shortenName(photo.name);
+      updateComposer();
     }
   };
   const fail = (message) => {
@@ -396,12 +665,18 @@ async function send() {
     controller.abort();
     putBack();
   };
+  if (!(explain && board.selection)) showMessage("");
   setWaiting(true, anchor);
 
   try {
+    const headers = {
+      "Content-Type": "application/json",
+      ...accessHeaders(),
+      ...(INTERNAL_RUN ? { "X-Internal-Run": "1" } : {})
+    };
     const res = await fetch(explain ? "/api/explain" : "/api/tutor", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...accessHeaders() },
+      headers,
       body: JSON.stringify(body),
       signal: controller.signal
     });
@@ -418,7 +693,17 @@ async function send() {
       fail(data?.error || S.serverHttp(res.status));
       return;
     }
-    applyResult(data.result, { text, ink, selection, regionImage, anchor, meta: data.meta, mode: explain ? "explain" : "ask" });
+    applyResult(data, {
+      text,
+      ink,
+      selection,
+      hadPhoto: Boolean(photo),
+      regionImage,
+      anchor,
+      meta: data.meta,
+      mode: explain ? "explain" : "ask",
+      inputMode: effectiveInputMode
+    });
   } catch {
     if (token !== state.token) return;
     setWaiting(false);
@@ -426,19 +711,43 @@ async function send() {
   }
 }
 
-function applyResult(r, { text, ink, selection, regionImage, anchor, meta, mode = "ask" }) {
+function applyResult(data, { ink, selection, hadPhoto, anchor, meta, mode = "ask", inputMode = state.inputMode }) {
   for (const stroke of ink) stroke.sent = true;
+  const r = data.result;
+  const allowDiagram = Boolean(appConfig.enableFreehandDiagram);
+  const reply = allowDiagram ? r.reply : { ...r.reply, diagram: null };
+  const isLaptopMode = state.inputMode === "laptop";
 
-  state.lastItem = board.addTutorReply(r.reply, ink.length ? r.student_ink_reading : "", anchor, { mode });
+  const hintLevel = r.hintLevel ?? r.hint_level ?? data.hintLevel ?? meta?.hintLevel ?? null;
+  const maxHints = r.maxHints ?? data.maxHints ?? meta?.maxHints ?? appConfig.maxHints ?? 3;
+  const turnStage = r.turnStage ?? r.turn_stage ?? data.turnStage ?? meta?.turnStage ?? null;
+  const callId = r.callId ?? data.callId ?? meta?.callId ?? null;
+  const turnId = r.turnId ?? data.turnId ?? meta?.turnId ?? null;
+  const reading = (ink.length || hadPhoto || selection) ? (r.student_ink_reading || "") : "";
+
+  state.lastItem = board.addTutorReply(reply, reading, anchor, {
+    mode,
+    card: isLaptopMode,
+    instant: isLaptopMode,
+    column: isLaptopMode,
+    allowDiagram,
+    meta: { hintLevel, maxHints, turnStage, callId, turnId, inputMode }
+  });
   pageView.markDirty(); // the new reply (and the strokes, now marked as sent) must be saved
-  // The stop button stays until the reply is fully written.
+
   const item = state.lastItem;
-  setTimeout(() => {
-    if (state.lastItem === item) updateComposer();
-  }, board.writingLeft(item) + 50);
+  const waitMs = board.writingLeft(item);
+  if (waitMs > 0) {
+    // Mode B: the stop button stays until handwriting animation finishes.
+    setTimeout(() => {
+      if (state.lastItem === item) updateComposer();
+    }, waitMs + 50);
+  }
+
   // The circled region has been sent: remove its lasso so the next message does not resend it.
   // Kept if a new lasso was drawn while waiting. Undo brings it back.
   if (selection) board.dropSelection(selection);
-  if (meta?.switches?.length) showMessage(meta.switches[meta.switches.length - 1]);
+  if (meta?.switches?.length && DEBUG_UI) showMessage(meta.switches[meta.switches.length - 1]);
+  telemetryPanel.refresh();
   updateComposer();
 }

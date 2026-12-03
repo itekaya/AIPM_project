@@ -16,8 +16,8 @@
   <section id="view-attempt" class="view" hidden></section>
   <div id="exam-banner" class="exam-banner" hidden></div>
 
-  <!-- Debug: a small button on every screen that opens a side panel (activity, API keys, usage) -->
-  <button type="button" class="pill-btn keys-fab" id="keys-toggle" aria-expanded="false" aria-controls="key-panel">
+  <!-- Debug: gated strictly behind ?debug=1 so student tests and screenshots stay clean -->
+  <button type="button" class="pill-btn keys-fab" id="keys-toggle" aria-expanded="false" aria-controls="key-panel" hidden>
     <span class="status-dot" data-status-dot title="API key status"></span>
     <span data-s="ui.debug">Debug</span>
   </button>
@@ -69,7 +69,7 @@
       <span id="save-status" class="save-status" role="status" aria-live="polite"></span>
     </nav>
     <nav class="dock" aria-label="Tools" data-s-attr="aria-label:ui.tools">
-      <div class="dock-group" role="group">
+      <div class="dock-group dock-stylus-only" role="group">
         <button type="button" class="icon-btn" data-tool="pen" data-tip="Pen (P)" aria-label="Pen" data-s-attr="aria-label:ui.pen;data-tip:ui.penTip">
           <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
         </button>
@@ -83,7 +83,7 @@
           <svg viewBox="0 0 24 24"><path d="M7 22a5 5 0 0 1-2-4"/><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/><circle cx="5" cy="16" r="2"/></svg>
         </button>
       </div>
-      <span class="dock-divider" aria-hidden="true"></span>
+      <span class="dock-divider dock-stylus-only" aria-hidden="true"></span>
       <div class="dock-group" role="group">
         <button type="button" class="icon-btn" id="slides-btn" data-tip="Course slides" aria-label="Course slides" data-s-attr="aria-label:ui.courseSlides;data-tip:ui.courseSlides">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
@@ -97,7 +97,35 @@
       </div>
     </nav>
 
+    <div class="topbar-right">
+      <div id="input-mode-switch" class="input-mode-switch" role="group" aria-label="Input mode" data-s-attr="aria-label:ui.inputMode">
+        <button type="button" id="input-mode-laptop" class="input-mode-btn" data-input-mode="laptop" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M2 19h20"/></svg>
+          <span data-s="ui.modeLaptop">Laptop + Photo</span>
+        </button>
+        <button type="button" id="input-mode-stylus" class="input-mode-btn" data-input-mode="stylus" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+          <span data-s="ui.modeStylus">Stylus Canvas</span>
+        </button>
+      </div>
+      <button type="button" class="pill-btn metrics-btn" id="metrics-toggle" aria-expanded="false" aria-controls="metrics-panel" hidden>
+        <span class="metrics-dot" aria-hidden="true"></span>
+        <span data-metrics-pill data-s="ui.metrics">Live Telemetry</span>
+      </button>
+    </div>
+
   </header>
+
+  <aside id="metrics-panel" class="metrics-panel" aria-label="Live Telemetry" hidden data-s-attr="aria-label:ui.metricsTitle">
+    <div class="metrics-head">
+      <div>
+        <h2 data-s="ui.metricsTitle">Live Telemetry</h2>
+        <span class="metrics-sub" data-metrics-model data-s="ui.metricsSub">Non-internal student turns</span>
+      </div>
+      <button type="button" class="btn small" id="metrics-refresh" data-s="ui.metricsRefresh">Refresh</button>
+    </div>
+    <div class="metrics-body" data-metrics-body></div>
+  </aside>
 
   <aside id="slide-picker" class="slide-picker" aria-label="Course slides" hidden data-s-attr="aria-label:ui.courseSlides">
     <div class="key-head">
@@ -115,6 +143,16 @@
     <div id="explain-picker" class="explain-picker" hidden></div>
     <form id="composer" class="composer" autocomplete="off">
       <div id="attachments" class="attachments" hidden>
+        <span class="chip photo-chip" id="photo-chip" hidden>
+          <img id="photo-thumb" class="photo-thumb" alt="">
+          <span class="photo-chip-meta">
+            <span id="photo-name" data-s="ui.photoAttached">Photo attached</span>
+            <span class="photo-chip-sub" data-s="ui.photoDirectSend">Sends directly</span>
+          </span>
+          <button type="button" class="chip-x" id="photo-remove" aria-label="Remove photo" data-s-attr="aria-label:ui.removePhoto">
+            <svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </span>
         <span class="chip" id="region-chip" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/></svg>
           <span data-s="ui.circledRegion">Circled region</span>
@@ -135,6 +173,11 @@
         <button type="button" id="explain-finish" class="btn small" hidden data-s="ui.finish">Finish</button>
         <button type="button" id="check-work" class="icon-btn check-work" data-tip="Check my work" aria-label="Check my work" disabled data-s-attr="aria-label:ui.checkWork;data-tip:ui.checkWork">
           <svg viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></svg>
+        </button>
+        <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>
+        <button type="button" id="photo-btn" class="photo-btn" data-tip="Snap or upload photo of your work" aria-label="Snap or upload photo of your work" data-s-attr="aria-label:ui.snapPhoto;data-tip:ui.snapPhoto">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg>
+          <span class="photo-btn-label" data-s="ui.photoBtn">Photo</span>
         </button>
         <textarea id="prompt" rows="1" inputmode="text" enterkeyhint="send" placeholder="Ask anything, or write on the page and press send" aria-label="Message" data-s-attr="aria-label:ui.message;placeholder:ui.messagePlaceholder"></textarea>
         <button type="submit" id="send" class="send-btn" aria-label="Send" data-s-attr="aria-label:ui.send">

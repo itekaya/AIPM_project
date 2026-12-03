@@ -115,9 +115,17 @@ function providerOrder(env, configProviders = {}) {
 
 // { [role]: [ { provider, model, extraBody, maxImages, label } ] } from config.models.
 // Missing roles (or a missing config.models) default to every provider with its default model; embed defaults to none.
+// When disableFreeFallback is enabled (FADP pilot default), candidates whose model id ends with ":free" are skipped.
+export function isFreeFallbackModel(model) {
+  return typeof model === "string" && /:free$/i.test(model.trim());
+}
+
 export function resolveRoles(config, providers, env = {}) {
   const defaults = providerOrder(env, config.providers).map((provider) => ({ provider }));
   const wanted = { ...Object.fromEntries(DEFAULT_ROLES.map((r) => [r, defaults])), embed: [], ...(config.models || {}) };
+  const disableFree = env?.DISABLE_FREE_FALLBACK !== undefined
+    ? String(env.DISABLE_FREE_FALLBACK).toLowerCase() !== "false"
+    : Boolean(config.disableFreeFallback);
   const roles = {};
   for (const [role, list] of Object.entries(wanted)) {
     roles[role] = [];
@@ -126,6 +134,7 @@ export function resolveRoles(config, providers, env = {}) {
       if (!p || !providers[c.provider]?.configured) continue;
       const model = c.model ?? p.model;
       if (isPlaceholder(model)) continue;
+      if (disableFree && isFreeFallbackModel(model)) continue;
       roles[role].push({
         provider: c.provider,
         model,
@@ -318,7 +327,15 @@ export class KeyPool {
 
       if (outcome.kind === "ok") {
         const usage = this.recordUsage(key, outcome.data);
-        return { data: outcome.data, meta: { ...this.meta(key, cand, switches, role), usage } };
+        return {
+          data: outcome.data,
+          meta: {
+            ...this.meta(key, cand, switches, role),
+            usage,
+            ttftMs: outcome.ttftMs ?? null,
+            latencyMs: outcome.latencyMs ?? null
+          }
+        };
       }
 
       previous = { key, model: cand.model, reason: outcome.reason };
@@ -406,6 +423,7 @@ export class KeyPool {
   async attempt(key, cand, body, endpointOf, isOk) {
     const p = this.config.providers[key.provider];
     const timeoutMs = (this.config.requestTimeoutSeconds || 90) * 1000;
+    const t0 = Date.now();
     let res;
     try {
       res = await this.fetch(endpointOf(p), {
@@ -422,6 +440,7 @@ export class KeyPool {
       const reason = err?.name === "TimeoutError" ? "request timed out" : "network error";
       return { kind: "transient", detail: reason, reason: explainFailure("transient", 0, reason) };
     }
+    const ttftMs = Math.max(0, Date.now() - t0);
 
     let text = "";
     try {
@@ -429,6 +448,7 @@ export class KeyPool {
     } catch {
       return { kind: "transient", detail: "response could not be read", reason: explainFailure("transient", 0, "response could not be read") };
     }
+    const latencyMs = Math.max(ttftMs, Date.now() - t0);
 
     if (res.ok) {
       let data;
@@ -443,7 +463,7 @@ export class KeyPool {
         const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
         return this.classify(status, JSON.stringify(data.error), res.headers, key);
       }
-      return { kind: "ok", data };
+      return { kind: "ok", data, ttftMs, latencyMs };
     }
     return this.classify(res.status, text, res.headers, key);
   }

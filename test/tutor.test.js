@@ -103,9 +103,13 @@ test("sanitizeDiagram keeps graphs, angles and polygons, and drops unreadable fo
   assert.equal(d.elements[2].color, "green");
 });
 
-test("the system prompt is a normal helpful tutor, not answer-withholding", () => {
-  assert.match(SYSTEM_PROMPT, /Answer questions directly/);
-  assert.doesNotMatch(SYSTEM_PROMPT, /Do not state the answer/);
+test("the default system prompt enforces Socratic hinting and disables freehand diagrams", () => {
+  assert.match(SYSTEM_PROMPT, /Socratic Hint Ladder/);
+  assert.match(SYSTEM_PROMPT, /NEVER state the final numerical or symbolic answer/);
+  assert.match(SYSTEM_PROMPT, /Worked Analogous Example/);
+  assert.match(SYSTEM_PROMPT, /Solo Mastery Check/);
+  assert.doesNotMatch(SYSTEM_PROMPT, /Making a good diagram/);
+  assert.doesNotMatch(SYSTEM_PROMPT, /Answer questions directly/);
 });
 
 test("buildMessages sends typed text, history, and only the images that are present", () => {

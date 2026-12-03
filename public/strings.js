@@ -325,7 +325,43 @@ export const S = {
     tabKeys: "API keys",
     tabUsage: "Usage",
     reviewTitle: "Review",
+    inputMode: "Input mode",
+    modeLaptop: "Laptop + Photo",
+    modeStylus: "Stylus Canvas",
+    snapPhoto: "Snap or upload photo of your work",
+    photoBtn: "Photo",
+    photoAttached: "Photo attached",
+    photoDirectSend: "Sends directly",
+    removePhoto: "Remove photo",
+    metrics: "Live Telemetry",
+    metricsTitle: "Live Telemetry",
+    metricsSub: "Non-internal student turns from GET /api/telemetry/summary",
+    metricsRefresh: "Refresh"
   },
+
+  // Mode A / Mode B parity & Socratic tutor UI
+  composerPlaceholderLaptop: "Ask a question, paste (Ctrl+V), or snap a photo…",
+  photoAttachedToast: "Photo attached. Add a question or press Send.",
+  photoReadFailed: "That photo could not be read. Try another image.",
+  flagWrongHint: "Flag wrong hint",
+  flaggedForTa: "Flagged for TA review",
+  flagFailed: "Could not save the flag. Please try again.",
+  flagReasons: [
+    { id: "wrong_math", label: "Wrong math" },
+    { id: "leaked_answer", label: "Leaked answer" },
+    { id: "confusing", label: "Confusing" },
+    { id: "bad_ocr", label: "Bad OCR" }
+  ],
+  stages: {
+    concept: "Concept",
+    hint: (n, max) => `Hint ${n}/${max}`,
+    analogous: "Analogous Example",
+    soloCheck: "Solo Mastery Check",
+    completed: "Solo Mastery Check ✓",
+    outOfScope: "Out of Scope"
+  },
+  copyReply: "Copy",
+  copiedReply: "Copied",
 
   // empty-page hint text is drawn on the canvas by render.js
   composerPlaceholder: "Ask anything, or write on the page and press send"

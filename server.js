@@ -26,6 +26,7 @@ import { createGradeHandler } from "./lib/exams/grade.js";
 import { explainRouter } from "./routes/explain.js";
 import { reviewRouter } from "./routes/review.js";
 import { usageRouter } from "./routes/usage.js";
+import { telemetryRouter } from "./routes/telemetry.js";
 import { cardsRouter } from "./routes/cards.js";
 import { debugRouter } from "./routes/debug.js";
 import { problemsRouter } from "./routes/problems.js";
@@ -61,7 +62,12 @@ export function loadEnvFile(file = path.join(ROOT, ".env")) {
 
 // Keys and settings can also come from the process environment, which is how hosts such as
 // Render pass them. Only these names are read; values in .env take precedence.
-const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE)$/;
+const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE|ENABLE_FREEHAND_LLM_DIAGRAM|DISABLE_FREE_FALLBACK|EVAL_BYPASS_RATE_LIMIT)$/;
+
+function isLocalIp(ip) {
+  const s = String(ip || "");
+  return s === "127.0.0.1" || s === "::1" || s === "::ffff:127.0.0.1";
+}
 
 export function envFromProcess(processEnv = process.env) {
   const out = {};
@@ -103,6 +109,17 @@ export function rateLimiter({ max = 0, windowSeconds = 600, message, now = () =>
 export function createApp({ config = defaultConfig, env = {}, envFileFound = true, fetchImpl, now, logger = console, trustProxy = false, storage, ingestDeps = {} } = {}) {
   // Tests omit storage and get a throwaway data folder; main() passes the real one.
   storage = storage || openTestStorage();
+  // Resolve feature flags cleanly without mutating the caller's config object.
+  const enableFreehandDiagram = env.ENABLE_FREEHAND_LLM_DIAGRAM !== undefined
+    ? String(env.ENABLE_FREEHAND_LLM_DIAGRAM).toLowerCase() === "true"
+    : config.enableFreehandDiagram === true;
+  const disableFreeFallback = env.DISABLE_FREE_FALLBACK !== undefined
+    ? String(env.DISABLE_FREE_FALLBACK).toLowerCase() !== "false"
+    : Boolean(config.disableFreeFallback);
+  const evalBypassRateLimit = String(env.EVAL_BYPASS_RATE_LIMIT ?? process.env.EVAL_BYPASS_RATE_LIMIT ?? "") === "1"
+    || String(env.EVAL_BYPASS_RATE_LIMIT ?? process.env.EVAL_BYPASS_RATE_LIMIT ?? "").toLowerCase() === "true";
+  config = { ...config, enableFreehandDiagram, disableFreeFallback };
+
   // Everything logged below is kept in a ring buffer for the Debug tab (and still printed).
   // The default logger (console) becomes the formatted terminal logger; tests pass their own.
   const debug = createDebugLog({ base: logger === console ? createTerminalLogger() : logger });
@@ -130,7 +147,12 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     res.status(401).json({ error: "Enter the access code to use the tutor.", code: "access_code", meta: null });
   };
   const limitAccessAttempts = rateLimiter({ max: limits.accessAttemptsPerWindow, windowSeconds, message: "Too many access code attempts.", now });
-  const limitTutor = rateLimiter({ max: limits.tutorPerWindow, windowSeconds, message: "Too many messages from this device.", now });
+  const baseLimitTutor = rateLimiter({ max: limits.tutorPerWindow, windowSeconds, message: "Too many messages from this device.", now });
+  const isInternalLocal = (req) => req.get("x-internal-run") === "1" && isLocalIp(req.ip);
+  const limitTutor = (req, res, next) => {
+    if (evalBypassRateLimit || isInternalLocal(req)) return next();
+    return baseLimitTutor(req, res, next);
+  };
 
   // One line per API request for the Debug tab (not the Debug tab's own polling).
   app.use("/api", (req, res, next) => {
@@ -148,6 +170,18 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     res.json({ required: Boolean(accessCode) });
   });
 
+  // Public runtime flags (zero secrets) for frontend mode defaults, diagram kill-switch and hint badge UI.
+  app.get("/api/config", (req, res) => {
+    const primaryTutor = pool.roles?.tutor?.[0];
+    res.json({
+      enableFreehandDiagram: config.enableFreehandDiagram === true,
+      disableFreeFallback: Boolean(config.disableFreeFallback),
+      maxHints: config.maxHints ?? 3,
+      modelLabel: primaryTutor?.label || "Unconfigured",
+      modeDefault: config.modeDefault || "laptop"
+    });
+  });
+
   app.post("/api/access", limitAccessAttempts, express.json({ limit: "10kb" }), (req, res) => {
     if (!accessCode || sameCode(req.body?.code ?? "", accessCode)) return res.json({ ok: true });
     res.status(401).json({ error: "This access code is not correct.", code: "access_code" });
@@ -161,15 +195,34 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     const problem = checkTurnInput(req.body);
     if (problem) return res.status(400).json({ error: problem, meta: null });
 
+    const internalRun = isInternalLocal(req);
+    const requestedVariant = internalRun && req.body?.promptVariant === "v1" ? "v1" : "v2";
+    const defaultMaxTokens = requestedVariant === "v1" || config.enableFreehandDiagram
+      ? Math.max(config.maxTokens || 0, 3000)
+      : Math.min(config.maxTokens || 1200, 1200);
     const started = Date.now();
     try {
       const { result, meta } = await runTurn({ llm, storage, pool, logger, config }, req.body, {
         temperature: config.temperature,
-        maxTokens: config.maxTokens
+        maxTokens: defaultMaxTokens,
+        promptVariant: requestedVariant,
+        isInternal: internalRun
       });
       const tokens = meta.usage ? `, ${meta.usage.totalTokens} tokens (${meta.usage.promptTokens} in, ${meta.usage.completionTokens} out)` : "";
       logger.log(`[tutor] ${meta.keyLabel} (${meta.model}), ${((Date.now() - started) / 1000).toFixed(1)} s${tokens}`);
-      res.json({ result, meta });
+      res.json({
+        result,
+        meta,
+        callId: meta.callId ?? null,
+        turnId: meta.turnId ?? null,
+        hintLevel: result.hintLevel,
+        maxHints: result.maxHints,
+        turnStage: result.turnStage,
+        model: meta.model ?? null,
+        latencyMs: meta.latencyMs ?? (Date.now() - started),
+        ttftMs: meta.ttftMs ?? null,
+        estimatedCostChf: meta.estimatedCostChf ?? null
+      });
     } catch (err) {
       const status = err.status || 500;
       const message = err.status ? err.message : "The server failed while handling the request. Check the server log and send again.";
@@ -180,12 +233,13 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   });
 
   // Storage API: courses, notebooks, pages (behind the access code), blobs and /files.
-  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain", "/api/review", "/api/cards", "/api/train", "/api/usage", "/api/debug", "/api/activity"], requireCode);
+  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain", "/api/review", "/api/cards", "/api/train", "/api/usage", "/api/telemetry", "/api/debug", "/api/activity"], requireCode);
   app.use(jobsRouter({ runner }));
   app.use(documentsRouter({ storage, runner, config, findSoffice: ingestDeps.convert?.findSoffice }));
   app.use(slidesRouter({ storage }));
   app.use(examsRouter({ storage, runner }));
   app.use(usageRouter({ storage, config }));
+  app.use(telemetryRouter({ storage, logger }));
   app.use(debugRouter({ storage, debug, runner }));
   app.use(problemsRouter({ storage }));
   app.use(activityRouter({ storage, runner }));
