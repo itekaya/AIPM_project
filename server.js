@@ -62,7 +62,7 @@ export function loadEnvFile(file = path.join(ROOT, ".env")) {
 
 // Keys and settings can also come from the process environment, which is how hosts such as
 // Render pass them. Only these names are read; values in .env take precedence.
-const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE|ENABLE_FREEHAND_LLM_DIAGRAM|DISABLE_FREE_FALLBACK|EVAL_BYPASS_RATE_LIMIT)$/;
+const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE|ENABLE_FREEHAND_LLM_DIAGRAM|DISABLE_FREE_FALLBACK|EVAL_BYPASS_RATE_LIMIT|OLLAMA_MODEL|OLLAMA_ENDPOINT|REQUEST_TIMEOUT_SECONDS)$/;
 
 function isLocalIp(ip) {
   const s = String(ip || "");
@@ -118,7 +118,23 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     : Boolean(config.disableFreeFallback);
   const evalBypassRateLimit = String(env.EVAL_BYPASS_RATE_LIMIT ?? process.env.EVAL_BYPASS_RATE_LIMIT ?? "") === "1"
     || String(env.EVAL_BYPASS_RATE_LIMIT ?? process.env.EVAL_BYPASS_RATE_LIMIT ?? "").toLowerCase() === "true";
-  config = { ...config, enableFreehandDiagram, disableFreeFallback };
+  const providersCopy = { ...(config.providers || {}) };
+  if (providersCopy.ollama && (env.OLLAMA_MODEL || env.OLLAMA_ENDPOINT)) {
+    providersCopy.ollama = {
+      ...providersCopy.ollama,
+      ...(env.OLLAMA_MODEL ? { model: env.OLLAMA_MODEL } : {}),
+      ...(env.OLLAMA_ENDPOINT ? { endpoint: env.OLLAMA_ENDPOINT } : {})
+    };
+  }
+  const ollamaRequested = String(env.PROVIDER_ORDER || "").toLowerCase().split(",").map((s) => s.trim()).includes("ollama")
+    || Object.keys(env || {}).some((k) => /^OLLAMA_API_KEY_\d+$/.test(k));
+  const rawTimeout = Number(env.REQUEST_TIMEOUT_SECONDS ?? process.env.REQUEST_TIMEOUT_SECONDS);
+  const requestTimeoutSeconds = Number.isFinite(rawTimeout) && rawTimeout > 0
+    ? rawTimeout
+    : ollamaRequested
+      ? Math.max(Number(config.requestTimeoutSeconds) || 90, 120)
+      : (config.requestTimeoutSeconds || 90);
+  config = { ...config, providers: providersCopy, enableFreehandDiagram, disableFreeFallback, requestTimeoutSeconds };
 
   // Everything logged below is kept in a ring buffer for the Debug tab (and still printed).
   // The default logger (console) becomes the formatted terminal logger; tests pass their own.
@@ -172,7 +188,8 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
 
   // Public runtime flags (zero secrets) for frontend mode defaults, diagram kill-switch and hint badge UI.
   app.get("/api/config", (req, res) => {
-    const primaryTutor = pool.roles?.tutor?.[0];
+    const tutorCandidates = pool.roles?.tutor || [];
+    const primaryTutor = tutorCandidates.find((c) => pool.keysOf(c.provider).length > 0) || tutorCandidates[0];
     res.json({
       enableFreehandDiagram: config.enableFreehandDiagram === true,
       disableFreeFallback: Boolean(config.disableFreeFallback),

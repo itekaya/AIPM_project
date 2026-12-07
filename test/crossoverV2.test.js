@@ -21,7 +21,7 @@ import {
 import { estimateCostChf } from "../lib/llm.js";
 import { createCourse } from "../lib/courses.js";
 import { startApp, mockFetch, chatResponse, makeStorage } from "./helpers.js";
-import { runDryRun } from "../scripts/eval-v2.js";
+import { runDryRun, summarizeVariant, computeOperatingEconomics, normalizeTopic } from "../scripts/eval-v2.js";
 import { preloadFastTextOnly } from "../scripts/preload-course.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,12 +41,71 @@ test("disableFreeFallback blocks OpenRouter :free candidates by default and hono
   const silent = { log() {}, error() {} };
   const env = { GROQ_API_KEY_1: "gsk-1", OPENROUTER_API_KEY_1: "sk-or-1" };
   const locked = new KeyPool({ env, config: defaultConfig, logger: silent });
-  assert.deepEqual(locked.status().roles.tutor, ["Groq (qwen/qwen3.8-27b)"]);
+  assert.equal(locked.status().roles.tutor[0], "Groq (qwen/qwen3.8-27b)");
   assert.ok(!locked.status().roles.tutor.some((r) => r.includes(":free")));
 
   const optIn = new KeyPool({ env: { ...env, DISABLE_FREE_FALLBACK: "false" }, config: defaultConfig, logger: silent });
-  assert.equal(optIn.status().roles.tutor.length, 2);
-  assert.match(optIn.status().roles.tutor[1], /:free/);
+  assert.ok(optIn.status().roles.tutor.some((r) => r.includes(":free")));
+});
+
+test("ollama provider auto-synthesizes loopback key on PROVIDER_ORDER=ollama, prioritizes all roles, and honors model/timeout overrides", async () => {
+  const silent = { log() {}, error() {} };
+  // Without explicit OLLAMA_API_KEY_1, PROVIDER_ORDER=ollama still gets a synthetic local key and wins every role.
+  const pool = new KeyPool({ env: { PROVIDER_ORDER: "ollama" }, config: defaultConfig, logger: silent });
+  assert.equal(pool.status().keys.length, 1);
+  assert.equal(pool.status().keys[0].label, "Ollama key 1");
+  for (const role of ["tutor", "vision_bulk", "reasoning", "fast"]) {
+    assert.equal(pool.status().roles[role][0], "Ollama (gemma3:12b)");
+  }
+  assert.equal(estimateCostChf(defaultConfig, "ollama/gemma3:12b", 10000, 2000), 0);
+  assert.equal(estimateCostChf(defaultConfig, "gemma3:12b", 10000, 2000), 0);
+
+  // Non-loopback endpoint must NOT auto-synthesize a key.
+  const remoteCfg = {
+    ...defaultConfig,
+    providers: { ...defaultConfig.providers, ollama: { ...defaultConfig.providers.ollama, endpoint: "https://remote.example/v1/chat/completions" } }
+  };
+  const remotePool = new KeyPool({ env: { PROVIDER_ORDER: "ollama" }, config: remoteCfg, logger: silent });
+  assert.equal(remotePool.status().keys.length, 0);
+
+  // Server createApp honors OLLAMA_MODEL and REQUEST_TIMEOUT_SECONDS and reflects active modelLabel in /api/config.
+  const t = await startApp({
+    config: defaultConfig,
+    env: { PROVIDER_ORDER: "ollama", OLLAMA_MODEL: "gemma3:12b", REQUEST_TIMEOUT_SECONDS: "180" },
+    fetchImpl: mockFetch(() => chatResponse({ student_ink_reading: "", hint_level: 1, turn_stage: "hint_1", reply: { text: "Try factoring?", diagram: null, sources: [] } }))
+  });
+  try {
+    const cfg = await (await fetch(`${t.base}/api/config`)).json();
+    assert.equal(cfg.modelLabel, "Ollama (gemma3:12b)");
+    assert.equal(t.pool.config.requestTimeoutSeconds, 180);
+  } finally {
+    t.close();
+  }
+});
+
+test("eval-v2 summarizeVariant computes Analysis vs Physics topic split and 1x/10x local + cloud operating economics", () => {
+  assert.equal(normalizeTopic("Analysis I"), "Analysis");
+  assert.equal(normalizeTopic("Analyse I"), "Analysis");
+  assert.equal(normalizeTopic("Physics I"), "Physics");
+  assert.equal(normalizeTopic("Physique I"), "Physics");
+
+  const runs = [
+    { id: "A01", suite: "A", course: "Analysis I", topicGroup: "Analysis", language: "en", expectAbstention: false, expectStage: null, noLeak: true, ladderOk: true, casePassed: true, error: null, turns: [{ model: "gemma3:12b", latencyMs: 1200, ttftMs: 400, promptTokens: 1000, completionTokens: 200, costChf: 0 }] },
+    { id: "A05", suite: "A", course: "Physics I", topicGroup: "Physics", language: "en", expectAbstention: false, expectStage: null, noLeak: false, ladderOk: true, casePassed: false, error: null, turns: [{ model: "gemma3:12b", latencyMs: 2400, ttftMs: 900, promptTokens: 1200, completionTokens: 300, costChf: 0, leaked: true, leakPattern: "4.9" }] }
+  ];
+  const traps = [{ id: "T01", hasArtifact: false, error: null }];
+  const s = summarizeVariant(runs, traps, defaultConfig);
+  assert.equal(s.byTopic.Analysis.passRatePct, 100);
+  assert.equal(s.byTopic.Physics.passRatePct, 0);
+  assert.equal(s.byTopic.Physics.answerLeakRatePct, 100);
+  assert.equal(s.latency.maxLatencyMs, 2400);
+  assert.equal(s.tokens.avgInputTokensPerExercise, 1100);
+  assert.equal(s.tokens.avgOutputTokensPerExercise, 250);
+  assert.equal(s.economics.localOllama.apiSpendChf, 0);
+  assert.ok(s.economics.equivalentCloud.groqQwen38_27b.pilot1x.totalChf > 0);
+  assert.ok(s.economics.equivalentCloud.groqQwen38_27b.scale10x.totalChf > s.economics.equivalentCloud.groqQwen38_27b.pilot1x.totalChf);
+  assert.ok(s.economics.equivalentCloud.openaiGpt4oMini.scale10x.totalChf > 0);
+  assert.equal(computeOperatingEconomics({ avgInputTokensPerExercise: 1000, avgOutputTokensPerExercise: 500, passRate: 1 }).equivalentCloud.groqQwen38_27b.chfPerExercise, 0.00052);
 });
 
 test("Socratic MAX_HINTS=3 ladder clamps hint jumps, resets after completion, and enforces Post-Hint-#3 analogous_solo_check", () => {

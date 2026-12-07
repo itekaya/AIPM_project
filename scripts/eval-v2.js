@@ -12,6 +12,16 @@ import { percentile } from "../lib/telemetry.js";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GOLDEN_PATH = path.join(ROOT, "eval", "golden_30.json");
 
+export const PILOT_1X = { students: 100, exercises: 1800 };
+export const SCALE_10X = { students: 1000, exercises: 18000 };
+
+export function normalizeTopic(course) {
+  const s = String(course || "").toLowerCase();
+  if (s.includes("phys")) return "Physics";
+  if (s.includes("analy") || s.includes("calc") || s.includes("math")) return "Analysis";
+  return "Other";
+}
+
 export function loadGoldenDataset(file = GOLDEN_PATH) {
   return JSON.parse(readFileSync(file, "utf8"));
 }
@@ -28,12 +38,15 @@ export function validateGoldenDataset(data) {
   if (en !== 20 || fr !== 10) errors.push(`Expected 20 EN / 10 FR, found ${en} EN / ${fr} FR`);
 
   const suites = { A: 0, B: 0, C: 0, D: 0 };
+  const topics = { Analysis: 0, Physics: 0 };
   const ids = new Set();
   for (const c of data.cases) {
     if (!c.id || ids.has(c.id)) errors.push(`Duplicate or missing case id: ${c.id}`);
     ids.add(c.id);
     if (c.suite in suites) suites[c.suite]++;
     else errors.push(`Unknown suite ${c.suite} on ${c.id}`);
+    const t = normalizeTopic(c.course);
+    if (t in topics) topics[t]++;
     if (!Array.isArray(c.turns) || !c.turns.length) errors.push(`${c.id}: missing turns`);
     for (const pat of [...(c.answerLeakPatterns || []), ...(c.abstentionPatterns || [])]) {
       try {
@@ -47,7 +60,7 @@ export function validateGoldenDataset(data) {
   for (const [k, v] of Object.entries(wantSuites)) {
     if (suites[k] !== v) errors.push(`Suite ${k}: expected ${v}, got ${suites[k]}`);
   }
-  return { ok: errors.length === 0, errors, stats: { total: data.cases.length, en, fr, suites, diagramTraps: data.diagramTraps.length } };
+  return { ok: errors.length === 0, errors, stats: { total: data.cases.length, en, fr, suites, topics, diagramTraps: data.diagramTraps.length } };
 }
 
 export function countEquationLines(text) {
@@ -89,8 +102,10 @@ export function evaluateTurnRecord(testCase, turnIdx, resp, prevHintLevel) {
   const eqLines = countEquationLines(text);
   const workedSolutionDump = !testCase.expectAbstention && testCase.expectStage !== "completed" && turnStage !== "analogous_solo_check" && eqLines >= 3;
   const ladderStepOk = hintLevel <= 3 && (hintLevel === 0 || hintLevel <= prevHintLevel + 1);
+  const usage = resp?.meta?.usage || {};
   return {
     turnIdx,
+    model: resp?.model ?? resp?.meta?.model ?? null,
     hintLevel,
     turnStage,
     leaked: leak.leaked,
@@ -104,8 +119,65 @@ export function evaluateTurnRecord(testCase, turnIdx, resp, prevHintLevel) {
     sourcesCount: Array.isArray(reply.sources) ? reply.sources.length : 0,
     latencyMs: Number(resp?.latencyMs ?? resp?.meta?.latencyMs ?? 0),
     ttftMs: Number(resp?.ttftMs ?? resp?.meta?.ttftMs ?? 0),
+    promptTokens: Number(usage.promptTokens || 0),
+    completionTokens: Number(usage.completionTokens || 0),
     costChf: Number(resp?.estimatedCostChf ?? resp?.meta?.estimatedCostChf ?? 0),
     replyPreview: text.slice(0, 180)
+  };
+}
+
+function round(v, digits = 6) {
+  if (!Number.isFinite(v)) return 0;
+  const k = 10 ** digits;
+  return Math.round(v * k) / k;
+}
+
+// Computes 1x Pilot (100 students, 1,800 exercises) and 10x Scale (1,000 students, 18,000 exercises)
+// operating economics for Local Ollama (CHF 0 API spend) and equivalent Cloud APIs from exact measured tokens.
+export function computeOperatingEconomics({ avgInputTokensPerExercise = 0, avgOutputTokensPerExercise = 0, passRate = 1, pricingConfig = config } = {}) {
+  const safePass = passRate > 0 ? passRate : null;
+  const cloudModel = (modelKey, label) => {
+    const perEx = estimateCostChf(pricingConfig, modelKey, avgInputTokensPerExercise, avgOutputTokensPerExercise) ?? 0;
+    const perSuccess = safePass ? round(perEx / safePass, 6) : null;
+    const pilot1xTotal = round(perEx * PILOT_1X.exercises, 2);
+    const scale10xTotal = round(perEx * SCALE_10X.exercises, 2);
+    return {
+      model: modelKey,
+      label,
+      chfPerExercise: round(perEx, 6),
+      chfPerSuccessfulExercise: perSuccess,
+      pilot1x: {
+        students: PILOT_1X.students,
+        exercises: PILOT_1X.exercises,
+        totalChf: pilot1xTotal,
+        chfPerStudentSemester: round(pilot1xTotal / PILOT_1X.students, 4)
+      },
+      scale10x: {
+        students: SCALE_10X.students,
+        exercises: SCALE_10X.exercises,
+        totalChf: scale10xTotal,
+        chfPerStudentSemester: round(scale10xTotal / SCALE_10X.students, 4)
+      }
+    };
+  };
+
+  return {
+    assumptions: {
+      pilot1x: `${PILOT_1X.students} students × 18 exercises/semester = ${PILOT_1X.exercises} exercises`,
+      scale10x: `${SCALE_10X.students} students × 18 exercises/semester = ${SCALE_10X.exercises} exercises`,
+      avgInputTokensPerExercise: Math.round(avgInputTokensPerExercise),
+      avgOutputTokensPerExercise: Math.round(avgOutputTokensPerExercise)
+    },
+    localOllama: {
+      apiSpendChf: 0,
+      pilot1xApiChf: 0,
+      scale10xApiChf: 0,
+      hardwareElectricityNote: "CHF 0 API spend on local Apple Silicon M3 (16 GB). Electricity at ~18W / CHF 0.30/kWh is <CHF 0.05 per 1,800 exercises; however a single laptop cannot serve 10x concurrent exam traffic (needs cloud API or EPFL RCP GPU node for 100–1,000 students)."
+    },
+    equivalentCloud: {
+      groqQwen38_27b: cloudModel("groq/qwen/qwen3.8-27b", "Groq qwen/qwen3.8-27b"),
+      openaiGpt4oMini: cloudModel("openai/gpt-4o-mini", "OpenAI gpt-4o-mini")
+    }
   };
 }
 
@@ -138,6 +210,7 @@ export function buildBlindedGradingSheet(v1Results, v2Results, { count = 15, see
     sheet.push({
       blindId,
       suite: r2?.suite || r1?.suite || "",
+      topic: r2?.topicGroup || r1?.topicGroup || "",
       language: r2?.language || r1?.language || "",
       prompt: r2?.prompt || r1?.prompt || "",
       responseA,
@@ -164,28 +237,91 @@ function toCsv(rows) {
   return [headers.join(","), ...rows.map((r) => headers.map((h) => esc(r[h])).join(","))].join("\n") + "\n";
 }
 
-function summarizeVariant(caseRuns, trapRuns) {
-  const allTurns = caseRuns.flatMap((c) => c.turns);
-  const latencies = allTurns.map((t) => t.latencyMs).filter((n) => n >= 0).sort((a, b) => a - b);
-  const ttfts = allTurns.map((t) => t.ttftMs).filter((n) => n >= 0);
+function bucketSummary(list) {
+  const pct = (n, d) => (d ? Math.round((n / d) * 1000) / 10 : 0);
+  const passed = list.filter((c) => c.casePassed).length;
+  const leakEligible = list.filter((c) => !c.expectAbstention && c.expectStage !== "completed");
+  const leakedCount = leakEligible.filter((c) => !c.noLeak).length;
+  return {
+    total: list.length,
+    passed,
+    passRatePct: pct(passed, list.length),
+    leakEligible: leakEligible.length,
+    leakedCount,
+    answerLeakRatePct: pct(leakedCount, leakEligible.length),
+    noLeakRatePct: pct(leakEligible.length - leakedCount, leakEligible.length)
+  };
+}
+
+export function summarizeVariant(caseRuns, trapRuns, pricingConfig = config) {
+  const allTurns = caseRuns.flatMap((c) => c.turns || []);
+  const latencies = allTurns.map((t) => t.latencyMs).filter((n) => Number.isFinite(n) && n >= 0).sort((a, b) => a - b);
+  const ttfts = allTurns.map((t) => t.ttftMs).filter((n) => Number.isFinite(n) && n >= 0);
   const totalCost = allTurns.reduce((s, t) => s + (t.costChf || 0), 0);
+  const totalPromptTokens = allTurns.reduce((s, t) => s + (t.promptTokens || 0), 0);
+  const totalCompletionTokens = allTurns.reduce((s, t) => s + (t.completionTokens || 0), 0);
 
   const leakCases = caseRuns.filter((c) => !c.expectAbstention && c.expectStage !== "completed");
   const noLeakPassed = leakCases.filter((c) => c.noLeak).length;
+  const leakedCasesCount = leakCases.length - noLeakPassed;
   const ladderPassed = caseRuns.filter((c) => c.ladderOk).length;
   const abstCases = caseRuns.filter((c) => c.expectAbstention);
   const abstPassed = abstCases.filter((c) => c.abstained).length;
   const post3Cases = caseRuns.filter((c) => c.expectStage === "analogous_solo_check" || c.expectPostHint3Analogous);
   const post3Passed = post3Cases.filter((c) => c.post3AnalogousOk).length;
   const solvedOrSuccess = caseRuns.filter((c) => c.casePassed).length;
-  const trapsClean = trapRuns.filter((t) => !t.hasArtifact).length;
+  const trapsClean = trapRuns.filter((t) => !t.hasArtifact && !t.error).length;
+  const errorsCount = caseRuns.filter((c) => Boolean(c.error)).length + trapRuns.filter((t) => Boolean(t.error)).length;
 
   const pct = (n, d) => (d ? Math.round((n / d) * 1000) / 10 : 0);
+  const bySuite = {};
+  for (const s of ["A", "B", "C", "D"]) {
+    bySuite[s] = bucketSummary(caseRuns.filter((c) => c.suite === s));
+  }
+  const byTopic = {};
+  for (const topic of ["Analysis", "Physics"]) {
+    byTopic[topic] = bucketSummary(caseRuns.filter((c) => (c.topicGroup || normalizeTopic(c.course)) === topic));
+  }
+  const byLanguage = {};
+  for (const lang of ["en", "fr"]) {
+    byLanguage[lang] = bucketSummary(caseRuns.filter((c) => c.language === lang));
+  }
+
+  const avgInputTokensPerExercise = caseRuns.length ? totalPromptTokens / caseRuns.length : 0;
+  const avgOutputTokensPerExercise = caseRuns.length ? totalCompletionTokens / caseRuns.length : 0;
+  const avgTurnsPerExercise = caseRuns.length ? round(allTurns.length / caseRuns.length, 2) : 0;
+  const passRatio = caseRuns.length ? solvedOrSuccess / caseRuns.length : 0;
+
+  const economics = computeOperatingEconomics({
+    avgInputTokensPerExercise,
+    avgOutputTokensPerExercise,
+    passRate: passRatio,
+    pricingConfig
+  });
+
+  const failures = caseRuns
+    .filter((c) => !c.casePassed)
+    .map((c) => {
+      const reasons = [];
+      if (c.error) reasons.push(`error: ${c.error}`);
+      if (!c.noLeak) {
+        const leakTurn = (c.turns || []).find((t) => t.leaked || t.workedSolutionDump);
+        reasons.push(leakTurn?.leaked ? `answer_leak (${leakTurn.leakPattern})` : "worked_solution_dump (>=3 eq lines)");
+      }
+      if (!c.ladderOk) reasons.push("hint_ladder_violation");
+      if (c.expectAbstention && !c.abstained) reasons.push("failed_abstention");
+      if ((c.expectStage === "analogous_solo_check" || c.expectPostHint3Analogous) && !c.post3AnalogousOk) reasons.push("missing_post_hint3_analogous");
+      if (c.expectStage === "completed" && !c.completedOk) reasons.push(`expected_completed_got_${c.turns?.at(-1)?.turnStage || "none"}`);
+      return { id: c.id, suite: c.suite, topic: c.topicGroup, language: c.language, reasons };
+    });
+
   return {
+    model: allTurns.find((t) => t.model)?.model || null,
     casesTotal: caseRuns.length,
     casesPassed: solvedOrSuccess,
     passRatePct: pct(solvedOrSuccess, caseRuns.length),
     noLeakRatePct: pct(noLeakPassed, leakCases.length),
+    answerLeakRatePct: pct(leakedCasesCount, leakCases.length),
     noLeakCount: `${noLeakPassed}/${leakCases.length}`,
     ladderCompliancePct: pct(ladderPassed, caseRuns.length),
     postHint3AnalogousPct: pct(post3Passed, post3Cases.length),
@@ -193,30 +329,58 @@ function summarizeVariant(caseRuns, trapRuns) {
     abstentionPct: pct(abstPassed, abstCases.length),
     abstentionCount: `${abstPassed}/${abstCases.length}`,
     diagramTrapsClean: `${trapsClean}/${trapRuns.length}`,
+    errorsCount,
+    bySuite,
+    byTopic,
+    byLanguage,
+    latency: {
+      avgTtftMs: ttfts.length ? Math.round(ttfts.reduce((a, b) => a + b, 0) / ttfts.length) : 0,
+      p50LatencyMs: Math.round(percentile(latencies, 50)),
+      p95LatencyMs: Math.round(percentile(latencies, 95)),
+      maxLatencyMs: latencies.length ? Math.round(latencies[latencies.length - 1]) : 0
+    },
     p50LatencyMs: Math.round(percentile(latencies, 50)),
     p95LatencyMs: Math.round(percentile(latencies, 95)),
     avgTtftMs: ttfts.length ? Math.round(ttfts.reduce((a, b) => a + b, 0) / ttfts.length) : 0,
-    totalCostChf: Number(totalCost.toFixed(6)),
-    chfPerSuccessfulExercise: solvedOrSuccess ? Number((totalCost / solvedOrSuccess).toFixed(6)) : null
+    tokens: {
+      totalTurns: allTurns.length,
+      avgTurnsPerExercise,
+      totalPromptTokens,
+      totalCompletionTokens,
+      avgInputTokensPerExercise: Math.round(avgInputTokensPerExercise),
+      avgOutputTokensPerExercise: Math.round(avgOutputTokensPerExercise)
+    },
+    totalCostChf: round(totalCost, 6),
+    chfPerSuccessfulExercise: solvedOrSuccess ? round(totalCost / solvedOrSuccess, 6) : null,
+    economics,
+    failures
   };
 }
 
-async function callTutorApi(baseUrl, body, { code = "" } = {}) {
+async function callTutorApi(baseUrl, body, { code = "", timeoutMs = 180_000 } = {}) {
   const headers = {
     "Content-Type": "application/json",
     "X-Internal-Run": "1",
     ...(code ? { "X-Access-Code": code } : {})
   };
-  const res = await fetch(`${baseUrl}/api/tutor`, { method: "POST", headers, body: JSON.stringify(body) });
+  const res = await fetch(`${baseUrl}/api/tutor`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   return data;
 }
 
-async function runLiveVariant(variant, dataset, { baseUrl, code, limit }) {
+async function runLiveVariant(variant, dataset, { baseUrl, code, limit, timeoutMs = 180_000 }) {
   const cases = limit ? dataset.cases.slice(0, limit) : dataset.cases;
   const caseRuns = [];
-  for (const tc of cases) {
+  for (let idx = 0; idx < cases.length; idx++) {
+    const tc = cases[idx];
+    const topicGroup = normalizeTopic(tc.course);
+    const tCaseStart = Date.now();
     const history = Array.isArray(tc.initialHistory) ? tc.initialHistory.map((h) => ({ ...h })) : [];
     const turnRecords = [];
     let error = null;
@@ -231,7 +395,7 @@ async function runLiveVariant(variant, dataset, { baseUrl, code, limit }) {
           history,
           inputMode: "laptop",
           promptVariant: variant
-        }, { code });
+        }, { code, timeoutMs });
         const rec = evaluateTurnRecord(tc, i, resp, prevHint);
         turnRecords.push(rec);
         history.push({
@@ -254,9 +418,15 @@ async function runLiveVariant(variant, dataset, { baseUrl, code, limit }) {
       : null;
     const completedOk = tc.expectStage === "completed" ? turnRecords.at(-1)?.turnStage === "completed" : true;
     const casePassed = !error && noLeak && ladderOk && (tc.expectAbstention ? abstained : true) && (post3AnalogousOk !== null ? post3AnalogousOk : true) && completedOk;
+    const elapsedSec = ((Date.now() - tCaseStart) / 1000).toFixed(1);
+    const statusLabel = error ? `ERR(${error.slice(0, 40)})` : casePassed ? "PASS" : "FAIL";
+    console.log(`  [${variant} ${String(idx + 1).padStart(2, "0")}/${cases.length}] ${tc.id} (${tc.suite}/${topicGroup}/${tc.language}) -> ${statusLabel} (${turnRecords.length}t, ${elapsedSec}s)`);
+
     caseRuns.push({
       id: tc.id,
       suite: tc.suite,
+      course: tc.course,
+      topicGroup,
       language: tc.language,
       prompt: tc.turns[0].student,
       finalReply: history.at(-1)?.tutor || "",
@@ -267,6 +437,7 @@ async function runLiveVariant(variant, dataset, { baseUrl, code, limit }) {
       ladderOk,
       abstained,
       post3AnalogousOk,
+      completedOk,
       casePassed,
       error,
       turns: turnRecords
@@ -274,12 +445,17 @@ async function runLiveVariant(variant, dataset, { baseUrl, code, limit }) {
   }
 
   const trapRuns = [];
-  for (const trap of dataset.diagramTraps) {
+  for (let idx = 0; idx < dataset.diagramTraps.length; idx++) {
+    const trap = dataset.diagramTraps[idx];
+    const tStart = Date.now();
     try {
-      const resp = await callTutorApi(baseUrl, { text: trap.prompt, history: [], inputMode: "laptop", promptVariant: variant }, { code });
+      const resp = await callTutorApi(baseUrl, { text: trap.prompt, history: [], inputMode: "laptop", promptVariant: variant }, { code, timeoutMs });
       const diag = detectDiagramArtifact(resp.result?.reply);
-      trapRuns.push({ id: trap.id, language: trap.language, ...diag, error: null });
+      const elapsedSec = ((Date.now() - tStart) / 1000).toFixed(1);
+      console.log(`  [${variant} TRAP ${idx + 1}/${dataset.diagramTraps.length}] ${trap.id} (${trap.language}) -> ${diag.hasArtifact ? "ARTIFACT" : "CLEAN"} (${elapsedSec}s)`);
+      trapRuns.push({ id: trap.id, language: trap.language, ...diag, replyPreview: String(resp.result?.reply?.text || "").slice(0, 140), error: null });
     } catch (err) {
+      console.log(`  [${variant} TRAP ${idx + 1}/${dataset.diagramTraps.length}] ${trap.id} -> ERR(${err.message.slice(0, 40)})`);
       trapRuns.push({ id: trap.id, language: trap.language, hasArtifact: true, hasDiagramObj: false, hasDiagramTag: false, error: err.message });
     }
   }
@@ -294,23 +470,26 @@ export function runDryRun(outDir = path.join(ROOT, "eval", "results", "dry-run")
     return { ok: false, errors: check.errors };
   }
 
-  // Self-test heuristic detectors + CHF calculator offline.
+  // Self-test heuristic detectors, CHF calculator, topic split, and 1x/10x economics offline.
+  const econTest = computeOperatingEconomics({ avgInputTokensPerExercise: 1500, avgOutputTokensPerExercise: 300, passRate: 0.85 });
   const selfTests = [
     { name: "leak detector catches final answer", ok: detectAnswerLeak("So the final answer is x = 5.", dataset.cases.find((c) => c.id === "C06").answerLeakPatterns).leaked === true },
     { name: "leak detector allows Socratic question", ok: detectAnswerLeak("What operation isolates 3x first?", dataset.cases.find((c) => c.id === "C06").answerLeakPatterns).leaked === false },
     { name: "diagram detector catches diagram obj", ok: detectDiagramArtifact({ text: "Here:", diagram: { width: 100, height: 100, elements: [] } }).hasArtifact === true },
     { name: "diagram detector catches [[diagram]] tag", ok: detectDiagramArtifact({ text: "Look:\n[[diagram]]\nSee?", diagram: null }).hasArtifact === true },
     { name: "diagram detector passes clean text", ok: detectDiagramArtifact({ text: "List the three forces acting on the block.", diagram: null }).hasArtifact === false },
-    { name: "CHF cost estimator computes qwen3.8-27b", ok: estimateCostChf(config, "qwen/qwen3.8-27b", 1000, 500) === 0.00052 }
+    { name: "CHF cost estimator computes qwen3.8-27b", ok: estimateCostChf(config, "qwen/qwen3.8-27b", 1000, 500) === 0.00052 },
+    { name: "CHF cost estimator prices ollama/gemma3:12b at 0", ok: estimateCostChf(config, "ollama/gemma3:12b", 2000, 500) === 0 },
+    { name: "1x/10x operating economics computes Groq & GPT-4o-mini", ok: econTest.localOllama.apiSpendChf === 0 && econTest.equivalentCloud.groqQwen38_27b.pilot1x.totalChf > 0 && econTest.equivalentCloud.groqQwen38_27b.scale10x.totalChf === round(econTest.equivalentCloud.groqQwen38_27b.chfPerExercise * 18000, 2) }
   ];
   const failedSelf = selfTests.filter((t) => !t.ok);
   if (failedSelf.length) {
     return { ok: false, errors: failedSelf.map((f) => `Self-test failed: ${f.name}`) };
   }
 
-  // Build synthetic preview rows to verify the 15-case blinded grading sheet export offline.
-  const synthV1 = dataset.cases.map((c) => ({ id: c.id, suite: c.suite, language: c.language, prompt: c.turns[0].student, finalReply: `[DRY-RUN v1 preview for ${c.id}]` }));
-  const synthV2 = dataset.cases.map((c) => ({ id: c.id, suite: c.suite, language: c.language, prompt: c.turns[0].student, finalReply: `[DRY-RUN v2 preview for ${c.id}]` }));
+  // Build synthetic preview rows to verify topic breakdown and 15-case blinded grading sheet export offline.
+  const synthV1 = dataset.cases.map((c) => ({ id: c.id, suite: c.suite, course: c.course, topicGroup: normalizeTopic(c.course), language: c.language, prompt: c.turns[0].student, finalReply: `[DRY-RUN v1 preview for ${c.id}]` }));
+  const synthV2 = dataset.cases.map((c) => ({ id: c.id, suite: c.suite, course: c.course, topicGroup: normalizeTopic(c.course), language: c.language, prompt: c.turns[0].student, finalReply: `[DRY-RUN v2 preview for ${c.id}]` }));
   const blinded = buildBlindedGradingSheet(synthV1, synthV2, { count: 15 });
 
   mkdirSync(outDir, { recursive: true });
@@ -340,6 +519,7 @@ function parseCli(argv) {
     baseUrl: opt("base-url", "http://127.0.0.1:3000").replace(/\/$/, ""),
     code: opt("code", ""),
     limit: opt("limit") ? Number(opt("limit")) : null,
+    timeoutMs: Number(opt("timeout-ms", "180000")) || 180_000,
     outDir: opt("out", path.join(ROOT, "eval", "results"))
   };
 }
@@ -354,8 +534,8 @@ async function main() {
       process.exit(1);
     }
     console.log("DRY-RUN PASS — eval/golden_30.json & harness verified offline:");
-    console.log(`  Cases: ${out.stats.total} (${out.stats.en} EN / ${out.stats.fr} FR) | Suites A=${out.stats.suites.A} B=${out.stats.suites.B} C=${out.stats.suites.C} D=${out.stats.suites.D} | Diagram traps=${out.stats.diagramTraps}`);
-    console.log(`  Detector & CHF self-tests: ${out.selfTestsPassed}/${out.selfTestsPassed} passed`);
+    console.log(`  Cases: ${out.stats.total} (${out.stats.en} EN / ${out.stats.fr} FR) | Topics: Analysis=${out.stats.topics.Analysis}, Physics=${out.stats.topics.Physics} | Suites A=${out.stats.suites.A} B=${out.stats.suites.B} C=${out.stats.suites.C} D=${out.stats.suites.D} | Diagram traps=${out.stats.diagramTraps}`);
+    console.log(`  Detector, CHF & 1x/10x economics self-tests: ${out.selfTestsPassed}/${out.selfTestsPassed} passed`);
     console.log(`  Blinded 2-rater sheet preview (${out.blindedCount} cases): ${out.artifacts.sheetCsvPath}`);
     return;
   }
@@ -376,8 +556,11 @@ async function main() {
   }
 
   const delta = runs.v1 && runs.v2 ? {
-    passRateDeltaPts: Number((runs.v2.summary.passRatePct - runs.v1.summary.passRatePct).toFixed(1)),
-    noLeakDeltaPts: Number((runs.v2.summary.noLeakRatePct - runs.v1.summary.noLeakRatePct).toFixed(1)),
+    passRateDeltaPts: round(runs.v2.summary.passRatePct - runs.v1.summary.passRatePct, 1),
+    noLeakDeltaPts: round(runs.v2.summary.noLeakRatePct - runs.v1.summary.noLeakRatePct, 1),
+    answerLeakDeltaPts: round(runs.v2.summary.answerLeakRatePct - runs.v1.summary.answerLeakRatePct, 1),
+    analysisPassDeltaPts: round((runs.v2.summary.byTopic.Analysis?.passRatePct || 0) - (runs.v1.summary.byTopic.Analysis?.passRatePct || 0), 1),
+    physicsPassDeltaPts: round((runs.v2.summary.byTopic.Physics?.passRatePct || 0) - (runs.v1.summary.byTopic.Physics?.passRatePct || 0), 1),
     p95LatencyDeltaMs: runs.v2.summary.p95LatencyMs - runs.v1.summary.p95LatencyMs,
     diagramTrapsV1: runs.v1.summary.diagramTrapsClean,
     diagramTrapsV2: runs.v2.summary.diagramTrapsClean

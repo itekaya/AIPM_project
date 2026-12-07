@@ -11,7 +11,17 @@ export function isPlaceholder(value) {
   return typeof value !== "string" || value.trim() === "" || value.trim().startsWith("PUT_");
 }
 
+export function isLoopbackUrl(url) {
+  try {
+    const u = new URL(String(url || ""));
+    return u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1" || u.hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 // Reads <PROVIDER>_API_KEY_<n> entries and returns them ordered by PROVIDER_ORDER, then key number.
+// For local loopback Ollama, synthesizes a default "ollama" token whenever PROVIDER_ORDER includes "ollama".
 export function parseKeys(env, configProviders = {}) {
   const found = [];
   for (const [name, value] of Object.entries(env || {})) {
@@ -24,6 +34,16 @@ export function parseKeys(env, configProviders = {}) {
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
+
+  if (
+    order.includes("ollama") &&
+    configProviders?.ollama &&
+    isLoopbackUrl(configProviders.ollama.endpoint) &&
+    !found.some((k) => k.provider === "ollama")
+  ) {
+    found.push({ provider: "ollama", number: 1, secret: "ollama" });
+  }
+
   const configOrder = Object.keys(configProviders);
   const rank = (p) => {
     const i = order.indexOf(p);
@@ -121,6 +141,7 @@ export function isFreeFallbackModel(model) {
 }
 
 export function resolveRoles(config, providers, env = {}) {
+  const explicitOrder = String(env?.PROVIDER_ORDER || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   const defaults = providerOrder(env, config.providers).map((provider) => ({ provider }));
   const wanted = { ...Object.fromEntries(DEFAULT_ROLES.map((r) => [r, defaults])), embed: [], ...(config.models || {}) };
   const disableFree = env?.DISABLE_FREE_FALLBACK !== undefined
@@ -128,14 +149,14 @@ export function resolveRoles(config, providers, env = {}) {
     : Boolean(config.disableFreeFallback);
   const roles = {};
   for (const [role, list] of Object.entries(wanted)) {
-    roles[role] = [];
+    const resolved = [];
     for (const c of Array.isArray(list) ? list : []) {
       const p = config.providers?.[c?.provider];
       if (!p || !providers[c.provider]?.configured) continue;
       const model = c.model ?? p.model;
       if (isPlaceholder(model)) continue;
       if (disableFree && isFreeFallbackModel(model)) continue;
-      roles[role].push({
+      resolved.push({
         provider: c.provider,
         model,
         extraBody: { ...(p.extraBody || {}), ...(c.extraBody || {}) },
@@ -143,6 +164,14 @@ export function resolveRoles(config, providers, env = {}) {
         label: `${providers[c.provider].label} (${model})`
       });
     }
+    if (explicitOrder.length && role !== "embed") {
+      const rankOf = (prov) => {
+        const idx = explicitOrder.indexOf(prov);
+        return idx === -1 ? explicitOrder.length : idx;
+      };
+      resolved.sort((a, b) => rankOf(a.provider) - rankOf(b.provider));
+    }
+    roles[role] = resolved;
   }
   return roles;
 }

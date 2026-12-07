@@ -17,17 +17,26 @@ export default {
       defaultRateLimitCooldownSeconds: 60,
       extraHeaders: {},
       extraBody: { reasoning_effort: "none" }  // answer directly, without a thinking phase
+    },
+    ollama: {
+      label: "Ollama",
+      endpoint: process.env.OLLAMA_ENDPOINT || "http://127.0.0.1:11434/v1/chat/completions",
+      model: process.env.OLLAMA_MODEL || "gemma3:12b",  // local multimodal model (text + images)
+      maxImages: 3,
+      defaultRateLimitCooldownSeconds: 5,
+      extraHeaders: {},
+      extraBody: {}
     }
   },
   // Which provider/model serves each role, in order of preference. Omit "model" to use the provider's
   // default model above; a candidate may also set "extraBody" and "maxImages". Switching to paid models
   // means setting "model" here, nothing else. A model id starting with PUT_ counts as not configured.
   models: {
-    tutor: [{ provider: "groq" }, { provider: "openrouter" }],         // student-facing replies; needs image input
-    vision_bulk: [{ provider: "openrouter" }, { provider: "groq" }],   // reading many slides/pages; needs image input, cheap
-    reasoning: [{ provider: "openrouter" }, { provider: "groq" }],     // consolidation, exam generation/grading; needs long context and strong reasoning
-    fast: [{ provider: "groq" }, { provider: "openrouter" }],          // classification and quick judgements; text only, low latency
-    embed: []                                                          // optional search embeddings, e.g. [{ provider: "openrouter", model: "PUT_EMBEDDING_MODEL" }]
+    tutor: [{ provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }],         // student-facing replies; needs image input
+    vision_bulk: [{ provider: "openrouter" }, { provider: "groq" }, { provider: "ollama" }],   // reading many slides/pages; needs image input, cheap
+    reasoning: [{ provider: "openrouter" }, { provider: "groq" }, { provider: "ollama" }],     // consolidation, exam generation/grading; needs long context and strong reasoning
+    fast: [{ provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }],          // classification and quick judgements; text only, low latency
+    embed: []                                                                                  // optional search embeddings, e.g. [{ provider: "openrouter", model: "PUT_EMBEDDING_MODEL" }]
   },
   // Route one prompt to another role (and so to other models) without code changes, for example the three
   // independent exam solves to a cheaper model: promptRoles: { exam_solve: "fast" }. The prompt ids are in prompts/README.md.
@@ -43,6 +52,8 @@ export default {
     "groq/meta-llama/llama-4-scout-17b-16e-instruct": { input: 0.10, output: 0.30 },
     "openrouter/inclusionai/ling-3.2-flash:free": { input: 0, output: 0 },
     "inclusionai/ling-3.2-flash:free": { input: 0, output: 0 },
+    "ollama/gemma3:12b": { input: 0, output: 0 },
+    "gemma3:12b": { input: 0, output: 0 },
     "openai/gpt-4o-mini": { input: 0.13, output: 0.53 },
     "google/gemini-2.5-flash": { input: 0.13, output: 0.53 },
     "anthropic/claude-3.5-haiku": { input: 0.70, output: 3.50 }
@@ -77,5 +88,5 @@ export default {
   // Request settings shared by all providers.
   temperature: 0.4,
   maxTokens: process.env.ENABLE_FREEHAND_LLM_DIAGRAM === "true" ? 3000 : 1200,
-  requestTimeoutSeconds: 90
+  requestTimeoutSeconds: Number(process.env.REQUEST_TIMEOUT_SECONDS) || 90
 };
