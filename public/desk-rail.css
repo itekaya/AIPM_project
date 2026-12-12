@@ -244,17 +244,19 @@
 .rl-sheet-ticks i.on { background: var(--rl-ctx); box-shadow: 0 0 8px var(--rl-ctx); }
 
 .rl-sheet-actions {
-  position: absolute; right: 6px; top: 6px; display: flex; gap: 4px; opacity: 0; transform: translateY(-3px);
+  position: absolute; right: 6px; bottom: 16px; display: flex; gap: 2px; padding: 2px;
+  border-radius: 99px; background: rgba(12, 15, 22, .86); backdrop-filter: blur(12px);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .13), 0 8px 18px -6px rgba(0, 0, 0, .75);
+  opacity: 0; transform: translateY(3px); pointer-events: none;
   transition: opacity 160ms var(--rl-ease), transform 160ms var(--rl-ease);
 }
-.rl-sheet:hover .rl-sheet-actions, .rl-sheet:focus-within .rl-sheet-actions { opacity: 1; transform: none; }
+.rl-sheet:hover .rl-sheet-actions, .rl-sheet:focus-within .rl-sheet-actions { opacity: 1; transform: none; pointer-events: auto; }
 .rl-act {
-  width: 26px; height: 26px; border-radius: 50% !important; display: grid !important; place-items: center; color: var(--rl-ink) !important;
-  background: rgba(15, 18, 26, .84) !important; box-shadow: 0 0 0 1px rgba(255, 255, 255, .14), 0 6px 14px -6px rgba(0, 0, 0, .7);
-  backdrop-filter: blur(10px); transition: box-shadow 160ms var(--rl-ease), color 160ms var(--rl-ease);
+  width: 24px; height: 24px; border-radius: 50% !important; display: grid !important; place-items: center; color: var(--rl-ink-2) !important;
+  background: transparent !important; transition: background 160ms var(--rl-ease), color 160ms var(--rl-ease), box-shadow 160ms var(--rl-ease);
 }
-.rl-act svg { width: 14px; height: 14px; }
-.rl-act:hover { color: #fff !important; box-shadow: var(--rl-glow); }
+.rl-act svg { width: 13px; height: 13px; }
+.rl-act:hover { color: #fff !important; background: rgba(91, 140, 255, .22) !important; box-shadow: inset 0 0 0 1px rgba(91, 140, 255, .55); }
 .is-pinning { animation: rl-pinning 900ms var(--rl-ease) infinite; }
 @keyframes rl-pinning { 50% { box-shadow: 0 0 0 1px rgba(91, 140, 255, .6), 0 0 20px rgba(91, 140, 255, .35); } }
 
