@@ -224,14 +224,15 @@ export function createCommandPalette({ go, getContext, actions = {} }) {
     clearTimeout(searchTimer);
     const q = input.value.trim();
     const ctx = getContext();
-    if (q.length < 3 || !ctx.courseId) {
+    const cid = ctx?.courseId && ctx.courseId !== "null" && ctx.courseId !== "undefined" ? ctx.courseId : null;
+    if (q.length < 3 || !cid || ctx?.view === "courses") {
       hits = [];
       return;
     }
     const token = ++searchToken;
     searchTimer = setTimeout(async () => {
       try {
-        const res = await api(`/api/courses/${ctx.courseId}/search`, { method: "POST", body: { query: q, k: 5 } });
+        const res = await api(`/api/courses/${cid}/search`, { method: "POST", body: { query: q, k: 5 } });
         if (token !== searchToken || !overlay) return;
         hits = res.results || [];
         rebuild();
