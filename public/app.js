@@ -351,6 +351,15 @@ const desk = createDesk({
   onOpenDocFallback: (d) => slidePicker?.show({ documentId: d.documentId, page: d.page || 1, title: d.title })
 });
 
+// In Spatial Desk mode, the living context watermark + Caveat starter notes replace the generic mode headline.
+const rawBoardRender = board.render.bind(board);
+board.render = function () {
+  const realEmpty = Board.prototype.isEmpty.call(board);
+  if (document.body.classList.contains("desk-on")) board.isEmpty = () => false;
+  try { rawBoardRender(); } finally { delete board.isEmpty; }
+  desk.setPaperEmpty?.(realEmpty && !board.waitingAt);
+};
+
 // Opens a document page in the desk Reader (stage pane) or, without one, the reference drawer.
 function openDoc(ref) {
   if (!ref?.documentId) return;

@@ -73,6 +73,12 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
   let mountToken = 0;
   let active = false;
   let offs = [];
+  let pendingEnter = null;                       // { fromRect, at } from lobby sheet click (FLIP into desk)
+  const courseDataCache = new Map();             // courseId -> Promise<{ weeks, docs }>
+
+  bus.on("desk:enter", (d) => {
+    if (d?.fromRect) pendingEnter = { ...d, at: Date.now() };
+  });
 
   const narrow = () => window.innerWidth < NARROW_AT;
   const isCollapsed = (side) => {
@@ -246,6 +252,232 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
   dropHint.textContent = S.lt.desk.dropHere;
   paperEl.append(dropHint);
 
+  // ---------- living paper context: Newsreader watermark + Caveat ink starter notes + crumb topic ----------
+  const sizerEl = $("sizer");
+  const crumbTitleEl = $("crumb-title");
+  const paperCtxEl = document.createElement("div");
+  paperCtxEl.id = "desk-paper-ctx";
+  paperCtxEl.className = "desk-paper-ctx";
+  paperCtxEl.dataset.empty = "1";
+  const paperCtxStage = document.createElement("div");
+  paperCtxStage.className = "desk-paper-ctx-stage";
+  paperCtxEl.append(paperCtxStage);
+  sizerEl?.append(paperCtxEl);
+
+  let paperEmpty = true;
+  let paperCtxKey = "";
+  let paperCtxToken = 0;
+
+  function setPaperEmpty(empty) {
+    const next = Boolean(empty);
+    if (next === paperEmpty) return;
+    paperEmpty = next;
+    paperCtxEl.dataset.empty = next ? "1" : "0";
+  }
+
+  function loadCourseData(courseId) {
+    if (!courseId) return Promise.resolve({ weeks: [], docs: [] });
+    if (courseDataCache.has(courseId)) return courseDataCache.get(courseId);
+    const p = Promise.all([
+      api(`/api/courses/${courseId}/moodle-weeks`).catch(() => ({ weeks: [] })),
+      api(`/api/courses/${courseId}/slides`).catch(() => ({ documents: [] }))
+    ]).then(([mw, sl]) => {
+      const weeks = [...(mw?.weeks || [])].sort((a, b) => (Number(a.weekNum) || 0) - (Number(b.weekNum) || 0));
+      const docs = Array.isArray(sl?.documents) ? sl.documents : [];
+      return { weeks, docs };
+    }).catch(() => ({ weeks: [], docs: [] }));
+    courseDataCache.set(courseId, p);
+    return p;
+  }
+
+  const cleanTopic = (raw) => String(raw || "")
+    .replace(/^Module\s+\d+\s*[:–—-]\s*/i, "")
+    .replace(/^Week\s+\d+\s*[:–—-]\s*/i, "")
+    .trim() || String(raw || "").trim();
+
+  const cleanItem = (raw) => String(raw || "")
+    .replace(/^(?:Week|W)\s*\d+\s*[:–—-]\s*/i, "")
+    .replace(/^Assignment\s+\d+\s*[:–—-]\s*/i, "")
+    .replace(/\s*\(Step[^)]*\)\s*/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const clip = (str, n) => {
+    if (str.length <= n) return str;
+    const cut = str.slice(0, n - 1);
+    const sp = cut.lastIndexOf(" ");
+    const base = (sp > n * 0.55 ? cut.slice(0, sp) : cut)
+      .replace(/[,;:–—-]+\s*$/, "")
+      .replace(/\s+(?:the|a|an|of|to|in|on|for|and|&|with|from)$/i, "")
+      .trim();
+    return `${base}…`;
+  };
+
+  function resolvePaperContext(d, data, courseTitle) {
+    const weeks = data?.weeks || [];
+    const docs = data?.docs || [];
+    let week = null;
+    if (d?.weekNum != null) week = weeks.find((w) => Number(w.weekNum) === Number(d.weekNum)) || null;
+    if (!week && d?.weekIndex != null && weeks[d.weekIndex]) week = weeks[d.weekIndex];
+    if (!week && d?.documentId) {
+      const docIdx = docs.findIndex((doc) => doc.id === d.documentId);
+      const doc = docIdx >= 0 ? docs[docIdx] : null;
+      if (doc) week = weeks.find((w) => w.title === doc.title) || weeks[docIdx] || null;
+    }
+    if (!week && d?.topicId) {
+      const m = String(d.topicId).match(/(\d+)/);
+      if (m && weeks[Number(m[1]) - 1]) week = weeks[Number(m[1]) - 1];
+    }
+    if (!week && d?.topicName) {
+      const q = cleanTopic(d.topicName).toLowerCase();
+      if (q) week = weeks.find((w) => String(w.title || "").toLowerCase().includes(q) || q.includes(cleanTopic(w.title).toLowerCase())) || null;
+    }
+    if (!week && (!d?.topicName || d?.source === "desk")) week = weeks[0] || null;
+
+    const weekNum = week?.weekNum ?? (d?.weekNum != null ? Number(d.weekNum) : (d?.weekIndex != null ? Number(d.weekIndex) + 1 : null));
+    const doc = (d?.documentId && docs.find((x) => x.id === d.documentId))
+      || (week && (docs.find((x) => x.title === week.title) || docs[weeks.indexOf(week)]))
+      || null;
+
+    const rawTopic = d?.topicName && !week ? d.topicName : (week?.title || d?.topicName || courseTitle || S.lt.desk.studyNotes);
+    const shortTopic = cleanTopic(rawTopic) || courseTitle || S.lt.desk.studyNotes;
+    const heading = weekNum != null ? `W${weekNum} · ${shortTopic}` : shortTopic;
+
+    const rawItems = week
+      ? ((Array.isArray(week.items) && week.items.length) ? week.items.map((it) => it.title) : (Array.isArray(week.topics) ? week.topics : []))
+      : [];
+    const seen = new Set();
+    const titles = [];
+    for (const raw of rawItems) {
+      const c = cleanItem(raw);
+      const k = c.toLowerCase();
+      if (c && !seen.has(k)) {
+        seen.add(k);
+        titles.push({ raw: String(raw), clean: c });
+      }
+    }
+    // If a specific page is focused, rotate its item to the top so starters follow the student's slide.
+    const pageIdx = d?.page ? Math.max(0, Number(d.page) - 1) : 0;
+    const picked = titles.length > 3 && pageIdx > 0
+      ? [...titles.slice(pageIdx), ...titles.slice(0, pageIdx)].slice(0, 3)
+      : titles.slice(0, 3);
+
+    const refBase = doc ? { documentId: doc.id, title: doc.title } : null;
+    const frames = [
+      (t) => ({ label: `Walk me through ${clip(t, 52)}`, prompt: `Walk me through "${t}" step by step, starting from the core intuition.` }),
+      (t) => ({ label: `Test my grasp of ${clip(t, 50)}`, prompt: `Give me a quick Socratic question to test my understanding of "${t}".` }),
+      (t) => ({ label: `Where do students trip up on ${clip(t, 44)}?`, prompt: `What is the most common pitfall in "${t}", and how should I check my own work?` })
+    ];
+    let starters = picked.map((it, i) => {
+      const f = frames[i % frames.length](it.clean);
+      const origPage = Math.max(1, rawItems.findIndex((x) => x === it.raw) + 1);
+      return {
+        label: f.label,
+        prompt: f.prompt,
+        ref: refBase ? { ...refBase, page: origPage } : null
+      };
+    });
+    if (starters.length < 2) {
+      const topicRef = shortTopic && shortTopic !== S.lt.desk.studyNotes ? `"${shortTopic}"` : "this course";
+      const fallbacks = [
+        { label: `Walk me through ${clip(shortTopic, 48)} step by step`, prompt: `Walk me through ${topicRef} step by step, starting from what matters most for the exam.` },
+        { label: `Quiz me on ${clip(shortTopic, 52)}`, prompt: `Ask me one focused diagnostic question on ${topicRef} — don't give away the answer.` },
+        { label: "Sketch a worked example I can try first", prompt: `Give me a short worked problem on ${topicRef} and let me attempt the first step.` }
+      ];
+      while (starters.length < 3) starters.push({ ...fallbacks[starters.length], ref: refBase ? { ...refBase, page: 1 } : null });
+    }
+
+    const metaParts = [];
+    if (weekNum != null) metaParts.push(`WEEK ${String(weekNum).padStart(2, "0")}`);
+    else metaParts.push("COURSE CONTEXT");
+    const count = doc?.pageCount || rawItems.length;
+    if (count > 0) metaParts.push(`${count} ${count === 1 ? "PAGE" : "PAGES"}`);
+    if (d?.page && count > 0) metaParts.push(`P.${d.page}`);
+    return {
+      key: `${weekNum ?? ""}|${shortTopic}|${d?.documentId || ""}|${d?.page || ""}`,
+      eyebrow: metaParts.join(" · "),
+      heading,
+      shortTopic,
+      starters: starters.slice(0, 3)
+    };
+  }
+
+  function buildPaperCtxNode(vm) {
+    const wrap = document.createElement("div");
+    wrap.className = "desk-paper-ctx-inner";
+
+    const head = document.createElement("div");
+    head.className = "desk-paper-head";
+    head.setAttribute("data-ctx-anchor", "");
+    const eye = document.createElement("span");
+    eye.className = "desk-paper-eyebrow";
+    eye.textContent = vm.eyebrow;
+    const title = document.createElement("h2");
+    title.className = "desk-paper-watermark";
+    title.textContent = vm.heading;
+    const rule = document.createElement("span");
+    rule.className = "desk-paper-rule";
+    rule.setAttribute("aria-hidden", "true");
+    head.append(eye, title, rule);
+
+    const list = document.createElement("div");
+    list.className = "desk-paper-starters";
+    vm.starters.forEach((st, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `desk-starter desk-starter-${idx}`;
+      const num = document.createElement("span");
+      num.className = "desk-starter-idx";
+      num.setAttribute("aria-hidden", "true");
+      num.textContent = String(idx + 1).padStart(2, "0");
+      const ink = document.createElement("span");
+      ink.className = "desk-starter-ink";
+      ink.textContent = st.label;
+      const arrow = document.createElement("span");
+      arrow.className = "desk-starter-arrow";
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.textContent = "→";
+      btn.append(num, ink, arrow);
+      btn.addEventListener("click", () => {
+        hit(btn, "picked", 450);
+        bus.emit("ask", { prompt: st.prompt, ref: st.ref || undefined, send: false });
+      });
+      list.append(btn);
+    });
+
+    wrap.append(head, list);
+    return wrap;
+  }
+
+  function renderPaperContext(d, { animate = true } = {}) {
+    if (!active || !mounted?.courseId) return;
+    const cid = mounted.courseId;
+    const cTitle = mounted.courseTitle || "";
+    const tok = ++paperCtxToken;
+    loadCourseData(cid).then((data) => {
+      if (!active || tok !== paperCtxToken || mounted?.courseId !== cid) return;
+      const vm = resolvePaperContext(d, data, cTitle);
+      if (crumbTitleEl) {
+        crumbTitleEl.dataset.placeholder = vm.shortTopic && vm.shortTopic !== S.lt.desk.studyNotes
+          ? S.lt.desk.studyNotesOf(vm.shortTopic)
+          : S.lt.desk.studyNotes;
+      }
+      if (vm.key === paperCtxKey && paperCtxStage.children.length) return;
+      paperCtxKey = vm.key;
+      const nextEl = buildPaperCtxNode(vm);
+      const prevEl = paperCtxStage.querySelector(".desk-paper-ctx-inner:not(.out)");
+      if (!prevEl || !animate || reducedMotion()) {
+        paperCtxStage.replaceChildren(nextEl);
+        return;
+      }
+      prevEl.classList.add("out");
+      nextEl.classList.add("in");
+      paperCtxStage.append(nextEl);
+      requestAnimationFrame(() => nextEl.classList.remove("in"));
+      setTimeout(() => prevEl.remove(), 420);
+    });
+  }
+
   // ---------- context beam ----------
   let beamToken = 0;
   function anchorPoint(paneId) {
@@ -368,6 +600,7 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
 
   function onContext(d) {
     if (!active || !d) return;
+    renderPaperContext(d, { animate: true });
     const src = SOURCE_PANE[d.source] ?? null;
     if (!src) return;
     document.body.dataset.deskTopic = d.topicName ? "1" : "";
@@ -422,6 +655,7 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
   // ---------- open-doc fallback when no stage pane is mounted ----------
   function onOpenDoc(d) {
     if (!active || !d?.documentId) return;
+    renderPaperContext({ ...(bus.last("context") || {}), documentId: d.documentId, page: d.page || 1, source: "reader" }, { animate: true });
     if (!mounted?.panes?.stage) onOpenDocFallback?.(d);
   }
 
@@ -486,7 +720,9 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
     document.body.classList.toggle("desk-has-stage", Boolean(m.panes.stage));
     document.body.classList.toggle("desk-has-rail", Boolean(m.panes.rail));
     bus.emit("desk", { state: "mounted", courseId, pageId, left: lc ? "collapsed" : "open", right: rc ? "collapsed" : "open", lw: lc ? SLIM.l : layout.lw, rw: rc ? SLIM.r : layout.rw });
-    if (!bus.last("context")) bus.emit("context", { courseId, source: "desk" });
+    const initialCtx = bus.last("context") || { courseId, source: "desk" };
+    renderPaperContext(initialCtx, { animate: false });
+    if (!bus.last("context")) bus.emit("context", initialCtx);
   }
 
   function destroyPanes() {
@@ -512,6 +748,10 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
     offs = [];
     beamToken++;
     beamEl?.replaceChildren();
+    paperCtxToken++;
+    paperCtxKey = "";
+    paperCtxStage.replaceChildren();
+    if (crumbTitleEl) crumbTitleEl.dataset.placeholder = S.ui.untitledPage;
     document.body.classList.remove("desk-on", "desk-drop", "desk-l-collapsed", "desk-r-collapsed", "desk-has-coach", "desk-has-stage", "desk-has-rail");
     delete document.body.dataset.deskSurface;
     viewEl.removeAttribute("data-ds-surface");
@@ -520,12 +760,55 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
     bus.emit("desk", { state: "unmounted" });
   }
 
+  // FLIP-zoom from the clicked Lobby sheet into the Desk's paper rect while the wings slide in.
+  function playEnterFlip() {
+    const enter = pendingEnter;
+    pendingEnter = null;
+    if (!enter || Date.now() - enter.at > 2600 || reducedMotion()) return;
+    const r = enter.fromRect;
+    if (!r || r.w < 24 || r.h < 24) return;
+    const scroller = $("scroller");
+    if (!scroller) return;
+    requestAnimationFrame(() => {
+      const to = scroller.getBoundingClientRect();
+      if (to.width < 24 || to.height < 24) return;
+      const sx = Math.max(0.18, r.w / to.width);
+      const sy = Math.max(0.18, r.h / to.height);
+      const tx = r.x - to.left * sx;
+      const ty = r.y - to.top * sy;
+      const ease = "cubic-bezier(0.16, 1, 0.3, 1)";
+      paperEl.style.transformOrigin = "0 0";
+      const pa = paperEl.animate([
+        { transform: `translate(${tx}px, ${ty}px) scale(${sx}, ${sy})`, opacity: 0.94 },
+        { transform: "translate(0, 0) scale(1, 1)", opacity: 1 }
+      ], { duration: 480, easing: ease });
+      pa.onfinish = pa.oncancel = () => { paperEl.style.removeProperty("transform-origin"); };
+      leftEl.animate([
+        { transform: "translateX(-100%)", opacity: 0 },
+        { transform: "translateX(0)", opacity: 1 }
+      ], { duration: 480, delay: 80, easing: ease, fill: "backwards" });
+      rightEl.animate([
+        { transform: "translateX(100%)", opacity: 0 },
+        { transform: "translateX(0)", opacity: 1 }
+      ], { duration: 480, delay: 100, easing: ease, fill: "backwards" });
+      for (const sel of [".topbar", ".composer-wrap"]) {
+        const el = viewEl.querySelector(sel);
+        if (!el) continue;
+        el.animate([
+          { opacity: 0, transform: sel === ".composer-wrap" ? "translate(-50%, 10px)" : "translateY(-8px)" },
+          { opacity: 1, transform: sel === ".composer-wrap" ? "translate(-50%, 0)" : "translateY(0)" }
+        ], { duration: 280, delay: 220, easing: ease, fill: "backwards" });
+      }
+    });
+  }
+
   // Called before a page opens so the canvas measures the paper (not the full window) on first layout.
   function prime() {
     document.body.classList.add("desk-on");
     applyLayout({ announce: false });
+    playEnterFlip();
   }
 
   applyLayout({ announce: false });
-  return { mount, unmount, prime, toggle, isCollapsed, isActive: () => active, hasStage: () => Boolean(mounted?.panes?.stage) };
+  return { mount, unmount, prime, toggle, isCollapsed, setPaperEmpty, isActive: () => active, hasStage: () => Boolean(mounted?.panes?.stage) };
 }

@@ -649,7 +649,9 @@ export const S = {
       gutterTipR: "Drag to resize · click or ] to fold the coach",
       focus: "FOCUS",
       home: "All courses",
-      dropHere: "Drop to pin on the page"
+      dropHere: "Drop to pin on the page",
+      studyNotes: "Study notes",
+      studyNotesOf: (t) => `Study notes · ${t}`
     }
   }
 };

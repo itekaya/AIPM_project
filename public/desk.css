@@ -9,6 +9,7 @@
   --desk-l: 264px;
   --desk-r: 320px;
   --desk-gap: 10px;
+  --desk-gap-b: 18px;
   --desk-split: 0px;
   --ease-desk: cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -18,7 +19,7 @@
   --pane-ink-3: #566074;
   --pane-line: rgba(255, 255, 255, 0.07);
   --pane-well: rgba(255, 255, 255, 0.035);
-  --pane-glass: rgba(18, 23, 34, 0.72);
+  --pane-glass: rgba(15, 19, 29, 0.66);
   --ctx: #5B8CFF;
   --ctx-soft: rgba(91, 140, 255, 0.14);
   --ctx-glow: 0 0 0 1px rgba(91, 140, 255, 0.55), 0 0 24px rgba(91, 140, 255, 0.45);
@@ -50,7 +51,8 @@
   display: none;
 }
 
-body.desk-on {
+body.desk-on,
+body.lobby-on {
   background: #07090D;
 }
 
@@ -61,32 +63,35 @@ body.desk-on .desk-frame {
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(120% 60% at 50% 118%, rgba(46, 86, 160, 0.22) 0%, rgba(46, 86, 160, 0.06) 42%, transparent 70%),
-    linear-gradient(180deg, #07090D 0%, #0D1119 100%);
+    radial-gradient(115% 52% at 50% 108%, rgba(58, 114, 224, 0.34) 0%, rgba(30, 66, 142, 0.14) 44%, transparent 74%),
+    radial-gradient(60% 34% at 50% 0%, rgba(255, 236, 200, 0.06) 0%, transparent 72%),
+    linear-gradient(180deg, #06080C 0%, #0C111B 100%);
+  transition: background 650ms var(--ease-desk), filter 650ms var(--ease-desk);
 }
 
-/* the warm pool of lamp light the paper throws onto the desk around it */
+/* the warm pool of lamp light the paper casts onto the desk — strongest along its bottom & side spill */
 body.desk-on .desk-frame::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  left: var(--desk-paper-l);
-  right: var(--desk-paper-r);
-  background: radial-gradient(70% 55% at 50% 38%, rgba(255, 238, 205, 0.10) 0%, rgba(255, 238, 205, 0.03) 45%, transparent 75%);
+  left: calc(var(--desk-paper-l) - 44px);
+  right: calc(var(--desk-paper-r) - 44px);
+  background:
+    radial-gradient(68% 24% at 50% 99%, rgba(255, 224, 172, 0.34) 0%, rgba(255, 212, 152, 0.14) 48%, transparent 82%),
+    radial-gradient(84% 66% at 50% 42%, rgba(255, 236, 198, 0.16) 0%, rgba(255, 226, 178, 0.06) 52%, transparent 80%);
   filter: blur(18px);
-  transform: scale(1.08);
   transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), opacity 650ms var(--ease-desk);
 }
 
-/* 2-3% film grain over the whole desk */
+/* 3% fine desk grain over the whole desk */
 body.desk-on .desk-frame::after {
   content: "";
   position: absolute;
   inset: 0;
-  opacity: 0.035;
+  opacity: 0.055;
   mix-blend-mode: screen;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.92' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .95 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
 }
 
 /* ---------- z3: obsidian-glass wings ---------- */
@@ -99,14 +104,14 @@ body.desk-on .desk-pane {
   overflow: hidden;
   color: var(--pane-ink);
   background: var(--pane-glass);
-  backdrop-filter: blur(20px) saturate(130%);
-  -webkit-backdrop-filter: blur(20px) saturate(130%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
   font-family: var(--sans);
   font-size: 13px;
   -webkit-user-select: none;
   user-select: none;
-  transition: width 420ms var(--ease-desk), opacity 650ms var(--ease-desk), filter 650ms var(--ease-desk);
+  transition: width 420ms var(--ease-desk), opacity 650ms var(--ease-desk), filter 650ms var(--ease-desk), box-shadow 650ms var(--ease-desk);
 }
 
 body.desk-on .desk-left {
@@ -119,20 +124,29 @@ body.desk-on .desk-right {
   width: var(--desk-r);
 }
 
-/* lamp spill: the edge of each wing that faces the paper catches a little warm light */
+/* lamp spill: the inner edge of each wing visibly catches warm light off the paper */
 body.desk-on .desk-pane::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 1px;
+  width: 26px;
   pointer-events: none;
-  background: linear-gradient(180deg, transparent 0%, rgba(255, 240, 214, 0.16) 30%, rgba(255, 240, 214, 0.08) 70%, transparent 100%);
   z-index: 1;
+  transition: opacity 650ms var(--ease-desk);
 }
 
-body.desk-on .desk-left::before { right: 0; }
-body.desk-on .desk-right::before { left: 0; }
+body.desk-on .desk-left::before {
+  right: 0;
+  border-right: 1px solid rgba(255, 238, 206, 0.22);
+  background: linear-gradient(270deg, rgba(255, 232, 192, 0.13) 0%, rgba(255, 232, 192, 0.04) 42%, transparent 100%);
+}
+
+body.desk-on .desk-right::before {
+  left: 0;
+  border-left: 1px solid rgba(255, 238, 206, 0.22);
+  background: linear-gradient(90deg, rgba(255, 232, 192, 0.13) 0%, rgba(255, 232, 192, 0.04) 42%, transparent 100%);
+}
 
 /* context ripple: a receiving wing breathes in the context light once */
 body.desk-on .desk-pane::after {
@@ -173,15 +187,16 @@ body.desk-on .desk-paper {
 body.desk-on .scroller {
   pointer-events: auto;
   top: var(--desk-gap);
-  bottom: var(--desk-gap);
+  bottom: var(--desk-gap-b);
   left: var(--desk-paper-l);
   right: var(--desk-paper-r);
   border-radius: 14px;
   background: #F5F4EF;
   box-shadow:
-    0 30px 80px -20px rgba(0, 0, 0, 0.6),
-    0 8px 22px -10px rgba(0, 0, 0, 0.45),
-    0 0 0 1px rgba(255, 255, 255, 0.05);
+    0 32px 84px -18px rgba(0, 0, 0, 0.68),
+    0 10px 26px -10px rgba(0, 0, 0, 0.50),
+    0 18px 46px -14px rgba(255, 224, 174, 0.18),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
   scrollbar-color: rgba(18, 20, 23, 0.22) transparent;
   transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), box-shadow 420ms var(--ease-desk), filter 650ms var(--ease-desk);
 }
@@ -193,7 +208,7 @@ body.desk-on .desk-paper::after {
   content: "";
   position: absolute;
   top: var(--desk-gap);
-  bottom: var(--desk-gap);
+  bottom: var(--desk-gap-b);
   left: var(--desk-paper-l);
   right: var(--desk-paper-r);
   border-radius: 14px;
@@ -268,7 +283,7 @@ body.desk-on .desk-stage-mount {
   display: block;
   position: fixed;
   top: var(--desk-gap);
-  bottom: var(--desk-gap);
+  bottom: var(--desk-gap-b);
   left: var(--desk-paper-l);
   right: calc(var(--desk-r) + var(--desk-gap));
   z-index: 2;
@@ -327,7 +342,7 @@ body.desk-on.debug-ui .topbar {
 }
 
 body.desk-on .composer-wrap {
-  bottom: calc(var(--desk-gap) + 14px);
+  bottom: calc(var(--desk-gap-b) + 14px);
   left: calc(var(--desk-paper-l) + (100vw - var(--desk-paper-l) - var(--desk-paper-r)) / 2);
   width: min(720px, calc(100vw - var(--desk-paper-l) - var(--desk-paper-r) - 28px));
   transition: left 420ms var(--ease-desk), width 420ms var(--ease-desk);
@@ -343,7 +358,7 @@ body.desk-on .crumbs {
 }
 
 body.desk-on .crumb-title {
-  max-width: 18ch;
+  max-width: 26ch;
 }
 
 body.desk-on .diagram-trigger-label {
@@ -570,7 +585,7 @@ body.desk-on .topbar .dock {
 /* The reference drawer (fallback when no stage pane is mounted) opens over the paper, not over the coach. */
 body.desk-on .slide-picker {
   top: var(--desk-gap);
-  bottom: var(--desk-gap);
+  bottom: var(--desk-gap-b);
   right: calc(var(--desk-r) + var(--desk-gap));
   border-radius: 0 14px 14px 0;
 }
@@ -714,6 +729,221 @@ body.desk-on .drop-hint {
   transform-origin: 0 0;
 }
 
+/* ---------- living paper context: faint Newsreader watermark + Caveat ink starters ---------- */
+.desk-paper-ctx {
+  display: none;
+}
+
+body.desk-on .desk-paper-ctx {
+  display: block;
+  position: absolute;
+  top: 90px;
+  left: clamp(24px, 6.5%, 58px);
+  right: clamp(24px, 14%, 118px);
+  z-index: 2;
+  pointer-events: none;
+  container-type: inline-size;
+  opacity: 1;
+  transition: opacity 320ms var(--ease-desk);
+}
+
+body.desk-on .desk-paper-ctx[data-empty="0"] {
+  opacity: 0;
+}
+
+body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
+  pointer-events: none;
+}
+
+.desk-paper-ctx-stage {
+  position: relative;
+}
+
+.desk-paper-ctx-inner {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 420ms var(--ease-desk), transform 420ms var(--ease-desk);
+}
+
+.desk-paper-ctx-inner.in {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.desk-paper-ctx-inner.out {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+}
+
+.desk-paper-head {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+.desk-paper-eyebrow {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(18, 20, 23, 0.36);
+  margin-bottom: 8px;
+}
+
+.desk-paper-watermark {
+  margin: 0;
+  max-width: 18ch;
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(24px, 4.8cqi, 42px);
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  color: rgba(18, 20, 23, 0.19);
+  user-select: none;
+}
+
+.desk-paper-rule {
+  display: block;
+  width: 56px;
+  height: 1px;
+  margin: 22px 0 26px;
+  background: linear-gradient(90deg, rgba(27, 79, 255, 0.34), rgba(18, 20, 23, 0.08) 70%, transparent);
+}
+
+.desk-paper-starters {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  max-width: 560px;
+}
+
+.desk-starter {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
+  max-width: 100%;
+  padding: 4px 6px 6px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  color: rgba(24, 42, 92, 0.62);
+  transition: color 180ms var(--ease-desk), transform 220ms var(--ease-desk), opacity 180ms var(--ease-desk);
+}
+
+.desk-starter-0 { transform: rotate(-0.45deg); }
+.desk-starter-1 { transform: rotate(0.32deg) translateX(10px); }
+.desk-starter-2 { transform: rotate(-0.22deg) translateX(4px); }
+
+.desk-starter::after {
+  content: "";
+  position: absolute;
+  left: 24px;
+  right: 6px;
+  bottom: 2px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(27, 79, 255, 0.65), rgba(27, 79, 255, 0.14));
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 280ms var(--ease-desk);
+}
+
+.desk-starter:hover,
+.desk-starter:focus-visible {
+  color: #1B4FFF;
+  outline: none;
+}
+
+.desk-starter-0:hover,
+.desk-starter-0:focus-visible { transform: rotate(-0.2deg) translateX(5px); }
+.desk-starter-1:hover,
+.desk-starter-1:focus-visible { transform: rotate(0.1deg) translateX(15px); }
+.desk-starter-2:hover,
+.desk-starter-2:focus-visible { transform: rotate(0deg) translateX(9px); }
+
+.desk-starter:hover::after,
+.desk-starter:focus-visible::after,
+.desk-starter.picked::after {
+  transform: scaleX(1);
+}
+
+.desk-starter.picked {
+  color: #1B4FFF;
+}
+
+.desk-starter-idx {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  color: rgba(18, 20, 23, 0.28);
+  transition: color 180ms var(--ease-desk);
+}
+
+.desk-starter:hover .desk-starter-idx,
+.desk-starter:focus-visible .desk-starter-idx {
+  color: rgba(27, 79, 255, 0.72);
+}
+
+.desk-starter-ink {
+  font-family: var(--hand);
+  font-size: clamp(20px, 3.2cqi, 24px);
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: 0.005em;
+}
+
+.desk-starter-arrow {
+  flex: none;
+  font-family: var(--sans);
+  font-size: 14px;
+  opacity: 0.35;
+  transform: translateX(0);
+  transition: opacity 180ms var(--ease-desk), transform 220ms var(--ease-desk);
+}
+
+.desk-starter:hover .desk-starter-arrow,
+.desk-starter:focus-visible .desk-starter-arrow {
+  opacity: 1;
+  transform: translateX(4px);
+}
+
+@container (max-width: 420px) {
+  .desk-starter-1,
+  .desk-starter-2 {
+    transform: none;
+  }
+
+  .desk-starter-0:hover,
+  .desk-starter-1:hover,
+  .desk-starter-2:hover {
+    transform: translateX(4px);
+  }
+
+  .desk-paper-rule {
+    margin: 14px 0 18px;
+  }
+
+  .desk-paper-starters {
+    gap: 12px;
+  }
+}
+
 /* ---------- focus session: the desk dims, the lamp brightens ---------- */
 body.desk-on .desk-focus-line {
   display: block;
@@ -740,8 +970,8 @@ body.desk-on .desk-focus-line {
 
 .desk-focus-label {
   position: absolute;
-  top: 62px;
-  right: 0;
+  top: 56px;
+  left: 6px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -783,35 +1013,70 @@ body.desk-on.desk-focus .topbar .crumbs {
   pointer-events: none;
 }
 
-body.desk-on .topbar .crumbs {
+body.desk-on .topbar .crumbs,
+body.desk-on .topbar .topbar-right {
   transition: opacity 650ms var(--ease-desk);
 }
 
+body.desk-on.desk-focus .topbar .dock,
+body.desk-on.desk-focus .topbar .topbar-right {
+  opacity: 0.48;
+}
+
+body.desk-on.desk-focus .topbar .dock:hover,
+body.desk-on.desk-focus .topbar .topbar-right:hover {
+  opacity: 1;
+}
+
+/* Focus mode vignettes both wings ~40% darker and drops the room light while the paper lamp intensifies */
 body.desk-on.desk-focus .desk-left {
-  opacity: 0.28;
-  filter: saturate(0.2) brightness(0.8);
+  opacity: 0.26;
+  filter: brightness(0.46) saturate(0.22);
+  box-shadow: inset 0 0 80px rgba(0, 0, 0, 0.80);
 }
 
 body.desk-on.desk-focus .desk-left:hover {
-  opacity: 0.9;
+  opacity: 0.94;
   filter: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+body.desk-on.desk-focus .desk-right {
+  opacity: 0.62;
+  filter: brightness(0.58) saturate(0.75);
+  box-shadow: inset 0 0 96px rgba(0, 0, 0, 0.78);
+}
+
+body.desk-on.desk-focus .desk-right:hover {
+  opacity: 0.98;
+  filter: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
 body.desk-on.desk-focus .desk-frame {
   background:
-    radial-gradient(120% 60% at 50% 118%, rgba(46, 86, 160, 0.10) 0%, transparent 60%),
-    linear-gradient(180deg, #040507 0%, #080A10 100%);
+    radial-gradient(110% 44% at 50% 108%, rgba(36, 72, 150, 0.10) 0%, transparent 58%),
+    linear-gradient(180deg, #020305 0%, #05070B 100%);
 }
 
 body.desk-on.desk-focus .desk-frame::before {
-  background: radial-gradient(70% 55% at 50% 38%, rgba(255, 238, 205, 0.17) 0%, rgba(255, 238, 205, 0.05) 45%, transparent 75%);
+  background:
+    radial-gradient(66% 24% at 50% 99%, rgba(255, 224, 172, 0.40) 0%, rgba(255, 212, 152, 0.16) 46%, transparent 80%),
+    radial-gradient(80% 62% at 50% 40%, rgba(255, 238, 200, 0.22) 0%, rgba(255, 226, 178, 0.07) 50%, transparent 78%);
+}
+
+body.desk-on.desk-focus .scroller {
+  box-shadow:
+    0 44px 110px -12px rgba(0, 0, 0, 0.90),
+    0 22px 58px -12px rgba(255, 224, 174, 0.24),
+    0 0 0 1px rgba(255, 240, 214, 0.12);
 }
 
 body.desk-on.desk-focus .desk-paper::before {
-  opacity: 0.6;
+  opacity: 0.52;
 }
 
-/* ---------- narrow paper: keep the capsules on one line (container queries follow the paper, not the window) ---------- */
+/* ---------- narrow paper: keep capsules sleek (container queries follow paper width, incl. Reader split) ---------- */
 body.desk-on .topbar,
 body.desk-on .composer-wrap {
   container-type: inline-size;
@@ -824,7 +1089,7 @@ body.desk-on .composer-wrap {
   }
 
   .crumbs .crumb-title {
-    max-width: 12ch;
+    max-width: 16ch;
   }
 }
 
@@ -835,7 +1100,7 @@ body.desk-on .composer-wrap {
   }
 
   .crumbs .crumb-title {
-    max-width: 9ch;
+    max-width: 12ch;
   }
 
   .photo-btn-label {
@@ -843,13 +1108,81 @@ body.desk-on .composer-wrap {
   }
 }
 
-@container (max-width: 520px) {
-  .mode-switch button {
-    padding: 0 7px;
+/* Reader split / narrow paper: stack the composer prompt cleanly above its tool row */
+@container (max-width: 560px) {
+  .composer {
+    padding: 8px 10px 7px;
+    border-radius: 15px;
   }
 
+  .composer-row {
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 6px;
+    column-gap: 5px;
+  }
+
+  .composer-row #prompt {
+    order: -1;
+    flex: 1 0 100%;
+    width: 100%;
+    min-height: 34px;
+    padding: 4px 4px 6px;
+    font-size: 13.5px;
+    line-height: 1.4;
+  }
+
+  .composer-row .send-btn {
+    margin-left: auto;
+    width: 32px;
+    height: 32px;
+  }
+
+  .composer-row .photo-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+  }
+
+  .composer-row .icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .composer-row .mode-switch button {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+}
+
+@container (max-width: 520px) {
   .topbar-right .wb-palette-btn {
     display: none !important;
+  }
+}
+
+@container (max-width: 460px) {
+  .crumbs .crumb-title {
+    display: none;
+  }
+
+  .topbar {
+    gap: 5px;
+  }
+
+  .topbar .icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .topbar .diagram-trigger {
+    width: 30px !important;
+  }
+
+  .topbar .input-mode-btn {
+    height: 28px;
+    padding: 0 7px;
   }
 }
 
@@ -867,7 +1200,10 @@ body.desk-on .composer-wrap {
   body.desk-on .desk-gutter,
   body.desk-on .desk-stage-mount,
   body.desk-on .desk-paper::before,
-  body.desk-on .desk-paper::after {
+  body.desk-on .desk-paper::after,
+  body.desk-on .desk-paper-ctx,
+  body.desk-on .desk-paper-ctx-inner,
+  body.desk-on .desk-starter {
     transition: none !important;
   }
 

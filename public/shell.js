@@ -204,6 +204,7 @@ export function startShell({ openPage, leavePage }) {
 
   const show = (name) => {
     for (const [k, el] of Object.entries(views)) el.hidden = k !== name;
+    document.body.classList.toggle("lobby-on", name === "courses");
     window.dispatchEvent(new CustomEvent("lt:view-rendered"));
   };
   const go = (hash) => {
@@ -322,9 +323,115 @@ const paletteTrigger = () => h("button", {
   onclick: () => window.dispatchEvent(new CustomEvent("lt:palette"))
 }, h("span", { class: "cmdk-glyph", "aria-hidden": "true" }, "⌕"), h("span", { class: "cmdk-text" }, S.lt.palette.placeholder), kbd(S.lt.palette.hint));
 
-// ---------- course list ----------
+// ---------- course list (Spatial Desk Lobby with classic fallback) ----------
+
+let lobbyLoader = null;
+function loadLobby() {
+  if (!lobbyLoader) {
+    lobbyLoader = import("./deskLobby.js")
+      .then((m) => (typeof m.renderLobby === "function" ? m.renderLobby : typeof m.default === "function" ? m.default : null))
+      .catch(() => null);
+  }
+  return lobbyLoader;
+}
+
+function lobbyMoreMenu(course, reload) {
+  const host = h("div", {
+    class: "lobby-more-host",
+    onclick: (e) => { e.stopPropagation(); },
+    onpointerdown: (e) => { e.stopPropagation(); }
+  });
+  const renderMenu = () => {
+    const errEl = h("p", { class: "view-error", hidden: true });
+    const menu = moreMenu({
+      confirmText: S.confirmDeleteCourse(course.title),
+      onDelete: async () => {
+        try {
+          await api(`/api/courses/${course.id}`, { method: "DELETE" });
+          reload();
+        } catch (e) {
+          setError(errEl, e);
+        }
+      },
+      onRename: () => {
+        host.replaceChildren(
+          h("div", { class: "lobby-rename-pop" },
+            inlineForm({
+              placeholder: S.coursePlaceholder,
+              value: course.title,
+              submitLabel: S.rename,
+              onCancel: renderMenu,
+              onSubmit: async (title) => {
+                try {
+                  await api(`/api/courses/${course.id}`, { method: "PATCH", body: { title } });
+                  reload();
+                } catch (e) {
+                  setError(errEl, e);
+                }
+              }
+            }),
+            errEl)
+        );
+      }
+    });
+    host.replaceChildren(menu, errEl);
+  };
+  renderMenu();
+  return host;
+}
 
 async function renderCourses(root, go) {
+  const reload = () => renderCourses(root, go);
+  const openSync = () => {
+    openMoodleSyncModal({
+      onSynced: (res) => {
+        const cid = res?.course?.id;
+        if (cid) go(`#/c/${cid}`);
+        else reload();
+      }
+    });
+  };
+  const newCourseForm = (slotEl) => {
+    if (!slotEl) return;
+    const errEl = h("p", { class: "view-error", hidden: true });
+    slotEl.replaceChildren(
+      inlineForm({
+        placeholder: S.coursePlaceholder,
+        submitLabel: S.create,
+        onCancel: () => slotEl.replaceChildren(),
+        onSubmit: async (title) => {
+          try {
+            const created = await api("/api/courses", { method: "POST", body: { title } });
+            go(`#/c/${created.course.id}`);
+          } catch (e) {
+            setError(errEl, e);
+          }
+        }
+      }),
+      errEl
+    );
+  };
+
+  const renderLobby = await loadLobby();
+  if (renderLobby) {
+    try {
+      await renderLobby(root, {
+        go,
+        api,
+        openSync,
+        newCourseForm,
+        personaSwitch,
+        paletteTrigger,
+        moreMenu: (course, rl) => lobbyMoreMenu(course, rl || reload),
+        lastPage: readLastPageMeta(),
+        reload
+      });
+      return;
+    } catch (err) {
+      console.error("[shell] renderLobby failed, falling back", err);
+    }
+  }
+  root.classList.remove("lobby");
   root.replaceChildren(h("p", { class: "view-note" }, "…"));
   let courses;
   let due = new Map();
@@ -340,17 +447,6 @@ async function renderCourses(root, go) {
   const formSlot = h("div", { class: "form-slot" });
   const showError = (e) => {
     setError(errorEl, e);
-  };
-  const reload = () => renderCourses(root, go);
-
-  const openSync = () => {
-    openMoodleSyncModal({
-      onSynced: (res) => {
-        const cid = res?.course?.id;
-        if (cid) go(`#/c/${cid}/study-plan`);
-        else reload();
-      }
-    });
   };
 
   const syncBtn = h("button", {
