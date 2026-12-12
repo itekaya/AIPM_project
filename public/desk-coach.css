@@ -156,7 +156,9 @@
 @keyframes dc-caret { 50% { opacity: 0; } }
 
 /* Cited mini sheets (only after a turn: the one elevated object in the hero) */
-.dc-cited { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.dc-cited { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-top: 10px; transition: opacity .42s var(--dc-ease); }
+.dc-cited.is-stale { opacity: .55; }
+.dc-cited.is-stale:hover { opacity: 1; }
 .dc-cited[hidden] { display: none; }
 .dc-sheet { min-width: 0; animation: dc-deal .42s var(--dc-ease) backwards; }
 .dc-sheet:nth-child(2) { animation-delay: .06s; }

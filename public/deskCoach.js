@@ -473,15 +473,21 @@ export function mountCoach(el, ctx = {}) {
     return b;
   }
   let citedKey = "";
+  function syncCitedFreshness() {
+    const t = st.turn;
+    const stale = Boolean(t && t.topicId && st.topic && t.topicId !== st.topic.id);
+    cited.classList.toggle("is-stale", stale);
+  }
   function renderCited() {
     const t = st.turn;
     const list = t && Array.isArray(t.sources) ? t.sources.slice(0, 3) : [];
     const key = list.map((s) => `${s.documentId}:${s.page}`).join("|") + (t?._at || "");
-    if (key === citedKey) return;
+    if (key === citedKey) { syncCitedFreshness(); return; }
     citedKey = key;
     cited.hidden = !list.length;
     if (!list.length) { cited.replaceChildren(); return; }
     cited.replaceChildren(...list.map((s, i) => sheet({ ...s, label: s.label || `S${i + 1}` })));
+    syncCitedFreshness();
   }
 
   // ---------- memory instrument: built once, morphed on every topic change ----------
@@ -644,11 +650,16 @@ export function mountCoach(el, ctx = {}) {
       // Storage blocked: the timer just won't survive a reload.
     }
   }
+  let emittingFocus = false;
+  function emitFocus(detail) {
+    emittingFocus = true;
+    try { bus.emit("focus", detail); } finally { emittingFocus = false; }
+  }
   function startFocus(item) {
     const minutes = clamp(Number(item.estMinutes) || 25, 5, 90);
     st.focus = { itemId: item.id, title: item.title, minutes, endsAt: Date.now() + minutes * 60000, pausedLeft: null, weekNum: item.weekNum, kind: item.kind };
     saveFocus();
-    bus.emit("focus", { state: "start", task: item.title, minutes, endsAt: st.focus.endsAt, itemId: item.id });
+    emitFocus({ state: "start", task: item.title, minutes, endsAt: st.focus.endsAt, itemId: item.id });
     const sub = trimTitle(splitTitle(item.title).what, 44).replace(/…$/, "");
     speak(`${minutes} minutes on ${sub}. I'll stay quiet unless you ask.`);
     tickFocus(); renderDock(); renderMood();
@@ -659,20 +670,25 @@ export function mountCoach(el, ctx = {}) {
     st.focus = null;
     saveFocus();
     clearInterval(focusTick);
-    bus.emit("focus", { state: "stop", reason, task: f.title, minutes: f.minutes, itemId: f.itemId });
+    emitFocus({ state: "stop", reason, task: f.title, minutes: f.minutes, itemId: f.itemId });
     if (reason === "done") {
       celebrate();
-      speak("Block done. Ticking it off your plan…");
-      api(`/api/courses/${encodeURIComponent(st.courseId)}/study-plan/${encodeURIComponent(f.itemId)}`, { method: "PATCH", body: { completed: true } })
-        .then(() => api(`/api/courses/${encodeURIComponent(st.courseId)}/study-plan`))
-        .then((plan) => {
-          if (!alive) return;
-          st.plan = plan; st.focusPick = 0; renderDock();
-          const nx = focusCandidates()[0];
-          lastLine = "";
-          speak(`Ticked off.${nx ? ` Next up: ${trimTitle(splitTitle(nx.title).what, 54)}.` : " That was the last block for today."}`);
-        })
-        .catch(() => { lastLine = ""; speak("Block done. I couldn't tick it off the plan just now; it's still on your list."); });
+      if (!f.itemId) {
+        lastLine = "";
+        speak("Focus block done. Nice work.");
+      } else {
+        speak("Block done. Ticking it off your plan…");
+        api(`/api/courses/${encodeURIComponent(st.courseId)}/study-plan/${encodeURIComponent(f.itemId)}`, { method: "PATCH", body: { completed: true } })
+          .then(() => api(`/api/courses/${encodeURIComponent(st.courseId)}/study-plan`))
+          .then((plan) => {
+            if (!alive) return;
+            st.plan = plan; st.focusPick = 0; renderDock();
+            const nx = focusCandidates()[0];
+            lastLine = "";
+            speak(`Ticked off.${nx ? ` Next up: ${trimTitle(splitTitle(nx.title).what, 54)}.` : " That was the last block for today."}`);
+          })
+          .catch(() => { lastLine = ""; speak("Block done. I couldn't tick it off the plan just now; it's still on your list."); });
+      }
     } else speak("Stopped. The block stays on your plan for later.");
     renderDock(); renderMood(); paintTimer();
   }
@@ -681,10 +697,10 @@ export function mountCoach(el, ctx = {}) {
     if (!f) return;
     if (f.pausedLeft != null) {
       f.endsAt = Date.now() + f.pausedLeft; f.pausedLeft = null;
-      bus.emit("focus", { state: "start", task: f.title, minutes: f.minutes, endsAt: f.endsAt, itemId: f.itemId, resumed: true });
+      emitFocus({ state: "start", task: f.title, minutes: f.minutes, endsAt: f.endsAt, itemId: f.itemId, resumed: true });
     } else {
       f.pausedLeft = Math.max(0, f.endsAt - Date.now());
-      bus.emit("focus", { state: "stop", reason: "pause", task: f.title, minutes: f.minutes, itemId: f.itemId });
+      emitFocus({ state: "stop", reason: "pause", task: f.title, minutes: f.minutes, itemId: f.itemId });
     }
     saveFocus(); renderDock(); renderMood(); paintTimer();
   }
@@ -866,6 +882,7 @@ export function mountCoach(el, ctx = {}) {
       st.focusPick = 0;
       renderTopic(true);
       renderMemory(true);
+      syncCitedFreshness();
       renderDock();
       renderNudges();
       if (!st.busy && !(st.focus && st.focus.pausedLeft == null)) speak(contextLine());
@@ -898,8 +915,19 @@ export function mountCoach(el, ctx = {}) {
     if (t.stage === "completed") refreshLight();
   }));
   offs.push(bus.on("focus", (f) => {
-    // Another pane stopped the session (e.g. the frame's plaque): mirror it without re-emitting.
-    if (f?.state === "stop" && f.reason === "external" && st.focus) { st.focus = null; saveFocus(); clearInterval(focusTick); renderDock(); renderMood(); paintTimer(); }
+    if (emittingFocus || !f) return;
+    // External focus start/stop (e.g. desk plaque or devtools): mirror cleanly without re-emitting.
+    if (f.state === "start") {
+      const minutes = clamp(Number(f.minutes) || 25, 1, 180);
+      const endsAt = Number(f.endsAt) > Date.now() ? Number(f.endsAt) : Date.now() + minutes * 60000;
+      st.focus = { itemId: f.itemId || null, title: f.task || "Focus session", minutes, endsAt, pausedLeft: null, kind: f.kind || "review" };
+      saveFocus();
+      tickFocus(); renderDock(); renderMood();
+      lastLine = "";
+      speak(`${minutes} minutes on ${trimTitle(splitTitle(st.focus.title).what, 44).replace(/…$/, "")}. I'll stay quiet unless you ask.`);
+    } else if (f.state === "stop" && st.focus) {
+      st.focus = null; saveFocus(); clearInterval(focusTick); renderDock(); renderMood(); paintTimer();
+    }
   }));
 
   function turnLine(t) {
@@ -937,7 +965,7 @@ export function mountCoach(el, ctx = {}) {
       if (saved && (saved.pausedLeft != null || saved.endsAt > Date.now())) {
         st.focus = saved;
         tickFocus();
-        if (saved.pausedLeft == null) bus.emit("focus", { state: "start", task: saved.title, minutes: saved.minutes, endsAt: saved.endsAt, itemId: saved.itemId, resumed: true });
+        if (saved.pausedLeft == null) emitFocus({ state: "start", task: saved.title, minutes: saved.minutes, endsAt: saved.endsAt, itemId: saved.itemId, resumed: true });
       } else if (saved) sessionStorage.removeItem(FOCUS_KEY());
     } catch {
       // ignore
@@ -974,7 +1002,7 @@ export function mountCoach(el, ctx = {}) {
     if (!alive) return;
     alive = false;
     if (el.__dcDestroy === destroy) delete el.__dcDestroy;
-    if (st.focus && st.focus.pausedLeft == null) bus.emit("focus", { state: "stop", reason: "unmount", task: st.focus.title, minutes: st.focus.minutes, itemId: st.focus.itemId });
+    if (st.focus && st.focus.pausedLeft == null) emitFocus({ state: "stop", reason: "unmount", task: st.focus.title, minutes: st.focus.minutes, itemId: st.focus.itemId });
     for (const off of offs) { try { off(); } catch { /* ignore */ } }
     for (const id of timers) clearTimeout(id);
     clearInterval(speakTimer); clearInterval(focusTick);
