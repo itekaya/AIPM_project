@@ -20,7 +20,7 @@ One module per prompt in this folder (`prompts/<id>.js`, default export). See `p
 | exam_solve | 1 | reasoning | exam_verify | lib/exams/verify.js |
 | exam_judge | 1 | fast | exam_verify | lib/exams/verify.js |
 | exam_repair | 1 | reasoning | exam_generate | lib/exams/generate.js |
-| tutor | 3 | tutor | tutor | tutor.js runTurn (v3: Socratic MAX_HINTS=3 ladder, post-Hint-#3 analogous + solo check, diagram kill-switch, grounding & abstention) |
+| tutor | 6 | tutor | tutor | tutor.js runTurn (v3: Socratic MAX_HINTS=3 ladder, post-Hint-#3 analogous + solo check, diagram kill-switch, grounding & abstention; v4: French lock + jailbreak stage fix; v5: canvas visual marks; v6: noteIds only in reply.annotations, never in reply.text) |
 | tutor_query | 1 | fast | query | lib/grounding.js |
 | doc_classify | 1 | fast | classify | lib/ingest/extract.js (classify stage) |
 | slide_extract | 1 | vision_bulk | ingest | lib/ingest/extract.js (pages with figures; shares prompts/slideExtractShared.js) |

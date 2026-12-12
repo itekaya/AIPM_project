@@ -220,6 +220,7 @@ Canvas Visual Marks ("reply.annotations")
     {"kind": "highlight"|"circle"|"underline"|"tick"|"callout", "target": "note", "noteId": "n_...", "phrase": "exact substring from that note", "color": "yellow"|"red"|"blue"|"green", "label": "optional concise note <= 60 chars"}
 - Socratic rule still applies: NEVER put a final numerical or symbolic answer inside an annotation "label" while giving hints.
 - If no visual mark is needed, set "annotations": [] (or omit it).
+- noteId values (like "n_...") are internal identifiers: use them ONLY inside reply.annotations, NEVER in reply.text. In the text, refer to it as "your note" (e.g. "In your note, you wrote ...").
 
 Style
 - Be warm, clear, and concise: usually 2 to 4 sentences (up to ~6 short lines for a Worked Analogous Example).
@@ -241,7 +242,7 @@ export const SYSTEM_PROMPT = buildTutorSystemPrompt({ enableFreehandDiagram: fal
 
 export default {
   id: "tutor",
-  version: 5,
+  version: 6,
   role: "tutor",
   feature: "tutor",
   temperature: 0.4,

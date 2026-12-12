@@ -569,3 +569,21 @@ test("createGradeHandler respects explicit French exam language override", async
     t.close();
   }
 });
+
+test("sanitizeNoteIds replaces internal canvas note ids with 'your note' and collapses duplicates", async () => {
+  const { sanitizeNoteIds } = await import("../tutor.js");
+  assert.equal(sanitizeNoteIds("Looking at your note n_mxkiqtnd_1kjt6, you wrote:"), "Looking at your note, you wrote:");
+  assert.equal(sanitizeNoteIds("In n_abcd1234 you wrote x^2."), "In your note you wrote x^2.");
+  assert.equal(sanitizeNoteIds("See note N_MXKIQTND_1KJT6 again"), "See your note again");
+  assert.equal(sanitizeNoteIds("Compare n_aaaa1 and n_bbbb2."), "Compare your note and your note.");
+  assert.equal(sanitizeNoteIds("Your note your note your note"), "your note");
+  assert.equal(sanitizeNoteIds("Let a_n and n_1 converge."), "Let a_n and n_1 converge.");
+  assert.equal(sanitizeNoteIds(""), "");
+  const r = validateTutorReply(
+    { student_ink_reading: "", hint_level: 1, turn_stage: "hint_1", reply: { text: "Looking at your note n_mxkiqtnd_1kjt6, what is f'(x)?", diagram: null, sources: [] } },
+    { text: "help" }
+  );
+  assert.equal(r.ok, true);
+  assert.equal(r.value.reply.text, "Looking at your note, what is f'(x)?");
+  assert.match(SYSTEM_PROMPT, /NEVER in reply\.text/);
+});

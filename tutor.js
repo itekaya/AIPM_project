@@ -515,6 +515,17 @@ export function sanitizeAnnotations(raw, { allowedNoteIds = null, allowImageInde
   return out;
 }
 
+// Internal canvas note ids (e.g. "n_mxkiqtnd_1kjt6") must never be shown to the student:
+// replace them with "your note" and collapse duplicates such as "your note your note".
+const NOTE_ID_RE = /\bn_[a-z0-9_]{4,}\b/gi;
+export function sanitizeNoteIds(text) {
+  if (typeof text !== "string" || !text) return text;
+  return text
+    .replace(NOTE_ID_RE, "your note")
+    .replace(/\b(?:(?:the|your|this|that)\s+)?note\s+your note\b/gi, "your note")
+    .replace(/\byour note(?:\s+your note)+\b/gi, "your note");
+}
+
 // Validates a parsed reply. Returns { ok: true, value } or { ok: false, errors }.
 export function validateTutorReply(obj, input = null) {
   const errors = [];
@@ -544,7 +555,7 @@ export function validateTutorReply(obj, input = null) {
   // A bare string is accepted as the reply text.
   const reply = typeof obj.reply === "string" ? { text: obj.reply } : obj.reply;
   const rawText = typeof reply?.text === "string" ? reply.text : "";
-  let cleanText = allowFreehand ? rawText.trim() : stripDiagramMarkers(rawText);
+  let cleanText = sanitizeNoteIds(allowFreehand ? rawText.trim() : stripDiagramMarkers(rawText));
   if (!reply || typeof reply !== "object" || !cleanText) {
     errors.push("reply.text must be a non-empty string");
   }
