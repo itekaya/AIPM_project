@@ -1660,17 +1660,27 @@ function buildCalloutPillOps(ctx, r, text, pal, anchorBox, { placement = "auto",
   const pillH = Math.max(26, Math.ceil(tb.h + padY * 2));
 
   const placeAbove = placement === "above" || (placement === "auto" && anchorBox.w > 260);
+  const placeBelow = placement === "below";
   let px;
   let py;
   let arrowOps = [];
 
   if (placeAbove) {
-    px = anchorBox.x + Math.max(0, (anchorBox.w - pillW) * 0.5);
+    px = anchorBox.x + Math.max(-24, (anchorBox.w - pillW) * 0.5);
     py = anchorBox.y - pillH - (withArrow ? 18 : 8);
     if (withArrow) {
-      const from = [px + Math.min(pillW - 14, Math.max(14, pillW * 0.35)), py + pillH + 1];
-      const targetX = Math.max(anchorBox.x + 12, Math.min(anchorBox.x + anchorBox.w - 12, from[0] + 8));
+      const from = [px + Math.min(pillW - 14, Math.max(14, pillW * 0.45)), py + pillH + 1];
+      const targetX = Math.max(anchorBox.x + 10, Math.min(anchorBox.x + anchorBox.w - 10, from[0] + 4));
       const to = [targetX, anchorBox.y - 3];
+      arrowOps = buildCurvedArrowOps(r, from, to, pal.pen, 1.85);
+    }
+  } else if (placeBelow) {
+    px = anchorBox.x + Math.max(-24, (anchorBox.w - pillW) * 0.5);
+    py = anchorBox.y + anchorBox.h + (withArrow ? 18 : 8);
+    if (withArrow) {
+      const from = [px + Math.min(pillW - 14, Math.max(14, pillW * 0.45)), py - 1];
+      const targetX = Math.max(anchorBox.x + 10, Math.min(anchorBox.x + anchorBox.w - 10, from[0] + 4));
+      const to = [targetX, anchorBox.y + anchorBox.h + 3];
       arrowOps = buildCurvedArrowOps(r, from, to, pal.pen, 1.85);
     }
   } else {
@@ -1755,7 +1765,7 @@ export function buildAnnotation(ctx, { type, box, text = "", color, seed = 1, st
     ];
     if (labelText) {
       ops.push(...buildCalloutPillOps(ctx, r, labelText, pal, anchor, {
-        placement: bw > 220 ? "above" : "right"
+        placement: "above"
       }));
     }
     return finalizeAnnotationOps(ctx, ops, anchor);
