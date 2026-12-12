@@ -46,7 +46,7 @@ function ensureBaseStyles() {
 }
 :where(.webcam-title) {
   margin: 0;
-  font-family: "Fraunces", Georgia, serif;
+  font-family: "Newsreader", Georgia, serif;
   font-size: 19px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -120,8 +120,8 @@ function ensureBaseStyles() {
   background: rgba(24, 24, 27, 0.72);
   backdrop-filter: blur(6px);
   color: #fcfbf8;
-  font-family: "Caveat", cursive;
-  font-size: 18px;
+  font-family: "Instrument Sans", system-ui, sans-serif;
+  font-size: 12.5px;
   line-height: 1.25;
   text-align: center;
   white-space: nowrap;
@@ -205,14 +205,14 @@ function ensureBaseStyles() {
 }
 :where(.webcam-snap),
 :where(.webcam-fallback-primary) {
-  background: #e60000;
+  background: #141413;
   border-color: transparent;
   color: #ffffff;
   font-weight: 600;
 }
 :where(.webcam-snap:hover:not(:disabled)),
 :where(.webcam-fallback-primary:hover:not(:disabled)) {
-  background: #c80000;
+  background: #2b2b29;
 }
 :where(.webcam-snap:disabled),
 :where(.webcam-flip:disabled) {

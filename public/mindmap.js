@@ -7,7 +7,8 @@ import { explainError } from "./errors.js";
 import { latexToPlain } from "./latex.js";
 
 const NS = "http://www.w3.org/2000/svg";
-const COLORS = { none: "#9aa0ab", low: "#dc3c42", mid: "#e0a100", high: "#22a06b" };
+// Muted mastery inks shared with the rest of the design system (sage / ochre / vermilion / stone).
+const COLORS = { none: "#a8a59e", low: "#c82323", mid: "#b36b12", high: "#2a7b5b" };
 const masteryLevel = (score) => (score === undefined ? "none" : score < 0.4 ? "low" : score < 0.7 ? "mid" : "high");
 const MASTERY_WORDS = { none: "not practised yet", low: "weak", mid: "getting there", high: "solid" };
 
@@ -202,8 +203,8 @@ export function renderMindMap(opts) {
 
   // ---- SVG
   const defs = s("defs", {},
-    s("marker", { id: "mm-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, s("path", { d: "M0 0L10 5L0 10z", fill: "#7b8190" })),
-    s("marker", { id: "mm-arrow-hi", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, s("path", { d: "M0 0L10 5L0 10z", fill: "#3451d1" })));
+    s("marker", { id: "mm-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" }, s("path", { d: "M0 1L10 5L0 9z", fill: "#8c8a84" })),
+    s("marker", { id: "mm-arrow-hi", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" }, s("path", { d: "M0 1L10 5L0 9z", fill: "#2546a6" })));
   const edgeLayer = s("g", {});
   const nodeLayer = s("g", {});
   const view = s("g", {}, edgeLayer, nodeLayer);
@@ -247,7 +248,7 @@ export function renderMindMap(opts) {
     } else {
       const t = n.topic;
       const level = masteryLevel(mastery.get(t.id));
-      g.append(s("circle", { r: n.r, class: "mm-bubble", fill: COLORS[level], "fill-opacity": 0.2, stroke: COLORS[level] }));
+      g.append(s("circle", { r: n.r, class: "mm-bubble", fill: COLORS[level], "fill-opacity": 0.09, stroke: COLORS[level] }));
       if (n.r >= 22) g.append(s("text", { class: "mm-pct", stroke: "none", "text-anchor": "middle", y: 4 }, pct(t.weight || 0)));
       wrap(t.name).forEach((line, i) => g.append(s("text", { class: "mm-label", "text-anchor": "middle", y: n.r + 14 + i * 13 }, line)));
       const m = mastery.get(t.id);
@@ -295,14 +296,14 @@ export function renderMindMap(opts) {
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const n of nodes) {
-      minX = Math.min(minX, n.x - n.r - 36);
-      maxX = Math.max(maxX, n.x + n.r + 36);
-      minY = Math.min(minY, n.y - n.r - 32);
-      maxY = Math.max(maxY, n.y + n.r + 60);
+      minX = Math.min(minX, n.x - n.r - 44);
+      maxX = Math.max(maxX, n.x + n.r + 44);
+      minY = Math.min(minY, n.y - n.r - 48);
+      maxY = Math.max(maxY, n.y + n.r + 74);
     }
-    const padTop = 58;
-    const padBottom = 26;
-    const padSide = 26;
+    const padTop = 64;
+    const padBottom = 42;
+    const padSide = 38;
     const availW = Math.max(120, w - padSide * 2);
     const availH = Math.max(120, hgt - padTop - padBottom);
     k = Math.min(availW / (maxX - minX), availH / (maxY - minY), 1.25);
@@ -391,7 +392,7 @@ export function renderMindMap(opts) {
     const dot = (c) => h("i", { class: "mm-dot", style: `background:${c}` });
     return h("ul", { class: "mm-legend" },
       row(h("i", { class: "mm-dot size" }), "Bubble size and the % inside: how much the topic matters for the course. It is its share of the exam questions, exercises and slides, and all shares add up to 100%."),
-      row(h("span", { class: "mm-dots" }, dot(COLORS.high), dot(COLORS.mid), dot(COLORS.low), dot(COLORS.none)), "Colour: your mastery. Green solid, yellow getting there, red weak, grey not practised yet. It fills in as you take quizzes, explain topics and review cards."),
+      row(h("span", { class: "mm-dots" }, dot(COLORS.high), dot(COLORS.mid), dot(COLORS.low), dot(COLORS.none)), "Colour: your mastery. Green solid, ochre getting there, red weak, grey not practised yet. It fills in as you take quizzes, explain topics and review cards."),
       row(h("i", { class: "mm-arrow-sample" }, "→"), "Arrow A → B: learn A before B."),
       row(h("i", { class: "mm-dash-sample" }), "Dashed line from the course: a topic you can start with."));
   }
@@ -479,6 +480,7 @@ export function renderMindMap(opts) {
   }
 
   function drawSide() {
+    side.scrollTop = 0;
     if (selected && selected !== "_root") detail(selected);
     else overview();
   }

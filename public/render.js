@@ -4,27 +4,27 @@ import { compileFormula } from "./mathexpr.js";
 import { latexToPlain } from "./latex.js";
 
 export const COLORS = {
-  paper: "#fcfbf8",
-  dot: "rgba(38, 38, 38, 0.11)",
-  ink: "#262626",
-  tutor: "#2d48b8",
-  tutorSoft: "rgba(45, 72, 184, 0.62)",
-  fillTeal: "rgba(45, 72, 184, 0.14)",
-  fillRed: "rgba(230, 0, 0, 0.14)",
-  lasso: "rgba(45, 72, 184, 0.9)",
-  hint: "rgba(38, 38, 38, 0.42)",
-  hintStrong: "rgba(38, 38, 38, 0.78)",
-  note: "#f3f1eb",
-  noteText: "#262626",
+  paper: "#faf9f6",
+  dot: "rgba(20, 20, 19, 0.10)",
+  ink: "#141413",
+  tutor: "#2546a6",
+  tutorSoft: "rgba(37, 70, 166, 0.62)",
+  fillTeal: "rgba(37, 70, 166, 0.13)",
+  fillRed: "rgba(200, 35, 35, 0.13)",
+  lasso: "rgba(37, 70, 166, 0.9)",
+  hint: "rgba(20, 20, 19, 0.40)",
+  hintStrong: "rgba(20, 20, 19, 0.76)",
+  note: "#f1efea",
+  noteText: "#141413",
   classmate: "#5b4bb7",  // Explain-mode replies: a different ink so they do not look like the tutor
-  green: "#168a57",      // "Check my work" marks: verified step
-  red: "#e60000",        // wrong step / EPFL red
-  orange: "#d97706"      // unsure
+  green: "#2a7b5b",      // "Check my work" marks: verified step
+  red: "#c82323",        // wrong step (Swiss vermilion)
+  orange: "#b36b12"      // unsure
 };
 
 export const FONTS = {
   hand: '"Caveat", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive',
-  ui: '"Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+  ui: '"Instrument Sans", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
 };
 
 export const GRID = 26;
@@ -58,7 +58,7 @@ export const TEXT = {
 export const DIAGRAM = { maxW: 600, maxH: 440, maxScale: 3, minBeside: 220 };
 
 // Pen colors the tutor may use in diagrams; blue is its default ink.
-const PENS = { blue: "#2d48b8", red: "#e60000", green: "#168a57", orange: "#d97706", black: "#262626" };
+const PENS = { blue: "#2546a6", red: "#c82323", green: "#2a7b5b", orange: "#b36b12", black: "#141413" };
 const FILLS = {
   teal: "rgba(52, 81, 209, 0.14)", blue: "rgba(52, 81, 209, 0.14)", red: "rgba(229, 72, 77, 0.18)",
   green: "rgba(31, 138, 76, 0.16)", yellow: "rgba(240, 190, 30, 0.28)", orange: "rgba(224, 123, 0, 0.18)"
@@ -1361,10 +1361,10 @@ export function buildAnnotation(ctx, { type, box, text = "", color, seed = 1 }) 
       w: hlW,
       h: hlH,
       r: 8,
-      color: "rgba(230, 0, 0, 0.11)",
-      glow: "rgba(230, 0, 0, 0.28)",
-      border: "rgba(230, 0, 0, 0.34)",
-      barColor: "#e60000"
+      color: "rgba(200, 35, 35, 0.08)",
+      glow: "rgba(200, 35, 35, 0.20)",
+      border: "rgba(200, 35, 35, 0.30)",
+      barColor: "#c82323"
     };
     const ulY = hlH + 2;
     const underlinePathOp = pen(wobbleLine(r, 4, ulY, hlW - 4, ulY, 2.8, 3), c, 2.8);

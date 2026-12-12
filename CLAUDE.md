@@ -36,7 +36,7 @@ Current state (all roadmap phases built): a local single-user app (runs on the d
 ## 2. Tech stack
 
 - **Backend:** Node.js >= 20, ES modules (`"type": "module"`), Express 4 (the only dependency). No build step.
-- **Frontend:** vanilla JavaScript ES modules + HTML5 Canvas 2D, no framework, no bundler. Served statically from `public/`. Fonts (Caveat, Inter) from Google Fonts with local fallback.
+- **Frontend:** vanilla JavaScript ES modules + HTML5 Canvas 2D, no framework, no bundler. Served statically from `public/`. Swiss-editorial visual system: warm archival paper (`#F7F6F2`), deep ink (`#141413`), surgical vermilion (`#C82323`), and Google Fonts (`Instrument Sans`, `Newsreader`, `JetBrains Mono`, plus `Caveat` exclusively for tutor canvas handwriting) with local fallback.
 - **LLM access:** OpenAI-compatible `chat/completions` HTTP APIs (OpenRouter, Groq), called with `fetch` from the server. Models must accept images. Models/endpoints are set in `config.js`, per **role** (see 4.3).
 - **Tests:** Node's built-in test runner (`npm test`), no network or real keys needed.
 - **Storage:** `better-sqlite3` (synchronous embedded SQL, prebuilt binaries for Node 20; `node:sqlite` needs Node 22). Uploaded files in `data/files` are content-addressed.

@@ -22,14 +22,14 @@ function h(tag, attrs = {}, ...children) {
 export function renderWelcome(onCreate, onSyncMoodle = null) {
   return h("section", { class: "welcome" },
     h("div", { class: "welcome-hero" },
-      profHooSvg(56),
+      profHooSvg(44),
       h("div", { class: "welcome-hero-copy" },
         h("h2", {}, S.onboarding.welcomeTitle(S.appName)),
-        h("p", { class: "welcome-coach-line" }, "“Let's turn your EPFL Moodle weeks into a calm, exam-ready plan.”"),
+        h("p", { class: "welcome-coach-line" }, "Turn your EPFL Moodle weeks into a calm, exam-ready plan."),
         h("p", { class: "welcome-pitch" }, S.onboarding.pitch))),
     h("ol", { class: "welcome-steps" }, S.onboarding.steps.map((s) => h("li", {}, s))),
     h("div", { class: "welcome-actions" },
-      onSyncMoodle ? h("button", { type: "button", class: "btn primary", onclick: onSyncMoodle }, "⚡ ", S.onboarding.syncFirst) : null,
+      onSyncMoodle ? h("button", { type: "button", class: "btn primary", onclick: onSyncMoodle }, S.onboarding.syncFirst) : null,
       h("button", { type: "button", class: onSyncMoodle ? "btn" : "btn primary", onclick: onCreate }, S.onboarding.createFirst),
       h("a", { class: "btn ghost", href: "/moodle-demo.html" }, S.openMoodleDemo)));
 }

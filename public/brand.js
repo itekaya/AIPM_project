@@ -27,32 +27,19 @@ export function defaultExamDateIso(daysAhead = 28) {
   return `${y}-${m}-${day}`;
 }
 
-// Minimal Swiss-editorial inline SVG markup for Prof Hoo.
+// Prof Hoo emblem: a geometric, monochrome owl mark built on a 48-unit grid.
+// A rounded ink tile with two ear notches, two concentric-circle eyes and a single
+// vermilion beak — the only colour in the identity.
 // Explicit inline width/height and shape fill/stroke attributes guard against the global `svg` rule in styles.css.
 export function profHooMarkup(size = 32) {
   const s = Math.max(12, Math.round(Number(size) || 32));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 48 48" class="prof-hoo-svg" style="width:${s}px;height:${s}px;display:block;flex:none;" aria-hidden="true" focusable="false">` +
-    `<path d="M12.5 16.5 L10.2 9.2 L17.6 12.6 C19.6 11.8 21.8 11.4 24 11.4 C26.2 11.4 28.4 11.8 30.4 12.6 L37.8 9.2 L35.5 16.5 C38.1 19.6 39.5 23.8 39.5 28.4 C39.5 37.8 33.2 44.2 24 44.2 C14.8 44.2 8.5 37.8 8.5 28.4 C8.5 23.8 9.9 19.6 12.5 16.5 Z" fill="#262626" stroke="none"/>` +
-    `<path d="M24 3.2 L35.8 7.5 L24 11.4 L12.2 7.5 Z" fill="#262626" stroke="#FCFBF8" stroke-width="0.9" stroke-linejoin="round"/>` +
-    `<path d="M33.2 8.6 C36.2 9.6 37.4 11.6 37.4 14.5" fill="none" stroke="#E60000" stroke-width="1.6" stroke-linecap="round"/>` +
-    `<circle cx="37.4" cy="15.4" r="1.4" fill="#E60000" stroke="none"/>` +
-    `<circle cx="18.2" cy="22.8" r="7.4" fill="#FCFBF8" stroke="none"/>` +
-    `<circle cx="29.8" cy="22.8" r="7.4" fill="#FCFBF8" stroke="none"/>` +
-    `<path d="M16 27.6 Q24 32.5 32 27.6 L30 22 L18 22 Z" fill="#FCFBF8" stroke="none"/>` +
-    `<path d="M15.4 35.8 C17.6 32.2 20.6 31 24 31 C27.4 31 30.4 32.2 32.6 35.8 C30.8 40.6 27.7 42.6 24 42.6 C20.3 42.6 17.2 40.6 15.4 35.8 Z" fill="#FCFBF8" stroke="none"/>` +
-    `<circle cx="18.2" cy="22.8" r="5.3" fill="#FFFFFF" stroke="#262626" stroke-width="2"/>` +
-    `<circle cx="29.8" cy="22.8" r="5.3" fill="#FFFFFF" stroke="#262626" stroke-width="2"/>` +
-    `<path d="M23.4 22.4 Q24 21.5 24.6 22.4" fill="none" stroke="#262626" stroke-width="2" stroke-linecap="round"/>` +
-    `<circle cx="18.5" cy="22.9" r="2.1" fill="#262626" stroke="none"/>` +
-    `<circle cx="19.3" cy="22.0" r="0.8" fill="#FFFFFF" stroke="none"/>` +
-    `<circle cx="29.5" cy="22.9" r="2.1" fill="#262626" stroke="none"/>` +
-    `<circle cx="30.3" cy="22.0" r="0.8" fill="#FFFFFF" stroke="none"/>` +
-    `<path d="M21.9 26.5 L24 30.4 L26.1 26.5 Q24 25.6 21.9 26.5 Z" fill="#D97706" stroke="none"/>` +
-    `<path d="M19.1 33.4 L24 35.7 L19.1 38.0 Z" fill="#E60000" stroke="none"/>` +
-    `<path d="M28.9 33.4 L24 35.7 L28.9 38.0 Z" fill="#E60000" stroke="none"/>` +
-    `<circle cx="24" cy="35.7" r="1.45" fill="#B80000" stroke="none"/>` +
-    `<ellipse cx="19.6" cy="44.2" rx="2.4" ry="1.2" fill="#D97706" stroke="none"/>` +
-    `<ellipse cx="28.4" cy="44.2" rx="2.4" ry="1.2" fill="#D97706" stroke="none"/>` +
+    `<path d="M6 8.5 L16.5 15 H31.5 L42 8.5 V36 A8 8 0 0 1 34 44 H14 A8 8 0 0 1 6 36 Z" fill="#141413" stroke="none"/>` +
+    `<circle cx="17.25" cy="27" r="7.25" fill="#FAF9F6" stroke="none"/>` +
+    `<circle cx="30.75" cy="27" r="7.25" fill="#FAF9F6" stroke="none"/>` +
+    `<circle cx="17.25" cy="27" r="3" fill="#141413" stroke="none"/>` +
+    `<circle cx="30.75" cy="27" r="3" fill="#141413" stroke="none"/>` +
+    `<path d="M21.6 35.2 H26.4 L24 39.2 Z" fill="#C82323" stroke="none"/>` +
     `</svg>`;
 }
 
@@ -65,13 +52,14 @@ export function profHooSvg(size = 32) {
   return badge;
 }
 
-// Brand lockup: Prof Hoo badge + Fraunces wordmark + optional Caveat subtitle.
+// Brand lockup: Prof Hoo emblem + two-weight sans wordmark ("Leman" regular, "Think" bold)
+// + optional mono subtitle. The wordmark's text content stays exactly "LemanThink".
 export function createBrandLockup({ compact = false, subtitle = "with Prof Hoo" } = {}) {
   return h(
     "div",
     { class: compact ? "brand-lockup compact" : "brand-lockup" },
-    profHooSvg(compact ? 28 : 38),
-    h("span", { class: "brand-wordmark" }, "LemanThink"),
+    profHooSvg(compact ? 22 : 26),
+    h("span", { class: "brand-wordmark" }, "Leman", h("b", {}, "Think")),
     subtitle ? h("span", { class: "brand-sub" }, subtitle) : null
   );
 }
@@ -391,7 +379,7 @@ export function openMoodleSyncModal({ onSynced, defaultExamDate } = {}) {
     h(
       "header",
       { class: "moodle-modal-head" },
-      profHooSvg(44),
+      profHooSvg(36),
       h(
         "div",
         { class: "moodle-modal-head-text" },

@@ -102,7 +102,10 @@ export function renderMaterials(courseId) {
       }
     } }, S.retry);
     const busy = d.status === "queued" || d.status === "processing";
+    // Typographic "paper" badge with the file extension (PDF, PPTX, PNG …).
+    const ext = (String(d.filename || "").match(/\.([a-z0-9]{2,5})$/i)?.[1] || "doc").toUpperCase();
     return h("li", { class: `doc-row ${d.status}` },
+      h("span", { class: "doc-badge", "aria-hidden": "true" }, ext),
       h("div", { class: "doc-main" },
         h("span", { class: "doc-name", title: d.filename }, d.title || d.filename),
         h("span", { class: "doc-status" }, statusText(d)),

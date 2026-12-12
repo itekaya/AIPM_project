@@ -174,7 +174,7 @@ function ensureBaseStyles() {
 }
 :where(.diagram-title) {
   margin: 0;
-  font-family: "Fraunces", Georgia, serif;
+  font-family: "Newsreader", Georgia, serif;
   font-size: 16px;
   font-weight: 600;
   color: #262626;
@@ -231,7 +231,7 @@ function ensureBaseStyles() {
 }
 :where(.diagram-tab[aria-selected="true"]) {
   background: #ffffff;
-  color: #e60000;
+  color: #141413;
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(15, 15, 30, 0.1);
 }
@@ -274,8 +274,8 @@ function ensureBaseStyles() {
   user-select: text;
 }
 :where(.diagram-input:focus) {
-  border-color: #e60000;
-  box-shadow: 0 0 0 3px rgba(230, 0, 0, 0.12);
+  border-color: rgba(20, 20, 19, 0.24);
+  box-shadow: 0 0 0 3px rgba(37, 70, 166, 0.1);
 }
 :where(.diagram-error) {
   margin: 0;
@@ -294,14 +294,14 @@ function ensureBaseStyles() {
   width: 100%;
   min-height: 38px;
   border-radius: 10px;
-  background: #e60000;
+  background: #141413;
   border-color: transparent;
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 600;
 }
 :where(.diagram-submit:hover:not(:disabled)) {
-  background: #c80000;
+  background: #2b2b29;
 }
 :where(.diagram-submit:disabled) {
   opacity: 0.65;

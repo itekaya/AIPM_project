@@ -175,6 +175,7 @@ async function start() {
     const buttons = h("div", { class: "rate-row", hidden: true });
     const paintButtons = () => {
       buttons.replaceChildren(...RATINGS.map(([r, key]) => h("button", { type: "button", class: `btn rate r${r}`, "data-rating": r, onclick: () => rate(card, r, typed ? { answer: typed } : {}) },
+        h("span", { class: "rate-key", "aria-hidden": "true" }, String(r)),
         h("span", {}, S[key]), h("small", {}, outcomes ? formatInterval(outcomes[r - 1].intervalMs) : ""))));
     };
     paintButtons();
@@ -276,4 +277,5 @@ async function start() {
 }
 
 document.addEventListener("keydown", (e) => window.__reviewKey?.(e));
+window.addEventListener("hashchange", () => location.reload());
 start();

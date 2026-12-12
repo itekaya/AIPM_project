@@ -249,7 +249,7 @@ async function renderCourses(root, go) {
     type: "button",
     class: "btn primary moodle-sync-cta",
     onclick: openSync
-  }, "⚡ ", S.syncMoodle);
+  }, S.syncMoodle);
 
   const newBtn = h("button", {
     type: "button",
@@ -271,14 +271,20 @@ async function renderCourses(root, go) {
         })
       );
     }
-  }, "+ ", S.newCourse);
+  }, S.newCourse);
 
   const list = h("ul", { class: "cards" });
-  for (const c of courses) {
+  courses.forEach((c, i) => {
     const card = h("li", { class: "card" });
+    const dueCount = due.get(c.id);
+    // Editorial index row: number · title + counts · activity column.
     const body = h("a", { class: "card-body", href: `#/c/${c.id}` },
+      h("span", { class: "card-index", "aria-hidden": "true" }, String(i + 1).padStart(2, "0")),
       h("span", { class: "card-title" }, c.title),
-      h("span", { class: "card-sub" }, S.counts(c.notebookCount, c.pageCount), " · ", S.updated(ago(c.updatedAt)), due.get(c.id) ? ` · ${S.toReviewToday(due.get(c.id))}` : ""));
+      h("span", { class: "card-meta" },
+        dueCount ? h("span", { class: "card-due" }, S.toReviewToday(dueCount)) : null,
+        h("span", {}, S.updated(ago(c.updatedAt)))),
+      h("span", { class: "card-sub" }, S.counts(c.notebookCount, c.pageCount)));
     const menu = moreMenu({
       confirmText: S.confirmDeleteCourse(c.title),
       onDelete: async () => {
@@ -310,26 +316,42 @@ async function renderCourses(root, go) {
     });
     card.append(body, menu);
     list.append(card);
-  }
+  });
 
   const heroStrip = courses.length
     ? h("div", { class: "home-moodle-banner" },
       h("div", { class: "home-moodle-copy" },
-        h("strong", {}, "Demo Day Quick Start · EPFL Moodle Sync"),
-        h("span", {}, "Import a 6-week EPFL Analysis I & Physics I syllabus and auto-build an exam readiness plan.")),
+        h("strong", {}, "Quick start · EPFL Moodle sync"),
+        h("span", {}, "Import a 6-week EPFL Analysis I & Physics I syllabus and build an exam-readiness plan from it.")),
       h("div", { class: "home-moodle-actions" },
-        h("button", { type: "button", class: "btn small primary", onclick: openSync }, "1-Click Sync"),
-        h("a", { class: "btn small", href: "/moodle-demo.html" }, S.openMoodleDemo)))
+        h("a", { class: "btn small ghost", href: "/moodle-demo.html" }, S.openMoodleDemo),
+        h("button", { type: "button", class: "btn small", onclick: openSync }, "Sync demo course")))
+    : null;
+
+  const today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const masthead = courses.length
+    ? h("section", { class: "home-masthead" },
+      h("p", { class: "home-eyebrow" }, `EPFL · Study workspace · ${today}`),
+      h("h1", { class: "home-title" }, "Your courses"),
+      h("p", { class: "home-lede" }, "Pick up where you left off. Each course keeps its own study plan, materials, course map and whiteboard."),
+      h("span", { class: "home-count" }, `${String(courses.length).padStart(2, "0")} ${courses.length === 1 ? "course" : "courses"}`))
+    : null;
+
+  const listHead = courses.length
+    ? h("div", { class: "home-list-head", "aria-hidden": "true" },
+      h("span", {}, "No."), h("span", {}, "Course"), h("span", {}, "Activity"), h("span", {}))
     : null;
 
   root.replaceChildren(
     h("div", { class: "view-inner home-view" },
       h("header", { class: "view-head brand-head" },
-        createBrandLockup({ subtitle: "with Prof Hoo · EPFL AI Study Companion" }),
-        h("div", { class: "head-actions" }, syncBtn, newBtn)),
+        createBrandLockup({ subtitle: "with Prof Hoo · EPFL" }),
+        h("div", { class: "head-actions" }, newBtn, syncBtn)),
+      masthead,
       formSlot,
       errorEl,
       heroStrip,
+      listHead,
       courses.length ? list : renderWelcome(() => newBtn.click(), openSync))
   );
 }

@@ -128,9 +128,9 @@ function normalizeWeakPct(weakScore) {
 }
 
 function hotspotSeverity(weakPct) {
-  if (weakPct >= 65) return { tier: "high", color: "#E60000" };
-  if (weakPct >= 40) return { tier: "med", color: "#C97A12" };
-  return { tier: "low", color: "#475569" };
+  if (weakPct >= 65) return { tier: "high", color: "#C82323" };
+  if (weakPct >= 40) return { tier: "med", color: "#B36B12" };
+  return { tier: "low", color: "#575652" };
 }
 
 function buildSkeleton() {
@@ -306,7 +306,7 @@ export function renderTaDashboard(courseId) {
           "div",
           { class: "ta-ks-top-row" },
           ksStatusBadge,
-          h("span", { class: "ta-sla-badge" }, "< 5 min Instant Course Off-Switch")
+          h("span", { class: "ta-sla-badge" }, "Course kill switch · takes effect < 1 s")
         ),
         ksMetaLine,
         ksNotice
@@ -318,8 +318,8 @@ export function renderTaDashboard(courseId) {
       ksCard.classList.toggle("engaged", ks.enabled);
       ksDot.className = ks.enabled ? "ta-ks-dot engaged" : "ta-ks-dot standby";
       ksBadgeText.textContent = ks.enabled
-        ? "AI TUTOR PAUSED — Kill Switch Active"
-        : "AI TUTOR ACTIVE — Kill Switch Standby";
+        ? "AI tutor paused — kill switch engaged"
+        : "AI tutor active — kill switch on standby";
 
       const parts = [];
       if (ks.reason) parts.push(`Reason: ${ks.reason}`);
@@ -334,7 +334,7 @@ export function renderTaDashboard(courseId) {
 
       ksToggleBtn.className = ks.enabled
         ? "btn ta-ks-btn resume"
-        : "btn primary ta-ks-btn pause";
+        : "btn ta-ks-btn pause";
       ksToggleBtn.textContent = ks.enabled ? "Resume AI Tutor" : "Pause AI Tutor";
     }
 

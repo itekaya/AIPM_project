@@ -5,16 +5,17 @@ import { profHooSvg, defaultExamDateIso, openMoodleSyncModal } from "./brand.js"
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+// Muted Swiss palette: sage / ochre for status, charcoal ink for weak (the legend dot carries the vermilion).
 const STATUS_COLORS = {
-  strong: "#168A57",
-  review: "#C97A12",
-  weak: "#E60000"
+  strong: "#2A7B5B",
+  review: "#B36B12",
+  weak: "#141413"
 };
 
 const STATUS_LABELS = {
   strong: "Strong",
-  review: "Needs Review",
-  weak: "Priority Gap"
+  review: "Review",
+  weak: "Weak"
 };
 
 const KIND_LABELS = {
@@ -67,9 +68,9 @@ function deriveStatus(pct, explicitStatus) {
 }
 
 function coachNoteFor(pct) {
-  if (pct >= 75) return "Exam-ready pace! Keep sharp with timed mock drills.";
-  if (pct >= 45) return "Solid momentum! Clear today's focus items to push into the green.";
-  return "Let's shore up your weakest weeks first — one focused block at a time!";
+  if (pct >= 75) return "On pace for the exam. Keep it sharp with timed mock drills.";
+  if (pct >= 45) return "Solid momentum. Clear today's focus to move into the strong range.";
+  return "Start with your weakest weeks — one focused block at a time.";
 }
 
 function countdownMeta(isoDate) {
@@ -145,10 +146,11 @@ function computePlanReadinessFallback(weeks) {
 
 // Builds the animated circular SVG readiness ring with live update capability.
 function buildReadinessRing(initialPct) {
-  const size = 124;
+  // Thin instrument-style dial: hairline track, 3px arc, square ends.
+  const size = 104;
   const cx = size / 2;
   const cy = size / 2;
-  const r = 51;
+  const r = 49;
   const circumference = 2 * Math.PI * r;
 
   const track = svgEl("circle", {
@@ -156,8 +158,8 @@ function buildReadinessRing(initialPct) {
     cy,
     r,
     fill: "none",
-    stroke: "#ECEAE4",
-    "stroke-width": "10"
+    stroke: "#E4E1DA",
+    "stroke-width": "1"
   });
 
   const progress = svgEl("circle", {
@@ -166,8 +168,8 @@ function buildReadinessRing(initialPct) {
     r,
     fill: "none",
     stroke: STATUS_COLORS.weak,
-    "stroke-width": "10",
-    "stroke-linecap": "round",
+    "stroke-width": "3",
+    "stroke-linecap": "butt",
     "stroke-dasharray": circumference.toFixed(2),
     "stroke-dashoffset": circumference.toFixed(2),
     transform: `rotate(-90 ${cx} ${cy})`
@@ -188,7 +190,7 @@ function buildReadinessRing(initialPct) {
   svg.append(track, progress);
 
   const pctText = h("span", { class: "sp-ring-pct" }, "0%");
-  const labelText = h("span", { class: "sp-ring-label" }, "Exam Readiness");
+  const labelText = h("span", { class: "sp-ring-label" }, "Ready");
 
   const ringEl = h(
     "div",
@@ -398,11 +400,11 @@ export function renderStudyPlan(
         "div",
         { class: "sp-empty" },
         h("div", { class: "sp-empty-mascot" }, profHooSvg(56)),
-        h("h2", { class: "sp-empty-title" }, "Build Your Exam-Readiness Study Plan"),
+        h("h2", { class: "sp-empty-title" }, "Build your exam-readiness plan"),
         h(
           "p",
           { class: "sp-empty-coach" },
-          "Hoo-ray! Sync your weekly EPFL Moodle materials or generate a day-by-day countdown from your uploaded slides & exercises."
+          "Sync your weekly EPFL Moodle materials, or generate a week-by-week countdown from the slides and exercises you have uploaded."
         ),
         errEl,
         h("div", { class: "sp-empty-actions" }, syncBtn, genBtn),
@@ -587,19 +589,18 @@ export function renderStudyPlan(
         h(
           "div",
           { class: "sp-banner-eyebrow" },
-          profHooSvg(24),
-          h("span", {}, "Prof Hoo · Personalized Study Plan")
+          h("span", {}, "Exam readiness · Prof Hoo")
         ),
-        h("h2", { class: "sp-banner-title" }, plan.courseTitle || "Exam-Readiness Plan"),
+        h("h2", { class: "sp-banner-title" }, plan.courseTitle || "Exam-readiness plan"),
         coachNoteEl,
         h(
           "div",
           { class: "sp-date-row" },
-          h("label", { class: "sp-date-label" }, "Exam date", dateInput),
+          h("label", { class: "sp-date-label" }, "Exam", dateInput),
           countdownPill
         )
       ),
-      h("div", { class: "sp-banner-actions" }, regenBtn, syncMoodleBtn)
+      h("div", { class: "sp-banner-actions" }, syncMoodleBtn, regenBtn)
     );
 
     // Registries so toggling a task updates both Today's Focus, the Accordion, Heatmap cards, and Readiness Ring live.
@@ -950,7 +951,7 @@ export function renderStudyPlan(
       h(
         "div",
         { class: "sp-section-head" },
-        h("h3", { class: "sp-section-title" }, "Exam-Readiness Heatmap"),
+        h("h3", { class: "sp-section-title" }, "Readiness by week"),
         h(
           "div",
           { class: "sp-legend", "aria-label": "Readiness color legend" },
@@ -983,7 +984,7 @@ export function renderStudyPlan(
       h(
         "div",
         { class: "sp-section-head" },
-        h("h3", { class: "sp-section-title" }, "Today's Recommended Focus"),
+        h("h3", { class: "sp-section-title" }, "Today's focus"),
         focusSummaryPill
       ),
       focusList
@@ -996,8 +997,8 @@ export function renderStudyPlan(
       h(
         "div",
         { class: "sp-section-head" },
-        h("h3", { class: "sp-section-title" }, "Weekly Study Checklist"),
-        h("span", { class: "sp-section-sub" }, "Click any heatmap week above to focus")
+        h("h3", { class: "sp-section-title" }, "Weekly checklist"),
+        h("span", { class: "sp-section-sub" }, "Select a week above to focus on it")
       ),
       filterIndicator,
       weeksListEl
