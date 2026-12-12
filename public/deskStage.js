@@ -449,6 +449,7 @@ export function mountStage(el, ctx = {}) {
         setPaperVars();
       });
       lens.hidden = true;
+      atlas.classList.remove("has-lens");
     } else if (name === "reader") {
       viewPage && (viewPage.dataset.dsSurface = "reader");
       setPaperVars();
@@ -609,7 +610,7 @@ export function mountStage(el, ctx = {}) {
     const topics = data.topics;
     const n = topics.length;
     const left = clamp(W * 0.065, 42, 76), right = clamp(W * 0.21, 134, 184);
-    const top = 128, bottom = 182;
+    const top = 124, bottom = 166;
     const usableW = Math.max(120, W - left - right), usableH = Math.max(120, H - top - bottom);
     // Columns: study-plan weeks if they separate topics, else prerequisite depth, else balanced chunks.
     let colOf = new Map();
@@ -855,7 +856,7 @@ export function mountStage(el, ctx = {}) {
     atlasSvg.querySelectorAll(".ds-node").forEach((g) => g.classList.toggle("is-sel", g.dataset.id === selectedId));
     const t = selectedId && data?.byId.get(selectedId);
     const p = t && geom?.pos.get(t.id);
-    if (!t || !p || surface !== "atlas") { lens.hidden = true; atlasSvg.querySelector(".ds-leader")?.setAttribute("d", ""); return; }
+    if (!t || !p || surface !== "atlas") { lens.hidden = true; atlas.classList.remove("has-lens"); atlasSvg.querySelector(".ds-leader")?.setAttribute("d", ""); return; }
     const nm = splitName(t.name);
     const m = data.mastery.get(t.id);
     const tone = toneOf(t.id);
@@ -883,6 +884,7 @@ export function mountStage(el, ctx = {}) {
         h("button", { type: "button", class: "ds-btn", onclick: () => { emitContext(t.id, "atlas"); go("practice"); } }, T.drill),
         h("button", { type: "button", class: "ds-btn quiet", onclick: () => { emitContext(t.id, "atlas"); go("canvas"); askTopic(t); } }, T.askHoo))));
     lens.hidden = false;
+    atlas.classList.add("has-lens");
     // Inspector docks along the bottom of the Atlas; a hairline leader ties it to the node.
     const lensTop = lens.offsetTop || (geom.H - 150);
     const y0 = p.y + p.r + 44;
@@ -1076,15 +1078,18 @@ export function mountStage(el, ctx = {}) {
     return sel.toString().replace(/\s+/g, " ").trim().slice(0, 700);
   }
   function hideSel() { selCap.hidden = true; }
-  readerEl.addEventListener("mouseup", () => setTimeout(() => {
-    const text = selectionText();
-    if (text.length < 3) { hideSel(); return; }
-    const r = window.getSelection().getRangeAt(0).getBoundingClientRect();
-    const R = readerEl.getBoundingClientRect();
-    selCap.hidden = false;
-    selCap.style.left = `${clamp(r.left - R.left + r.width / 2 - selCap.offsetWidth / 2, 8, R.width - selCap.offsetWidth - 8)}px`;
-    selCap.style.top = `${Math.max(8, r.top - R.top - selCap.offsetHeight - 8)}px`;
-  }, 0), sig);
+  document.addEventListener("mouseup", (e) => {
+    if (surface !== "reader" || selCap.contains(e.target)) return;
+    setTimeout(() => {
+      const text = selectionText();
+      if (text.length < 3) { hideSel(); return; }
+      const r = window.getSelection().getRangeAt(0).getBoundingClientRect();
+      const R = readerEl.getBoundingClientRect();
+      selCap.hidden = false;
+      selCap.style.left = `${clamp(r.left - R.left + r.width / 2 - selCap.offsetWidth / 2, 8, R.width - selCap.offsetWidth - 8)}px`;
+      selCap.style.top = `${Math.max(8, r.top - R.top - selCap.offsetHeight - 8)}px`;
+    }, 0);
+  }, sig);
   document.addEventListener("selectionchange", () => { if (!selectionText()) hideSel(); }, sig);
 
   function askAboutSelection() {
