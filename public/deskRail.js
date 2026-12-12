@@ -85,7 +85,7 @@ function glyph(name, cls = "rl-glyph") {
     parts.map(([t, a]) => svg(t, a)));
 }
 
-const TONE_HEX = { strong: "#10D38E", review: "#F2A33A", weak: "#FF5A4E", unassessed: "#566074" };
+const TONE_HEX = { strong: "#10D38E", review: "#F2A33A", weak: "#FF4D42", unassessed: "#8C8680" };
 
 // ---------- data model ----------
 async function loadCourse(api, courseId) {
@@ -322,21 +322,21 @@ async function syllabusCard({ title, type, weekNum, weekTitle, page, courseTitle
     c.width = W; c.height = H;
     const g = c.getContext("2d");
     const grad = g.createRadialGradient(W * 0.45, H * 0.35, 40, W * 0.5, H * 0.5, W * 0.75);
-    grad.addColorStop(0, "#FDFCF8"); grad.addColorStop(1, "#ECEAE2");
+    grad.addColorStop(0, "#FFFFFF"); grad.addColorStop(1, "#EDEAE5");
     g.fillStyle = grad; g.fillRect(0, 0, W, H);
-    g.fillStyle = TONE_HEX[tone] || "#1B4FFF"; g.fillRect(0, 0, 12, H);
-    g.fillStyle = "#7A8291"; g.font = "500 20px 'JetBrains Mono', ui-monospace, monospace";
+    g.fillStyle = TONE_HEX[tone] || "#E60000"; g.fillRect(0, 0, 12, H);
+    g.fillStyle = "#7A7672"; g.font = "500 20px 'JetBrains Mono', ui-monospace, monospace";
     const kick = [`WEEK ${pad(weekNum)}`, String(type || "notes").toUpperCase(), page ? `P.${page}` : null].filter(Boolean).join("  ·  ");
     g.fillText(kick, 64, 82);
-    g.fillStyle = "#121417"; g.font = "600 44px Newsreader, Georgia, serif";
+    g.fillStyle = "#262626"; g.font = "600 44px Newsreader, Georgia, serif";
     const lines = wrap(g, title || "", W - 128, 3);
     lines.forEach((ln, i) => g.fillText(ln, 64, 154 + i * 54));
     const bodyY = 154 + lines.length * 54 + 18;
     const desc = excerpt?.body || weekTitle || "";
-    g.fillStyle = "#3E4552"; g.font = "400 24px Newsreader, Georgia, serif";
+    g.fillStyle = "#5B5B5B"; g.font = "400 24px Newsreader, Georgia, serif";
     wrap(g, desc, W - 128, 4).forEach((ln, i) => g.fillText(ln, 64, bodyY + i * 34));
-    g.strokeStyle = "rgba(18,20,23,0.12)"; g.lineWidth = 2; g.beginPath(); g.moveTo(64, H - 88); g.lineTo(W - 64, H - 88); g.stroke();
-    g.fillStyle = "#7A8291"; g.font = "500 18px 'JetBrains Mono', ui-monospace, monospace";
+    g.strokeStyle = "rgba(38,38,38,0.12)"; g.lineWidth = 2; g.beginPath(); g.moveTo(64, H - 88); g.lineTo(W - 64, H - 88); g.stroke();
+    g.fillStyle = "#7A7672"; g.font = "500 18px 'JetBrains Mono', ui-monospace, monospace";
     g.fillText(`${(courseTitle || "").toUpperCase()}  ·  FROM THE COURSE SPINE`, 64, H - 50);
     const blob = await new Promise((res) => c.toBlob(res, "image/png"));
     const up = await uploadBlob(blob);

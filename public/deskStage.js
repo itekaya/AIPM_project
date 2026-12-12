@@ -1143,18 +1143,18 @@ export function mountStage(el, ctx = {}) {
     const H = pad + 16 + (tl.length ? 10 + tl.length * 24 : 0) + 12 + bl.length * 22 + pad - 4;
     c.width = W * scale; c.height = H * scale;
     g.scale(scale, scale);
-    g.fillStyle = "#FFFDF8";
+    g.fillStyle = "#FAF9F7";
     g.beginPath(); g.roundRect ? g.roundRect(0.5, 0.5, W - 1, H - 1, 12) : g.rect(0.5, 0.5, W - 1, H - 1); g.fill();
-    g.strokeStyle = "rgba(18,20,23,0.14)"; g.lineWidth = 1; g.stroke();
-    g.fillStyle = "#1B4FFF"; g.fillRect(pad - 16, pad + 2, 3, H - pad * 2 - 2);
+    g.strokeStyle = "rgba(38,38,38,0.14)"; g.lineWidth = 1; g.stroke();
+    g.fillStyle = "#E60000"; g.fillRect(pad - 16, pad + 2, 3, H - pad * 2 - 2);
     g.textBaseline = "top";
     g.font = `500 10.5px "JetBrains Mono", ui-monospace, monospace`;
     if ("letterSpacing" in g) g.letterSpacing = "0.9px";
-    g.fillStyle = "#7A8291"; g.fillText(String(eyebrow || "").toUpperCase().slice(0, 64), pad, pad);
+    g.fillStyle = "#7A7672"; g.fillText(String(eyebrow || "").toUpperCase().slice(0, 64), pad, pad);
     if ("letterSpacing" in g) g.letterSpacing = "0px";
     let y = pad + 16;
-    if (tl.length) { y += 10; g.font = fTitle; g.fillStyle = "#121417"; for (const l of tl) { g.fillText(l, pad, y); y += 24; } }
-    y += 12; g.font = fBody; g.fillStyle = "#3B4250";
+    if (tl.length) { y += 10; g.font = fTitle; g.fillStyle = "#262626"; for (const l of tl) { g.fillText(l, pad, y); y += 24; } }
+    y += 12; g.font = fBody; g.fillStyle = "#5B5B5B";
     for (const l of bl) { g.fillText(l, pad, y); y += 22; }
     const blob = await new Promise((res) => c.toBlob(res, "image/png"));
     return { blob, width: W, height: H };

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 
 import { runDeterministicSuite } from "../eval/deterministic_suite.js";
-import { traceRun, isLangSmithEnabled } from "../lib/langsmith.js";
+import { loadDotEnv, traceRun, isLangSmithEnabled, langSmithUrls } from "../lib/langsmith.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPORT_PATH = path.join(ROOT, "eval", "deterministic_verification_report.md");
@@ -95,7 +95,7 @@ function buildMarkdownReport({ generatedAt, git, npmResult, suiteReport, traceRe
   lines.push("");
   lines.push("- **Generated (UTC):** `" + generatedAt + "`");
   lines.push(`- **Repository / Branch / Commit:** \`AIPM_project\` · branch \`${git.branch}\` · commit \`${git.commit}\``);
-  lines.push(`- **Runtime:** Node \`${process.version}\` · \`${os.platform()} ${os.arch()}\` · **100% offline, deterministic, zero network dependency**`);
+  lines.push(`- **Runtime:** Node \`${process.version}\` · \`${os.platform()} ${os.arch()}\` · **100% offline deterministic checks** (optional LangSmith telemetry sink)`);
   lines.push("- **Reproduce in 1 command:** `node scripts/eval-all.js`");
   lines.push(`- **LangSmith / Trace Sink:** \`${traceResult.mode}\` (runId \`${traceResult.runId || "n/a"}\`, remotePosted=\`${traceResult.remotePosted}\`${traceResult.traceFile ? `, local file \`${path.relative(ROOT, traceResult.traceFile)}\`` : ""})`);
   lines.push("");
@@ -189,7 +189,8 @@ function buildMarkdownReport({ generatedAt, git, npmResult, suiteReport, traceRe
   lines.push("");
   lines.push("## 4. Observability & Zero-PII Compliance (`lib/langsmith.js`)");
   lines.push("");
-  lines.push(`- **LangSmith Cloud Posting:** ${isLangSmithEnabled() ? "Enabled (`LANGSMITH_API_KEY` detected)" : "Disabled (`LANGSMITH_API_KEY` unset — safe offline no-op to `data/eval_traces.jsonl`)"}`);
+  const urls = langSmithUrls();
+  lines.push(`- **LangSmith Cloud Posting:** ${isLangSmithEnabled() ? `Enabled (\`LANGSMITH_API_KEY\` configured · project \`${traceResult.projectName || process.env.LANGSMITH_PROJECT || "lemanthink-prof-hoo"}\` · [Workspace](${urls.workspace}))` : "Disabled (`LANGSMITH_API_KEY` unset — safe offline no-op to `data/eval_traces.jsonl`)"}`);
   lines.push(`- **Last Trace Mode:** \`${traceResult.mode}\` · **Run ID:** \`${traceResult.runId || "n/a"}\``);
   lines.push("- **PII Redaction:** `lib/langsmith.js` recursively redacts `apiKey`, `token`, `secret`, `password`, `email`, and `sciper` keys before writing any trace, and Suite D verifies zero student PII across SQLite tables & Moodle Study Plan outputs.");
   lines.push("");
@@ -217,6 +218,7 @@ async function main() {
   const overallOk = npmResult.ok && suiteReport.ok;
 
   console.log("3/3 Logging optional LangSmith trace & writing report...");
+  loadDotEnv();
   const traceResult = await traceRun({
     name: "eval-all-deterministic-verification",
     runType: "chain",

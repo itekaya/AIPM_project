@@ -11,13 +11,15 @@
   "scripts": {
     "prestart": "node scripts/ensure-deps.js",
     "start": "node server.js",
-    "test": "node --test test/keyPool.test.js test/tutor.test.js test/server.test.js test/access.test.js test/db.test.js test/courses.test.js test/pagesApi.test.js test/roles.test.js test/llm.test.js test/jobs.test.js test/labels.test.js test/ingest.test.js test/documentsApi.test.js test/search.test.js test/knowledge.test.js test/grounding.test.js test/slots.test.js test/latex.test.js test/exams.test.js test/grading.test.js test/explain.test.js test/fsrs.test.js test/cards.test.js test/mathexpr.test.js test/strokeLines.test.js test/reviewCheck.test.js test/review.test.js test/usage.test.js test/strings.test.js test/debug.test.js test/crossoverV2.test.js test/diagrams.test.js test/moodleStudyPlan.test.js test/frenchAndKillswitch.test.js test/iteration1.test.js",
+    "test": "node --test test/keyPool.test.js test/tutor.test.js test/server.test.js test/access.test.js test/db.test.js test/courses.test.js test/pagesApi.test.js test/roles.test.js test/llm.test.js test/jobs.test.js test/labels.test.js test/ingest.test.js test/documentsApi.test.js test/search.test.js test/knowledge.test.js test/grounding.test.js test/slots.test.js test/latex.test.js test/exams.test.js test/grading.test.js test/explain.test.js test/fsrs.test.js test/cards.test.js test/mathexpr.test.js test/strokeLines.test.js test/reviewCheck.test.js test/review.test.js test/usage.test.js test/strings.test.js test/debug.test.js test/crossoverV2.test.js test/diagrams.test.js test/moodleStudyPlan.test.js test/frenchAndKillswitch.test.js test/iteration1.test.js test/langsmith.test.js",
     "eval:retrieval": "node eval/retrieval.js",
     "eval:exams": "node eval/exams.js",
     "eval:explain": "node eval/explain.js",
     "eval:review": "node eval/review.js",
     "eval:v2": "node scripts/eval-v2.js",
     "eval:all": "node scripts/eval-all.js",
+    "eval:langsmith": "node scripts/eval-langsmith.js",
+    "eval:langsmith:live": "node scripts/eval-langsmith-live.js",
     "seed:demo": "node scripts/seed-demo-course.js"
   },
   "dependencies": {

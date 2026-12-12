@@ -27,19 +27,21 @@ export function defaultExamDateIso(daysAhead = 28) {
   return `${y}-${m}-${day}`;
 }
 
-// Prof Hoo emblem: a geometric, monochrome owl mark built on a 48-unit grid.
-// A rounded ink tile with two ear notches, two concentric-circle eyes and a single
-// vermilion beak — the only colour in the identity.
+// Prof Hoo emblem: geometric owl mark built on a 48-unit grid matching the Figma A0 poster.
+// EPFL Crimson plumage (#E60000 / #C80000 shade), crisp #FFFFFF eyes, #262626 pupils, and #C8A27A beak.
 // Explicit inline width/height and shape fill/stroke attributes guard against the global `svg` rule in styles.css.
 export function profHooMarkup(size = 32) {
   const s = Math.max(12, Math.round(Number(size) || 32));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 48 48" class="prof-hoo-svg" style="width:${s}px;height:${s}px;display:block;flex:none;" aria-hidden="true" focusable="false">` +
-    `<path d="M6 8.5 L16.5 15 H31.5 L42 8.5 V36 A8 8 0 0 1 34 44 H14 A8 8 0 0 1 6 36 Z" fill="#141413" stroke="none"/>` +
-    `<circle cx="17.25" cy="27" r="7.25" fill="#FAF9F6" stroke="none"/>` +
-    `<circle cx="30.75" cy="27" r="7.25" fill="#FAF9F6" stroke="none"/>` +
-    `<circle cx="17.25" cy="27" r="3" fill="#141413" stroke="none"/>` +
-    `<circle cx="30.75" cy="27" r="3" fill="#141413" stroke="none"/>` +
-    `<path d="M21.6 35.2 H26.4 L24 39.2 Z" fill="#C82323" stroke="none"/>` +
+    `<path d="M6 8.5 L16.5 15 H31.5 L42 8.5 V36 A8 8 0 0 1 34 44 H14 A8 8 0 0 1 6 36 Z" fill="#E60000" stroke="#C80000" stroke-width="0.75"/>` +
+    `<path d="M42 32.5 V36 A8 8 0 0 1 34 44 H14 A8 8 0 0 1 6 36 V32.5 Q24 38.5 42 32.5 Z" fill="#C80000" opacity="0.45" stroke="none"/>` +
+    `<circle cx="17.25" cy="27" r="7.25" fill="#FFFFFF" stroke="none"/>` +
+    `<circle cx="30.75" cy="27" r="7.25" fill="#FFFFFF" stroke="none"/>` +
+    `<circle cx="17.25" cy="27" r="3" fill="#262626" stroke="none"/>` +
+    `<circle cx="30.75" cy="27" r="3" fill="#262626" stroke="none"/>` +
+    `<circle cx="18.35" cy="25.8" r="0.9" fill="#FFFFFF" opacity="0.92" stroke="none"/>` +
+    `<circle cx="31.85" cy="25.8" r="0.9" fill="#FFFFFF" opacity="0.92" stroke="none"/>` +
+    `<path d="M21.6 35.2 H26.4 L24 39.2 Z" fill="#C8A27A" stroke="none"/>` +
     `</svg>`;
 }
 
@@ -52,14 +54,14 @@ export function profHooSvg(size = 32) {
   return badge;
 }
 
-// Brand lockup: Prof Hoo emblem + two-weight sans wordmark ("Leman" regular, "Think" bold)
+// Brand lockup: Prof Hoo emblem + EPFL poster wordmark ("Leman" crimson, "Think" charcoal/chalk)
 // + optional mono subtitle. The wordmark's text content stays exactly "LemanThink".
 export function createBrandLockup({ compact = false, subtitle = "with Prof Hoo" } = {}) {
   return h(
     "div",
     { class: compact ? "brand-lockup compact" : "brand-lockup" },
     profHooSvg(compact ? 22 : 26),
-    h("span", { class: "brand-wordmark" }, "Leman", h("b", {}, "Think")),
+    h("span", { class: "brand-wordmark" }, h("span", { class: "brand-leman" }, "Leman"), h("b", { class: "brand-think" }, "Think")),
     subtitle ? h("span", { class: "brand-sub" }, subtitle) : null
   );
 }

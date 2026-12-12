@@ -1,4 +1,5 @@
 // Tutor prompt, request building, Socratic hint ladder, diagram kill-switch, JSON validation and telemetry.
+import { randomUUID } from "node:crypto";
 import { compileFormula } from "./public/mathexpr.js";
 import { replyText, extractJson } from "./lib/json.js";
 import basePrompt, {
@@ -17,6 +18,7 @@ import { recentTurns, addTurn } from "./lib/turns.js";
 import { buildContext } from "./lib/grounding.js";
 import { updateCallTelemetry } from "./lib/llm.js";
 import { appendTelemetryJsonl } from "./lib/telemetry.js";
+import { traceRun, buildDottedOrder } from "./lib/langsmith.js";
 
 export {
   replyText,
@@ -537,7 +539,7 @@ function studentLine({ text, ink, reading, region, regionPages }) {
 // Runs one tutor turn through the LLM layer (one retry on invalid JSON happens there).
 // deps is { llm, storage, pool, logger, config }; a bare llm (old call style) is accepted for tests.
 // With input.pageId the turn is grounded in the course and stored; without it, the body's history is used.
-export async function runTurn(deps, input, { temperature, maxTokens, promptVariant = "v2", isInternal = false } = {}) {
+export async function runTurn(deps, input, { temperature, maxTokens, promptVariant = "v2", isInternal = false, skipTrace = false } = {}) {
   const llm = deps.llm || deps;
   const variant = promptVariant === "v1" ? "v1" : "v2";
   const allowFreehand = variant === "v1" ? true : deps.config?.enableFreehandDiagram === true;
@@ -570,6 +572,9 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
   const detectedLanguage = detectStudentLanguage(full.text, full.history);
   full._detectedLanguage = detectedLanguage;
   const started = Date.now();
+  const turnRunId = randomUUID();
+  const turnDottedOrder = buildDottedOrder(started, turnRunId);
+  const traceParent = skipTrace ? null : { parentRunId: turnRunId, traceId: turnRunId, parentDottedOrder: turnDottedOrder };
   try {
     const { value, meta } = await llm.callJson(promptMod, full, {
       cache: false,
@@ -578,7 +583,9 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
       maxTokens: effectiveMaxTokens,
       courseId: page?.page.courseId,
       inputMode,
-      isInternal
+      isInternal,
+      skipTrace,
+      traceParent
     });
     const labelled = new Map((full.context?.sources || []).map((x) => [x.label, x]));
     const sources = value.reply.sources.map((l) => ({ label: l, ...labelled.get(l).ref }));
@@ -631,6 +638,8 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
     const latencyMs = meta.latencyMs ?? Math.max(0, Date.now() - started);
     const ttftMs = meta.ttftMs ?? latencyMs;
     const estimatedCostChf = meta.estimatedCostChf ?? null;
+    const usdToChf = Number(deps.config?.usdToChf) || 0.88;
+    const estimatedCostUsd = meta.estimatedCostUsd ?? (estimatedCostChf != null ? Number((estimatedCostChf / usdToChf).toFixed(8)) : null);
 
     if (deps.storage) {
       appendTelemetryJsonl(deps.storage, {
@@ -660,6 +669,74 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
       }, deps.logger);
     }
 
+    if (!skipTrace) {
+      void traceRun({
+        runId: turnRunId,
+        traceId: turnRunId,
+        dottedOrder: turnDottedOrder,
+        name: "prof_hoo_tutor_turn",
+        runType: "chain",
+        model: meta.model ?? null,
+        provider: meta.provider ?? null,
+        startTime: started,
+        endTime: Date.now(),
+        latencyMs,
+        usage: meta.usage ?? null,
+        costChf: estimatedCostChf,
+        costUsd: estimatedCostUsd,
+        inputs: {
+          mode: "ask",
+          inputMode,
+          promptVariant: variant,
+          historyTurns: Array.isArray(full.history) ? full.history.length : 0,
+          hasInkImage: Boolean(input.inkImage),
+          hasRegionImage: Boolean(input.regionImage),
+          sourceCount: full.context?.sources?.length ?? 0,
+          detectedLanguage
+        },
+        outputs: {
+          ok: true,
+          mode: "ask",
+          stage: resolved.turnStage,
+          hintLevel: resolved.hintLevel,
+          detectedLanguage,
+          guardrailTriggered,
+          hadDiagram: Boolean(finalReply.diagram),
+          diagramTemplate: value.diagram_template ?? null,
+          sourcesUsed: sources.length,
+          replyChars: finalReply.text.length
+        },
+        metadata: {
+          mode: "ask",
+          inputMode,
+          stage: resolved.turnStage,
+          hintLevel: resolved.hintLevel,
+          maxHints,
+          detectedLanguage,
+          guardrailTriggered,
+          hadDiagram: Boolean(finalReply.diagram),
+          diagramTemplate: value.diagram_template ?? null,
+          ttftMs,
+          courseId: page?.page.courseId ?? null,
+          callId,
+          turnId,
+          promptId: promptMod.id,
+          promptVersion: promptMod.version,
+          promptVariant: variant,
+          isInternal: Boolean(isInternal)
+        },
+        tags: [
+          "prof_hoo",
+          "tutor",
+          variant,
+          detectedLanguage,
+          resolved.turnStage,
+          ...(guardrailTriggered ? [`guardrail:${guardrailTriggered}`] : []),
+          ...(meta.model ? [meta.model] : [])
+        ]
+      }).catch(() => {});
+    }
+
     const result = {
       student_ink_reading: value.student_ink_reading,
       hint_level: resolved.hintLevel,
@@ -684,7 +761,8 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
       inputMode,
       latencyMs,
       ttftMs,
-      estimatedCostChf
+      estimatedCostChf,
+      estimatedCostUsd
     };
     return { result, meta: enrichedMeta };
   } catch (err) {

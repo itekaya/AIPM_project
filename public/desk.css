@@ -13,28 +13,30 @@
   --desk-split: 0px;
   --ease-desk: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* pane material: build pane UIs against these, never hardcode */
-  --pane-ink: #E9ECF2;
-  --pane-ink-2: #8B93A5;
-  --pane-ink-3: #566074;
-  --pane-line: rgba(255, 255, 255, 0.07);
-  --pane-well: rgba(255, 255, 255, 0.035);
-  --pane-glass: rgba(15, 19, 29, 0.66);
-  --ctx: #5B8CFF;
-  --ctx-soft: rgba(91, 140, 255, 0.14);
-  --ctx-glow: 0 0 0 1px rgba(91, 140, 255, 0.55), 0 0 24px rgba(91, 140, 255, 0.45);
+  /* pane material: warm chalkboard charcoal & EPFL crimson context light (Figma A0 poster palette) */
+  --pane-ink: #F5F4F2;
+  --pane-ink-2: #A6A29E;
+  --pane-ink-3: #6E6A66;
+  --pane-line: rgba(255, 255, 255, 0.08);
+  --pane-well: rgba(255, 255, 255, 0.04);
+  --pane-glass: rgba(24, 23, 22, 0.78);
+  --ctx: #FF3B30;
+  --ctx-soft: rgba(255, 59, 48, 0.14);
+  --ctx-lite: #FF8A85;
+  --ctx-blush: #FADADA;
+  --ctx-glow: 0 0 0 1px rgba(255, 59, 48, 0.58), 0 0 24px rgba(255, 40, 32, 0.42);
   --lit-emerald: #10D38E;
   --lit-ochre: #F2A33A;
-  --lit-vermilion: #FF5A4E;
+  --lit-vermilion: #FF4D42;
 
   --desk-paper-l: calc(var(--desk-l) + var(--desk-gap));
   --desk-paper-r: calc(var(--desk-r) + var(--desk-gap) + var(--desk-split));
-  --desk-glass-capsule: rgba(13, 17, 25, 0.86);
+  --desk-glass-capsule: rgba(24, 23, 22, 0.88);
   --desk-capsule-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.07),
+    0 0 0 1px rgba(255, 255, 255, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 18px 40px -16px rgba(0, 0, 0, 0.6),
-    0 4px 10px -4px rgba(0, 0, 0, 0.35);
+    0 18px 40px -16px rgba(0, 0, 0, 0.65),
+    0 4px 10px -4px rgba(0, 0, 0, 0.40);
 }
 
 /* #view-page owns --desk-split (set by the stage for the Reader split) */
@@ -53,7 +55,7 @@
 
 body.desk-on,
 body.lobby-on {
-  background: #07090D;
+  background: #100F0F;
 }
 
 body.desk-on .desk-frame {
@@ -63,9 +65,9 @@ body.desk-on .desk-frame {
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(115% 52% at 50% 108%, rgba(58, 114, 224, 0.34) 0%, rgba(30, 66, 142, 0.14) 44%, transparent 74%),
-    radial-gradient(60% 34% at 50% 0%, rgba(255, 236, 200, 0.06) 0%, transparent 72%),
-    linear-gradient(180deg, #06080C 0%, #0C111B 100%);
+    radial-gradient(115% 52% at 50% 108%, rgba(230, 0, 0, 0.10) 0%, rgba(200, 162, 122, 0.09) 44%, transparent 74%),
+    radial-gradient(60% 34% at 50% 0%, rgba(200, 162, 122, 0.08) 0%, transparent 72%),
+    linear-gradient(180deg, #100F0F 0%, #181615 100%);
   transition: background 650ms var(--ease-desk), filter 650ms var(--ease-desk);
 }
 
@@ -78,8 +80,8 @@ body.desk-on .desk-frame::before {
   left: calc(var(--desk-paper-l) - 44px);
   right: calc(var(--desk-paper-r) - 44px);
   background:
-    radial-gradient(68% 24% at 50% 99%, rgba(255, 224, 172, 0.34) 0%, rgba(255, 212, 152, 0.14) 48%, transparent 82%),
-    radial-gradient(84% 66% at 50% 42%, rgba(255, 236, 198, 0.16) 0%, rgba(255, 226, 178, 0.06) 52%, transparent 80%);
+    radial-gradient(68% 24% at 50% 99%, rgba(200, 162, 122, 0.28) 0%, rgba(230, 0, 0, 0.06) 48%, transparent 82%),
+    radial-gradient(84% 66% at 50% 42%, rgba(255, 236, 206, 0.14) 0%, rgba(200, 162, 122, 0.06) 52%, transparent 80%);
   filter: blur(18px);
   transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), opacity 650ms var(--ease-desk);
 }
@@ -104,9 +106,9 @@ body.desk-on .desk-pane {
   overflow: hidden;
   color: var(--pane-ink);
   background: var(--pane-glass);
-  backdrop-filter: blur(22px) saturate(135%);
-  -webkit-backdrop-filter: blur(22px) saturate(135%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(20px) saturate(135%);
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   font-family: var(--sans);
   font-size: 13px;
   -webkit-user-select: none;
@@ -138,14 +140,14 @@ body.desk-on .desk-pane::before {
 
 body.desk-on .desk-left::before {
   right: 0;
-  border-right: 1px solid rgba(255, 238, 206, 0.22);
-  background: linear-gradient(270deg, rgba(255, 232, 192, 0.13) 0%, rgba(255, 232, 192, 0.04) 42%, transparent 100%);
+  border-right: 1px solid rgba(200, 162, 122, 0.22);
+  background: linear-gradient(270deg, rgba(200, 162, 122, 0.12) 0%, rgba(200, 162, 122, 0.035) 42%, transparent 100%);
 }
 
 body.desk-on .desk-right::before {
   left: 0;
-  border-left: 1px solid rgba(255, 238, 206, 0.22);
-  background: linear-gradient(90deg, rgba(255, 232, 192, 0.13) 0%, rgba(255, 232, 192, 0.04) 42%, transparent 100%);
+  border-left: 1px solid rgba(200, 162, 122, 0.22);
+  background: linear-gradient(90deg, rgba(200, 162, 122, 0.12) 0%, rgba(200, 162, 122, 0.035) 42%, transparent 100%);
 }
 
 /* context ripple: a receiving wing breathes in the context light once */
@@ -159,11 +161,11 @@ body.desk-on .desk-pane::after {
 }
 
 body.desk-on .desk-left::after {
-  background: linear-gradient(270deg, rgba(91, 140, 255, 0.20) 0%, rgba(91, 140, 255, 0.05) 18%, transparent 46%);
+  background: linear-gradient(270deg, rgba(255, 59, 48, 0.22) 0%, rgba(255, 59, 48, 0.05) 18%, transparent 46%);
 }
 
 body.desk-on .desk-right::after {
-  background: linear-gradient(90deg, rgba(91, 140, 255, 0.20) 0%, rgba(91, 140, 255, 0.05) 18%, transparent 46%);
+  background: linear-gradient(90deg, rgba(255, 59, 48, 0.22) 0%, rgba(255, 59, 48, 0.05) 18%, transparent 46%);
 }
 
 body.desk-on .desk-pane.desk-ripple::after {
@@ -191,17 +193,17 @@ body.desk-on .scroller {
   left: var(--desk-paper-l);
   right: var(--desk-paper-r);
   border-radius: 14px;
-  background: #F5F4EF;
+  background: #FAF9F7;
   box-shadow:
-    0 32px 84px -18px rgba(0, 0, 0, 0.68),
+    0 30px 80px -20px rgba(0, 0, 0, 0.65),
     0 10px 26px -10px rgba(0, 0, 0, 0.50),
-    0 18px 46px -14px rgba(255, 224, 174, 0.18),
+    0 18px 46px -14px rgba(200, 162, 122, 0.18),
     0 0 0 1px rgba(255, 255, 255, 0.06);
-  scrollbar-color: rgba(18, 20, 23, 0.22) transparent;
+  scrollbar-color: rgba(38, 38, 38, 0.22) transparent;
   transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), box-shadow 420ms var(--ease-desk), filter 650ms var(--ease-desk);
 }
 
-/* The lamp: the centre of the sheet is brighter, the edges fall off (#FCFBF7 -> #E8E6DE). It sits above the
+/* The lamp: the centre of the sheet is brighter, the edges fall off (#FFFFFF/#FAF9F7 -> #EDEAE5). It sits above the
    canvas (which paints its own flat paper) and multiplies, so ink stays crisp and nothing is intercepted. */
 body.desk-on .desk-paper::before,
 body.desk-on .desk-paper::after {
@@ -220,12 +222,12 @@ body.desk-on .desk-paper::after {
 body.desk-on .desk-paper::before {
   mix-blend-mode: multiply;
   background:
-    radial-gradient(85% 70% at 50% 34%, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 38%, rgba(232, 230, 222, 0.55) 78%, rgba(214, 211, 200, 0.85) 100%);
+    radial-gradient(85% 70% at 50% 34%, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 38%, rgba(237, 234, 229, 0.55) 78%, rgba(224, 219, 212, 0.84) 100%);
 }
 
 /* paper edge + drop / ripple glow */
 body.desk-on .desk-paper::after {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(18, 20, 23, 0.05);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 0 0 1px rgba(38, 38, 38, 0.06);
 }
 
 body.desk-on .desk-paper.desk-ripple::after {
@@ -233,21 +235,21 @@ body.desk-on .desk-paper.desk-ripple::after {
 }
 
 @keyframes desk-paper-ripple {
-  0% { box-shadow: inset 0 0 0 0 rgba(27, 79, 255, 0), 0 0 0 0 rgba(91, 140, 255, 0); }
-  35% { box-shadow: inset 0 0 0 1.5px rgba(27, 79, 255, 0.55), 0 0 36px 2px rgba(91, 140, 255, 0.35); }
-  100% { box-shadow: inset 0 0 0 0 rgba(27, 79, 255, 0), 0 0 0 0 rgba(91, 140, 255, 0); }
+  0% { box-shadow: inset 0 0 0 0 rgba(230, 0, 0, 0), 0 0 0 0 rgba(255, 59, 48, 0); }
+  35% { box-shadow: inset 0 0 0 1.5px rgba(230, 0, 0, 0.55), 0 0 36px 2px rgba(255, 59, 48, 0.35); }
+  100% { box-shadow: inset 0 0 0 0 rgba(230, 0, 0, 0), 0 0 0 0 rgba(255, 59, 48, 0); }
 }
 
 body.desk-on.desk-drop .desk-paper::after,
 body.desk-on.rl-over-paper .desk-paper::after {
-  box-shadow: inset 0 0 0 2px rgba(27, 79, 255, 0.65), inset 0 0 60px rgba(27, 79, 255, 0.10), 0 0 44px 4px rgba(91, 140, 255, 0.38);
+  box-shadow: inset 0 0 0 2px rgba(230, 0, 0, 0.65), inset 0 0 60px rgba(230, 0, 0, 0.09), 0 0 44px 4px rgba(255, 59, 48, 0.38);
 }
 
 body.desk-on.rl-dragging .scroller {
   box-shadow:
-    0 36px 90px -18px rgba(0, 0, 0, 0.66),
-    0 0 0 1px rgba(91, 140, 255, 0.28),
-    0 0 30px rgba(91, 140, 255, 0.16);
+    0 36px 90px -18px rgba(0, 0, 0, 0.68),
+    0 0 0 1px rgba(255, 59, 48, 0.30),
+    0 0 30px rgba(255, 40, 32, 0.18);
 }
 
 body.desk-on.desk-drop .desk-paper .drop-hint,
@@ -325,7 +327,7 @@ body.desk-on .desk-gutter:focus-visible .desk-grip,
 body.desk-resizing .desk-gutter .desk-grip {
   height: 64px;
   background: var(--ctx);
-  box-shadow: 0 0 14px rgba(91, 140, 255, 0.65);
+  box-shadow: 0 0 14px rgba(255, 59, 48, 0.65);
 }
 
 /* ---------- floating controls on the paper: dark glass capsules (Freeform-style) ---------- */
@@ -395,17 +397,17 @@ body.desk-on .icon-btn.wb-palette-btn {
 
 body.desk-on .icon-btn.wb-palette-btn {
   height: 42px;
-  color: #B7BECC;
+  color: #B8B3AE;
 }
 
 body.desk-on .icon-btn.wb-palette-btn:hover:not(:disabled) {
-  background: rgba(22, 28, 40, 0.92);
+  background: rgba(38, 36, 35, 0.94);
   color: #FFFFFF;
-  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.45);
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.50);
 }
 
 body.desk-on :is(.topbar, .composer-wrap) .icon-btn {
-  color: #B7BECC;
+  color: #B8B3AE;
 }
 
 body.desk-on :is(.topbar, .composer-wrap) .icon-btn:hover:not(:disabled) {
@@ -414,9 +416,9 @@ body.desk-on :is(.topbar, .composer-wrap) .icon-btn:hover:not(:disabled) {
 }
 
 body.desk-on :is(.topbar, .composer-wrap) .icon-btn[aria-pressed="true"] {
-  background: rgba(91, 140, 255, 0.18);
-  color: #C9D7FF;
-  box-shadow: inset 0 0 0 1px rgba(91, 140, 255, 0.45), 0 0 16px rgba(91, 140, 255, 0.25);
+  background: rgba(255, 59, 48, 0.20);
+  color: #FADADA;
+  box-shadow: inset 0 0 0 1px rgba(255, 59, 48, 0.52), 0 0 16px rgba(255, 40, 32, 0.28);
 }
 
 body.desk-on .dock-divider {
@@ -424,13 +426,13 @@ body.desk-on .dock-divider {
 }
 
 body.desk-on .diagram-trigger {
-  color: #9DB8FF;
+  color: #FF8A85;
 }
 
 body.desk-on .diagram-trigger:hover:not(:disabled),
 body.desk-on .diagram-trigger[aria-expanded="true"] {
-  background: rgba(91, 140, 255, 0.16);
-  color: #C9D7FF;
+  background: rgba(255, 59, 48, 0.18);
+  color: #FADADA;
 }
 
 body.desk-on .crumb-title {
@@ -443,7 +445,7 @@ body.desk-on .crumb-title:hover {
 
 body.desk-on .crumb-title:focus {
   background: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 0 1px rgba(91, 140, 255, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(255, 59, 48, 0.58);
 }
 
 body.desk-on .crumb-title:empty::before {
@@ -483,17 +485,17 @@ body.desk-on .composer {
 }
 
 body.desk-on .composer:focus-within {
-  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.55), 0 0 28px rgba(91, 140, 255, 0.28);
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.58), 0 0 28px rgba(255, 40, 32, 0.30);
 }
 
 body.desk-on .composer.thinking {
-  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.7);
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.72);
   animation: desk-thinking 1.8s ease-in-out infinite;
 }
 
 @keyframes desk-thinking {
-  0%, 100% { box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.55), 0 0 14px rgba(91, 140, 255, 0.18); }
-  50% { box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.85), 0 0 34px rgba(91, 140, 255, 0.42); }
+  0%, 100% { box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.56), 0 0 14px rgba(255, 40, 32, 0.20); }
+  50% { box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.88), 0 0 34px rgba(255, 40, 32, 0.44); }
 }
 
 body.desk-on #prompt {
@@ -502,7 +504,7 @@ body.desk-on #prompt {
 }
 
 body.desk-on #prompt::placeholder {
-  color: #6B7487;
+  color: #7A7570;
 }
 
 body.desk-on .mode-switch {
@@ -528,12 +530,12 @@ body.desk-on .photo-btn,
 body.desk-on.mode-stylus .photo-btn {
   border-color: rgba(255, 255, 255, 0.08);
   background: rgba(255, 255, 255, 0.05);
-  color: #DDE2EA;
+  color: #E6E3DF;
 }
 
 body.desk-on .photo-btn:hover:not(:disabled) {
-  border-color: rgba(91, 140, 255, 0.5);
-  background: rgba(91, 140, 255, 0.14);
+  border-color: rgba(255, 59, 48, 0.52);
+  background: rgba(255, 59, 48, 0.15);
   color: #FFFFFF;
 }
 
@@ -547,8 +549,8 @@ body.desk-on .check-work:hover:not(:disabled) {
 }
 
 body.desk-on .send-btn {
-  background: linear-gradient(180deg, #4A7BFF 0%, #1B4FFF 100%);
-  box-shadow: 0 0 0 1px rgba(91, 140, 255, 0.5), 0 0 18px rgba(91, 140, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  background: linear-gradient(180deg, #FF3B30 0%, #E60000 100%);
+  box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.55), 0 0 18px rgba(255, 40, 32, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.30);
 }
 
 body.desk-on .attachments {
@@ -573,9 +575,9 @@ body.desk-on .photo-chip {
 }
 
 body.desk-on .pinned-chip {
-  border-color: rgba(91, 140, 255, 0.45);
-  background: rgba(91, 140, 255, 0.12);
-  color: #C9D7FF;
+  border-color: rgba(255, 59, 48, 0.48);
+  background: rgba(255, 59, 48, 0.14);
+  color: #FADADA;
 }
 
 body.desk-on .pinned-chip > span:not(.pin-glyph) {
@@ -661,14 +663,14 @@ body.desk-on .desk-beam.fading {
 
 .desk-beam-glow {
   fill: none;
-  stroke: rgba(91, 140, 255, 0.55);
+  stroke: rgba(255, 59, 48, 0.58);
   stroke-width: 7;
   stroke-linecap: round;
 }
 
 .desk-beam-core {
   fill: none;
-  stroke: #D4E0FF;
+  stroke: #FADADA;
   stroke-width: 1.6;
   stroke-linecap: round;
 }
@@ -678,13 +680,13 @@ body.desk-on .desk-beam.fading {
 }
 
 .desk-beam-halo {
-  fill: rgba(91, 140, 255, 0.35);
+  fill: rgba(255, 59, 48, 0.40);
   filter: blur(3px);
 }
 
 .desk-beam-flare {
   fill: none;
-  stroke: #9DB8FF;
+  stroke: #FF8A85;
   stroke-width: 1.5;
   transform-box: fill-box;
   transform-origin: center;
@@ -709,14 +711,14 @@ body.desk-on [data-ctx-anchor].desk-anchor-src {
 }
 
 @keyframes desk-anchor-hit {
-  0% { box-shadow: 0 0 0 0 rgba(91, 140, 255, 0); }
-  30% { box-shadow: 0 0 0 1px rgba(91, 140, 255, 0.7), 0 0 26px rgba(91, 140, 255, 0.55); }
-  100% { box-shadow: 0 0 0 0 rgba(91, 140, 255, 0); }
+  0% { box-shadow: 0 0 0 0 rgba(255, 59, 48, 0); }
+  30% { box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.72), 0 0 26px rgba(255, 40, 32, 0.55); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 59, 48, 0); }
 }
 
 @keyframes desk-anchor-src {
-  0% { box-shadow: 0 0 0 1px rgba(91, 140, 255, 0.6), 0 0 18px rgba(91, 140, 255, 0.5); }
-  100% { box-shadow: 0 0 0 0 rgba(91, 140, 255, 0); }
+  0% { box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.62), 0 0 18px rgba(255, 40, 32, 0.50); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 59, 48, 0); }
 }
 
 /* ---------- pinned-slide flight (FLIP ghost) ---------- */
@@ -736,8 +738,8 @@ body.desk-on .drop-hint {
   z-index: 6;
   pointer-events: none;
   background: var(--desk-glass-capsule);
-  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.5), 0 0 24px rgba(91, 140, 255, 0.35);
-  color: #C9D7FF;
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.55), 0 0 24px rgba(255, 40, 32, 0.38);
+  color: #FADADA;
   font-family: var(--mono);
   font-size: 10.5px;
   letter-spacing: 0.08em;
@@ -823,7 +825,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(18, 20, 23, 0.36);
+  color: rgba(38, 38, 38, 0.42);
   margin-bottom: 8px;
 }
 
@@ -836,7 +838,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   font-size: clamp(24px, 4.8cqi, 42px);
   line-height: 1.08;
   letter-spacing: -0.02em;
-  color: rgba(18, 20, 23, 0.19);
+  color: rgba(38, 38, 38, 0.19);
   user-select: none;
 }
 
@@ -845,7 +847,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   width: 56px;
   height: 1px;
   margin: 22px 0 26px;
-  background: linear-gradient(90deg, rgba(27, 79, 255, 0.34), rgba(18, 20, 23, 0.08) 70%, transparent);
+  background: linear-gradient(90deg, rgba(230, 0, 0, 0.42), rgba(38, 38, 38, 0.08) 70%, transparent);
 }
 
 .desk-paper-starters {
@@ -868,7 +870,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   text-align: left;
   cursor: pointer;
   pointer-events: auto;
-  color: rgba(24, 42, 92, 0.62);
+  color: rgba(43, 76, 184, 0.72);
   transition: color 180ms var(--ease-desk), transform 220ms var(--ease-desk), opacity 180ms var(--ease-desk);
 }
 
@@ -884,7 +886,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   bottom: 2px;
   height: 1.5px;
   border-radius: 2px;
-  background: linear-gradient(90deg, rgba(27, 79, 255, 0.65), rgba(27, 79, 255, 0.14));
+  background: linear-gradient(90deg, rgba(43, 76, 184, 0.65), rgba(43, 76, 184, 0.14));
   transform: scaleX(0);
   transform-origin: left center;
   transition: transform 280ms var(--ease-desk);
@@ -892,7 +894,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
 
 .desk-starter:hover,
 .desk-starter:focus-visible {
-  color: #1B4FFF;
+  color: var(--ink-tutor, #2B4CB8);
   outline: none;
 }
 
@@ -910,7 +912,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
 }
 
 .desk-starter.picked {
-  color: #1B4FFF;
+  color: var(--ink-tutor, #2B4CB8);
 }
 
 .desk-starter-idx {
@@ -919,13 +921,13 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
-  color: rgba(18, 20, 23, 0.28);
+  color: rgba(38, 38, 38, 0.32);
   transition: color 180ms var(--ease-desk);
 }
 
 .desk-starter:hover .desk-starter-idx,
 .desk-starter:focus-visible .desk-starter-idx {
-  color: rgba(27, 79, 255, 0.72);
+  color: rgba(230, 0, 0, 0.78);
 }
 
 .desk-starter-ink {
@@ -1083,20 +1085,20 @@ body.desk-on.desk-focus .desk-right:hover {
 
 body.desk-on.desk-focus .desk-frame {
   background:
-    radial-gradient(110% 44% at 50% 108%, rgba(36, 72, 150, 0.10) 0%, transparent 58%),
-    linear-gradient(180deg, #020305 0%, #05070B 100%);
+    radial-gradient(110% 44% at 50% 108%, rgba(200, 162, 122, 0.08) 0%, rgba(230, 0, 0, 0.04) 38%, transparent 60%),
+    linear-gradient(180deg, #090808 0%, #11100F 100%);
 }
 
 body.desk-on.desk-focus .desk-frame::before {
   background:
-    radial-gradient(66% 24% at 50% 99%, rgba(255, 224, 172, 0.40) 0%, rgba(255, 212, 152, 0.16) 46%, transparent 80%),
-    radial-gradient(80% 62% at 50% 40%, rgba(255, 238, 200, 0.22) 0%, rgba(255, 226, 178, 0.07) 50%, transparent 78%);
+    radial-gradient(66% 24% at 50% 99%, rgba(200, 162, 122, 0.34) 0%, rgba(255, 224, 172, 0.14) 46%, transparent 80%),
+    radial-gradient(80% 62% at 50% 40%, rgba(255, 238, 200, 0.20) 0%, rgba(200, 162, 122, 0.07) 50%, transparent 78%);
 }
 
 body.desk-on.desk-focus .scroller {
   box-shadow:
     0 44px 110px -12px rgba(0, 0, 0, 0.90),
-    0 22px 58px -12px rgba(255, 224, 174, 0.24),
+    0 22px 58px -12px rgba(200, 162, 122, 0.24),
     0 0 0 1px rgba(255, 240, 214, 0.12);
 }
 

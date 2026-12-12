@@ -57,6 +57,7 @@ function buildOwl() {
   return svg("svg", { class: "dc-owl", viewBox: "0 0 48 48", "aria-hidden": "true", focusable: "false" },
     svg("g", { class: "dc-head" },
       svg("path", { class: "dc-body", d: "M6 8.5 L16.5 15 H31.5 L42 8.5 V36 A8 8 0 0 1 34 44 H14 A8 8 0 0 1 6 36 Z" }),
+      svg("path", { class: "dc-shade", d: "M42 32.5 V36 A8 8 0 0 1 34 44 H14 A8 8 0 0 1 6 36 V32.5 Q24 38.5 42 32.5 Z" }),
       svg("path", { class: "dc-brow dc-brow-l", d: "M11.5 17.6 L22 18.6" }),
       svg("path", { class: "dc-brow dc-brow-r", d: "M26 18.6 L36.5 17.6" }),
       eye(17.25), eye(30.75),
