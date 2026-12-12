@@ -29,9 +29,9 @@ A zero-dependency Manifest V3 Chrome extension that scrapes EPFL Moodle course s
    - The EPFL-red floating **LemanThink · Prof Hoo** banner in the bottom-right corner showing the detected course title and `N weeks · M items`.
    - An inline **Ask Prof Hoo** pill button next to each course resource.
 4. Click **Sync Course to LemanThink** (either in the floating banner or in the toolbar popup):
-   - The extension imports the course into LemanThink and opens the generated study plan at `http://127.0.0.1:3000/#/c/<courseId>/study-plan`.
+   - The extension imports the course into LemanThink and opens the 3-pane Spatial Study Desk at `http://127.0.0.1:3000/#/c/<courseId>`.
 5. Click **Ask Prof Hoo** next to any activity:
-   - Reuses the session-cached `courseId` (or syncs automatically on first click) and opens `http://127.0.0.1:3000/#/c/<courseId>/notebooks?ask=<encodedTitle>` in a new tab.
+   - Reuses the session-cached `courseId` (or syncs automatically on first click) and opens `http://127.0.0.1:3000/#/c/<courseId>?ask=<encodedTitle>` directly in the Spatial Study Desk with your question pre-filled.
 
 ## Using with Live EPFL Moodle (`https://moodle.epfl.ch`)
 
@@ -95,8 +95,8 @@ POST {apiBase}/api/moodle/import
 
 ### Deep Links Opened by the Extension
 
-- **After course sync:** `{apiBase}/#/c/{courseId}/study-plan`
-- **On "Ask Prof Hoo" click:** `{apiBase}/#/c/{courseId}/notebooks?ask={encodeURIComponent(item.title)}`
+- **After course sync:** `{apiBase}/#/c/{courseId}` (opens directly in the Spatial Study Desk)
+- **On "Ask Prof Hoo" click:** `{apiBase}/#/c/{courseId}?ask={encodeURIComponent(item.title)}`
 
 ## Troubleshooting
 

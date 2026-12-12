@@ -819,7 +819,7 @@
 
         const studyPlanUrl = `${apiBase}/#/c/${encodeURIComponent(
           course.id
-        )}/study-plan`;
+        )}`;
 
         setCachedSyncEntry({
           courseId: course.id,
@@ -832,7 +832,7 @@
           "success",
           `Synced ${weeksCount} week${weeksCount === 1 ? "" : "s"}, ${itemsCount} item${itemsCount === 1 ? "" : "s"}!`,
           studyPlanUrl,
-          "Open Study Plan →"
+          "Open Spatial Desk →"
         );
 
         if (openStudyPlan) {
@@ -900,7 +900,7 @@
     const askQuery = encodeURIComponent(item.title || "this resource");
     const targetUrl = `${apiBase}/#/c/${encodeURIComponent(
       courseId
-    )}/notebooks?ask=${askQuery}`;
+    )}?ask=${askQuery}`;
 
     const win = openExternalTab(targetUrl);
     if (!win) {
