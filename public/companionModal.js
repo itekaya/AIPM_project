@@ -183,13 +183,14 @@ export function openCompanionModal({ pageId, pageTitle = "", presence = null, on
 
   function renderSwitcher() {
     const lan = normalizeBase(state.urls.lan);
-    const origin = normalizeBase(state.urls.origin);
-    const showSwitch = !state.revoked && !state.loading && Boolean(lan && origin && lan !== origin);
+    const pub = normalizeBase(state.urls.preferred || state.urls.origin);
+    const showSwitch = !state.revoked && !state.loading && Boolean(lan && pub && lan !== pub);
     switcherHost.hidden = !showSwitch;
     if (!showSwitch) {
       switcherHost.replaceChildren();
       return;
     }
+    const pubKey = state.urls.preferred && state.urls.preferred !== state.urls.lan ? "preferred" : "origin";
     const makeTab = (key, label) => h("button", {
       type: "button",
       class: `companion-url-tab${state.selectedKey === key ? " is-active" : ""}`,
@@ -200,8 +201,8 @@ export function openCompanionModal({ pageId, pageTitle = "", presence = null, on
       }
     }, label);
     switcherHost.replaceChildren(
-      makeTab("lan", L.lanLabel),
-      makeTab("origin", L.originLabel)
+      makeTab(pubKey, L.originLabel),
+      makeTab("lan", L.lanLabel)
     );
   }
 
@@ -295,9 +296,9 @@ export function openCompanionModal({ pageId, pageTitle = "", presence = null, on
         lan: normalizeBase(urls.lan || ""),
         origin: normalizeBase(urls.origin || location.origin)
       };
-      if (state.urls.lan && state.urls.preferred === state.urls.lan) state.selectedKey = "lan";
-      else if (state.urls.origin && state.urls.preferred === state.urls.origin) state.selectedKey = "origin";
-      else state.selectedKey = "preferred";
+      if (state.urls.preferred && state.urls.preferred !== state.urls.lan) state.selectedKey = "preferred";
+      else if (state.urls.lan) state.selectedKey = "lan";
+      else state.selectedKey = "origin";
 
       if (res?.presence && typeof res.presence === "object") {
         state.presence = {
@@ -377,6 +378,7 @@ export function openCompanionModal({ pageId, pageTitle = "", presence = null, on
     closed = true;
     clearTimeout(copyTimer);
     offBus();
+    bus.emit("companion:modal", { open: false, pageId: state.pageId });
     window.removeEventListener("keydown", onWindowKey, true);
     backdrop.remove();
     if (activeModal === handle) activeModal = null;
@@ -386,6 +388,7 @@ export function openCompanionModal({ pageId, pageTitle = "", presence = null, on
   activeModal = handle;
 
   document.body.append(backdrop);
+  bus.emit("companion:modal", { open: true, pageId: state.pageId });
   closeBtn.focus();
   mintToken();
 

@@ -6,9 +6,11 @@ import { api, getCompanionToken as readApiCompanionToken } from "./api.js";
 import { accessHeaders } from "./access.js";
 import { S } from "./strings.js";
 import { rememberPage } from "./shell.js";
+import { bus } from "./deskBus.js";
 
 const SAVE_DELAY_MS = 1500;
 const SYNC_DELAY_MS = 180;
+const POLL_SYNC_MS = 1200;
 const RETRY_MS = 5000;
 const KEEPALIVE_MAX = 60 * 1024; // browsers reject keepalive bodies above ~64 KB
 
@@ -60,6 +62,10 @@ export function createPageView({
   let retryTimer = 0;
 
   let es = null;
+  let sseDelivered = false;
+  let pollTimer = 0;
+  let pollInFlight = false;
+  let companionModalOpen = false;
   let reconnectTimer = 0;
   let reconnectAttempt = 0;
   let syncSupported = true;
@@ -131,15 +137,88 @@ export function createPageView({
     clearTimeout(reconnectTimer);
     reconnectTimer = 0;
     reconnectAttempt = 0;
+    sseDelivered = false;
+    clearInterval(pollTimer);
+    pollTimer = 0;
     if (es) {
       try { es.close(); } catch { /* ignore */ }
       es = null;
     }
   }
 
+  function applyIncomingState(id, payload) {
+    if (!payload || typeof payload !== "object" || pageId !== id) return;
+    if (payload.presence && typeof payload.presence === "object") {
+      emitPresence(payload.presence);
+    }
+    if (payload.sourceClientId && payload.sourceClientId === clientId) return;
+    const incomingRev = Number(payload.rev);
+    if (Number.isFinite(incomingRev) && incomingRev <= rev && !payload.forceApply) return;
+    if (inFlight && !payload.forceApply) return;
+
+    if (Number.isFinite(incomingRev)) rev = incomingRev;
+    if (typeof payload.title === "string" && payload.title !== savedTitle) {
+      savedTitle = payload.title;
+      if (els.title && document.activeElement !== els.title) {
+        els.title.textContent = payload.title;
+      }
+    }
+    if (payload.doc && typeof payload.doc === "object") {
+      if (typeof board.applyRemoteDoc === "function") board.applyRemoteDoc(payload.doc);
+      else board.load(payload.doc);
+      try { onRemoteDocCb?.(payload.doc, payload); } catch { /* ignore */ }
+      window.dispatchEvent(new CustomEvent("lt:remote-doc", { detail: { pageId: id, ...payload } }));
+    }
+  }
+
+  async function pollState(id = pageId) {
+    if (!id || pageId !== id || pollInFlight) return;
+    if (document.visibilityState === "hidden") return;
+    if (document.getElementById("access-overlay")) return;
+    pollInFlight = true;
+    try {
+      const device = isCanvasOnly() ? "ipad" : "laptop";
+      const q = new URLSearchParams({
+        sinceRev: String(rev),
+        clientId,
+        device
+      });
+      const reqTarget = withCompanion(`/api/pages/${encodeURIComponent(id)}/state?${q.toString()}`);
+      const data = await api(reqTarget.path, { headers: reqTarget.headers });
+      if (pageId !== id || !data) return;
+      if (data.presence) emitPresence(data.presence);
+      if (data.changed && data.doc && !dirty && !inFlight) {
+        applyIncomingState(id, { rev: data.rev, title: data.title, doc: data.doc, presence: data.presence });
+      }
+    } catch {
+      // Transient offline or auth lock; SSE or next heartbeat will recover.
+    } finally {
+      pollInFlight = false;
+    }
+  }
+
+  function startPollLoop(id) {
+    clearInterval(pollTimer);
+    pollTimer = setInterval(() => {
+      if (!pageId || pageId !== id) return;
+      if (document.visibilityState === "hidden") return;
+      // Poll whenever SSE hasn't delivered a frame (e.g. buffering HTTP/2 proxy) OR an iPad/QR session is active.
+      if (!sseDelivered || companionModalOpen || presence.ipadCount > 0 || isCanvasOnly()) {
+        pollState(id);
+      }
+    }, POLL_SYNC_MS);
+    // Fire one quick check after 400ms so companion presence updates immediately even if SSE is proxy-buffered.
+    setTimeout(() => {
+      if (pageId === id && (!sseDelivered || companionModalOpen || isCanvasOnly())) pollState(id);
+    }, 400);
+  }
+
   function connectStream(id) {
     disconnectStream();
-    if (!id || typeof EventSource !== "function") return;
+    if (!id) return;
+    startPollLoop(id);
+    if (typeof EventSource !== "function") return;
+    if (document.getElementById("access-overlay")) return;
 
     const device = isCanvasOnly() ? "ipad" : "laptop";
     const q = new URLSearchParams({ clientId, device });
@@ -162,6 +241,7 @@ export function createPageView({
 
     stream.addEventListener("presence", (ev) => {
       if (es !== stream || pageId !== id) return;
+      sseDelivered = true;
       try {
         const data = JSON.parse(ev.data || "{}");
         emitPresence(data);
@@ -172,29 +252,14 @@ export function createPageView({
 
     stream.addEventListener("doc", (ev) => {
       if (es !== stream || pageId !== id) return;
+      sseDelivered = true;
       let payload;
       try {
         payload = JSON.parse(ev.data || "{}");
       } catch {
         return;
       }
-      if (!payload || typeof payload !== "object") return;
-      if (payload.sourceClientId && payload.sourceClientId === clientId) return;
-      if (Number.isFinite(payload.rev) && payload.rev < rev) return;
-
-      if (Number.isFinite(payload.rev)) rev = payload.rev;
-      if (typeof payload.title === "string" && payload.title !== savedTitle) {
-        savedTitle = payload.title;
-        if (els.title && document.activeElement !== els.title) {
-          els.title.textContent = payload.title;
-        }
-      }
-      if (payload.doc && typeof payload.doc === "object") {
-        if (typeof board.applyRemoteDoc === "function") board.applyRemoteDoc(payload.doc);
-        else board.load(payload.doc);
-        try { onRemoteDocCb?.(payload.doc, payload); } catch { /* ignore */ }
-        window.dispatchEvent(new CustomEvent("lt:remote-doc", { detail: { pageId: id, ...payload } }));
-      }
+      applyIncomingState(id, payload);
     });
 
     stream.onerror = () => {
@@ -202,10 +267,11 @@ export function createPageView({
       try { stream.close(); } catch { /* ignore */ }
       es = null;
       if (pageId !== id) return;
+      if (document.getElementById("access-overlay")) return;
       const delay = Math.min(10_000, Math.round(1000 * Math.pow(1.6, reconnectAttempt++)));
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(() => {
-        if (pageId === id) connectStream(id);
+        if (pageId === id && !document.getElementById("access-overlay")) connectStream(id);
       }, delay);
     };
   }
@@ -398,8 +464,14 @@ export function createPageView({
     document.execCommand("insertText", false, text);
   });
 
+  bus.on("companion:modal", (d) => {
+    companionModalOpen = Boolean(d?.open);
+    if (companionModalOpen && pageId) pollState(pageId);
+  });
+
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") save({ keepalive: true });
+    else if (pageId) pollState(pageId);
   });
   window.addEventListener("pagehide", () => {
     save({ keepalive: true });

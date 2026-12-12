@@ -33,12 +33,10 @@ function resolveCompanionUrls(req, env = {}) {
 
   const lanIps = getLanIps();
   const lanIp = lanIps[0] || null;
-  const effectivePort = port || (req.socket?.localPort ? String(req.socket.localPort) : "");
-  const portSuffix = effectivePort && effectivePort !== "80" && effectivePort !== "443" ? `:${effectivePort}` : "";
+  const localPort = req.socket?.localPort ? String(req.socket.localPort) : (port || "3000");
+  const lanPortSuffix = localPort && localPort !== "80" && localPort !== "443" ? `:${localPort}` : "";
 
-  const lan = isLocal
-    ? (lanIp ? `http://${lanIp}${portSuffix}` : null)
-    : (lanIps.includes(hostname) ? origin : null);
+  const lan = lanIp ? `http://${lanIp}${lanPortSuffix}` : (lanIps.includes(hostname) ? origin : null);
   const preferred = publicUrl || (!isLocal ? origin : (lan || origin));
   return { preferred, lan, origin };
 }
@@ -210,6 +208,27 @@ export function coursesRouter({ storage, companion = null, syncHub = null, env =
     const clientId = typeof req.query?.clientId === "string" ? req.query.clientId : undefined;
     const device = typeof req.query?.device === "string" ? req.query.device : "laptop";
     syncHub.subscribe(found.page.id, res, { clientId, device });
+  });
+
+  // Lightweight live sync state endpoint: keeps presence & doc updates sub-second even behind SSE-buffering proxies.
+  r.get("/api/pages/:id/state", (req, res) => {
+    const found = repo.getPage(db, req.params.id);
+    if (!found) return notFound(res, "Page");
+    const clientId = typeof req.query?.clientId === "string" ? req.query.clientId : undefined;
+    const device = typeof req.query?.device === "string" ? req.query.device : "laptop";
+    const presence = syncHub
+      ? (clientId ? syncHub.touchPeer(found.page.id, { clientId, device }) : syncHub.presence(found.page.id))
+      : { deviceCount: 0, ipadCount: 0, devices: [] };
+    const sinceRev = req.query?.sinceRev !== undefined ? Number(req.query.sinceRev) : NaN;
+    const changed = !Number.isFinite(sinceRev) || found.page.rev !== sinceRev;
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      rev: found.page.rev,
+      title: found.page.title,
+      presence,
+      changed,
+      ...(changed ? { doc: found.page.doc } : {})
+    });
   });
 
   // Issues an ephemeral single-page companion pairing token + QR URLs for iPad handoff.

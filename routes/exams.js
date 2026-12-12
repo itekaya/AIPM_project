@@ -22,8 +22,8 @@ export function examsRouter({ storage, runner }) {
   const { db } = storage;
   const r = express.Router();
   // Answer submissions carry handwriting images and have their own, larger limit.
+  // Attach small JSON parser per-route so it never intercepts other routers (e.g. PUT /api/pages/:id).
   const small = express.json({ limit: "50kb" });
-  r.use((req, res, next) => (/\/attempts\/[^/]+\/submit$/.test(req.path) ? next() : small(req, res, next)));
 
   const bad = (res, error, status = 400) => res.status(status).json({ error });
   const notFound = (res, what) => bad(res, `${what} not found. Reload the course and try again.`, 404);
@@ -46,7 +46,7 @@ export function examsRouter({ storage, runner }) {
     res.json({ profile: p.profile, basis: p.profile.basis, updatedAt: p.updatedAt });
   });
 
-  r.post("/api/courses/:id/exam-profile", (req, res) => {
+  r.post("/api/courses/:id/exam-profile", small, (req, res) => {
     const course = getCourse(db, req.params.id);
     if (!course) return notFound(res, "Course");
     const parsedLang = parseLanguageOption(req.body?.language);
@@ -66,7 +66,7 @@ export function examsRouter({ storage, runner }) {
     res.status(202).json({ jobId });
   });
 
-  r.post("/api/courses/:id/exams", (req, res) => {
+  r.post("/api/courses/:id/exams", small, (req, res) => {
     const course = getCourse(db, req.params.id);
     if (!course) return notFound(res, "Course");
     if (!getCourseMap(db, course.id)) return bad(res, "Build the course knowledge first: upload material and wait for the course map.");
@@ -118,7 +118,7 @@ export function examsRouter({ storage, runner }) {
     res.json({ ok: true });
   });
 
-  r.post("/api/exams/:id/attempts", (req, res) => {
+  r.post("/api/exams/:id/attempts", small, (req, res) => {
     const out = attempts.createAttempt({ storage }, req.params.id, { timed: Boolean(req.body?.timed) });
     if (out.notFound) return notFound(res, "Exam");
     if (out.error) return bad(res, out.error, 409);
@@ -138,7 +138,7 @@ export function examsRouter({ storage, runner }) {
     res.status(202).json({ jobId: out.jobId });
   });
 
-  r.post("/api/attempts/:id/retry", (req, res) => {
+  r.post("/api/attempts/:id/retry", small, (req, res) => {
     const out = attempts.retryAttempt({ storage, runner }, req.params.id);
     if (out.notFound) return notFound(res, "Attempt");
     if (out.conflict) return bad(res, "This attempt is not waiting for a retry.", 409);

@@ -74,7 +74,7 @@ function isCompanionAllowed(method, fullPath, pageId) {
   const m = String(method || "").toUpperCase();
   if (fullPath === "/api/blobs") return m === "POST";
   if (/^\/files\/[0-9a-f]{64}$/.test(fullPath)) return m === "GET";
-  const match = /^\/api\/pages\/([^/]+)(\/stream|\/sync)?$/.exec(fullPath);
+  const match = /^\/api\/pages\/([^/]+)(\/stream|\/sync|\/state)?$/.exec(fullPath);
   if (!match) return false;
   let targetId;
   try {
@@ -85,7 +85,7 @@ function isCompanionAllowed(method, fullPath, pageId) {
   if (targetId !== pageId) return false;
   const suffix = match[2] || "";
   if (!suffix) return m === "GET" || m === "PUT" || m === "PATCH";
-  if (suffix === "/stream") return m === "GET";
+  if (suffix === "/stream" || suffix === "/state") return m === "GET";
   if (suffix === "/sync") return m === "POST";
   return false;
 }

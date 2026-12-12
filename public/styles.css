@@ -7886,7 +7886,7 @@ body.mode-stylus .photo-btn-label {
 }
 
 body.desk-on .exam-banner {
-  top: calc(var(--desk-gap, 10px) + 60px);
+  top: calc(var(--desk-gap, 10px) + var(--desk-tab-h, 36px) + 58px);
   left: calc(var(--desk-paper-l, 0px) + (100vw - var(--desk-paper-l, 0px) - var(--desk-paper-r, 0px)) / 2);
   max-width: calc(100vw - var(--desk-paper-l, 0px) - var(--desk-paper-r, 0px) - 24px);
 }

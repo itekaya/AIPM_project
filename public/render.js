@@ -1458,22 +1458,42 @@ function partialPoints(op, len) {
   return out;
 }
 
-// Printed (not handwritten) blocks on a light card: used for exam questions and the exam header.
-// blocks: [{ text, weight?, indent?, gap? }]. LaTeX becomes plain text; ^ and _ are drawn raised and lowered by the text ops.
+// Printed (not handwritten) blocks on a warm archival card: used for exam questions and the exam header.
+// blocks: [{ text, weight?, indent?, gap? }]. Strips Markdown bold/italic markers and renders LaTeX cleanly with math: true.
+function cleanPrintedMd(text) {
+  return String(text || "")
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, inner) => latexToPlain(inner.trim()))
+    .replace(/(^|[^\w\\])\$([^$\n]+?)\$(?!\d)/g, (_, pre, inner) => pre + latexToPlain(inner.trim()))
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/(^|[\s(])\*([^*\n]+?)\*(?=[\s).,;:!?]|$)/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1");
+}
+
 export function layoutPrinted(ctx, blocks, width) {
-  const pad = 16;
-  const size = 17;
+  const pad = 18;
+  const size = 16.5;
   const lineHeight = 25;
   const ops = [];
   let y = pad;
   for (const b of blocks) {
     const indent = b.indent || 0;
-    const r = textOps(ctx, latexToPlain(b.text), { x: pad + indent, y, size, lineHeight, color: "#222228", weight: b.weight || 400, maxWidth: width - 2 * pad - indent, font: "ui" });
+    const cleaned = latexToPlain(cleanPrintedMd(b.text));
+    const r = textOps(ctx, cleaned, {
+      x: pad + indent,
+      y,
+      size,
+      lineHeight,
+      color: "#1E1D1A",
+      weight: b.weight || 400,
+      maxWidth: width - 2 * pad - indent,
+      font: "ui",
+      math: true
+    });
     ops.push(...r.ops);
     y += r.h + (b.gap ?? 8);
   }
   const h = Math.ceil(y + pad - 8);
-  return { w: width, h, ops: [{ t: "card", x: 0, y: 0, w: width, h, r: 12, color: "#f4f4f5" }, ...ops] };
+  return { w: width, h, ops: [{ t: "card", x: 0, y: 0, w: width, h, r: 12, color: "#F4EFE6", stroke: "rgba(38, 34, 28, 0.11)" }, ...ops] };
 }
 
 // An exam question: bold label with its points, the statement, then each sub-question with its points.

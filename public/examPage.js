@@ -182,7 +182,7 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
   async function layout() {
     const { exam } = await api(`/api/exams/${st.examId}`);
     const w = zoneWidth();
-    let y = 90;
+    let y = 136;
     const head = R.layoutPrinted(board.ctx, [
       { text: exam.title, weight: 700 },
       exam.instructions ? { text: exam.instructions } : { text: "" },

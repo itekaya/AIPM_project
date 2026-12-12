@@ -723,7 +723,7 @@ body.desk-on .composer-wrap {
 
 body.desk-on .zoom-pill {
   right: calc(var(--desk-paper-r) + 14px);
-  bottom: calc(var(--desk-gap-b) + 14px);
+  bottom: calc(var(--desk-gap-b) + 92px);
   transition: right 420ms var(--ease-desk), opacity 240ms var(--ease-desk);
 }
 
@@ -1712,48 +1712,62 @@ body.desk-on .composer-wrap {
   container-type: inline-size;
 }
 
-/* Stylus mode has extra pen/move/eraser/lasso buttons in .dock: keep them compact so they never collide with .topbar-right */
-body.desk-on.mode-stylus .topbar {
+/* Both Laptop & Stylus modes now expose the full infinite canvas toolbar: keep .topbar compact & flex-safe so buttons never collide */
+body.desk-on .topbar {
   gap: 6px;
 }
 
-body.desk-on.mode-stylus .dock .icon-btn {
-  width: 30px;
-  height: 30px;
+body.desk-on .topbar .dock {
+  gap: 1px;
+  padding: 4px 5px;
 }
 
-body.desk-on.mode-stylus .dock .diagram-trigger {
-  width: 30px !important;
+body.desk-on .topbar .dock .icon-btn {
+  width: 29px;
+  height: 29px;
 }
 
-body.desk-on.mode-stylus .dock-divider {
+body.desk-on .topbar .dock .diagram-trigger {
+  width: 29px !important;
+  height: 29px;
+}
+
+body.desk-on .topbar .dock-divider {
   margin: 0 2px;
 }
 
-body.desk-on.mode-stylus .topbar .crumbs .save-status,
-body.desk-on.mode-stylus .topbar .crumbs #prev-page,
-body.desk-on.mode-stylus .topbar .crumbs #next-page,
-body.desk-on.mode-stylus .topbar .crumbs #new-page {
+/* #desk-canvases above the paper already shows & renames the active sheet, so keep .crumbs ultra-compact inside .topbar */
+body.desk-on .topbar .crumbs {
+  padding: 4px;
+  gap: 2px;
+}
+
+body.desk-on .topbar .crumbs .save-status,
+body.desk-on .topbar .crumbs .crumb-title,
+body.desk-on .topbar .crumbs #prev-page,
+body.desk-on .topbar .crumbs #next-page,
+body.desk-on .topbar .crumbs #new-page {
   display: none;
 }
 
-body.desk-on.mode-stylus .topbar .crumbs .crumb-title {
-  max-width: 11ch;
+body.desk-on .topbar-right {
+  gap: 5px;
 }
 
-body.desk-on.mode-stylus .topbar-right {
-  gap: 6px;
+body.desk-on .topbar-right .companion-btn {
+  height: 36px;
+  padding: 0 9px;
 }
 
-body.desk-on.mode-stylus .topbar-right .wb-palette-btn {
-  width: 36px;
-  min-width: 36px;
-  height: 38px;
+body.desk-on .topbar-right .wb-palette-btn {
+  width: 34px;
+  min-width: 34px;
+  height: 36px;
   padding: 0;
 }
 
-body.desk-on.mode-stylus .topbar-right .input-mode-btn {
-  height: 30px;
+body.desk-on .topbar-right .input-mode-btn {
+  height: 28px;
   padding: 0 7px;
 }
 
