@@ -1,0 +1,879 @@
+/* ==========================================================================
+   Spatial Desk frame: "a desk at night by the lake".
+   z0 desk (#desk-frame) · z1 paper (#desk-paper: the lit whiteboard sheet) · z2 stage surfaces (#desk-stage)
+   z3 obsidian-glass wings (#desk-left rail, #desk-right coach) · beam overlay on top.
+   Pane modules own their contents; this file owns geometry, materials, light and motion of the frame.
+   ========================================================================== */
+
+:root {
+  --desk-l: 264px;
+  --desk-r: 320px;
+  --desk-gap: 10px;
+  --desk-split: 0px;
+  --ease-desk: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* pane material: build pane UIs against these, never hardcode */
+  --pane-ink: #E9ECF2;
+  --pane-ink-2: #8B93A5;
+  --pane-ink-3: #566074;
+  --pane-line: rgba(255, 255, 255, 0.07);
+  --pane-well: rgba(255, 255, 255, 0.035);
+  --pane-glass: rgba(18, 23, 34, 0.72);
+  --ctx: #5B8CFF;
+  --ctx-soft: rgba(91, 140, 255, 0.14);
+  --ctx-glow: 0 0 0 1px rgba(91, 140, 255, 0.55), 0 0 24px rgba(91, 140, 255, 0.45);
+  --lit-emerald: #10D38E;
+  --lit-ochre: #F2A33A;
+  --lit-vermilion: #FF5A4E;
+
+  --desk-paper-l: calc(var(--desk-l) + var(--desk-gap));
+  --desk-paper-r: calc(var(--desk-r) + var(--desk-gap) + var(--desk-split));
+  --desk-glass-capsule: rgba(13, 17, 25, 0.86);
+  --desk-capsule-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 40px -16px rgba(0, 0, 0, 0.6),
+    0 4px 10px -4px rgba(0, 0, 0, 0.35);
+}
+
+/* #view-page owns --desk-split (set by the stage for the Reader split) */
+#view-page {
+  --desk-paper-r: calc(var(--desk-r) + var(--desk-gap) + var(--desk-split, 0px));
+}
+
+/* ---------- z0: the desk ---------- */
+.desk-frame,
+.desk-pane,
+.desk-gutter,
+.desk-beam,
+.desk-focus-line {
+  display: none;
+}
+
+body.desk-on {
+  background: #07090D;
+}
+
+body.desk-on .desk-frame {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 60% at 50% 118%, rgba(46, 86, 160, 0.22) 0%, rgba(46, 86, 160, 0.06) 42%, transparent 70%),
+    linear-gradient(180deg, #07090D 0%, #0D1119 100%);
+}
+
+/* the warm pool of lamp light the paper throws onto the desk around it */
+body.desk-on .desk-frame::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--desk-paper-l);
+  right: var(--desk-paper-r);
+  background: radial-gradient(70% 55% at 50% 38%, rgba(255, 238, 205, 0.10) 0%, rgba(255, 238, 205, 0.03) 45%, transparent 75%);
+  filter: blur(18px);
+  transform: scale(1.08);
+  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), opacity 650ms var(--ease-desk);
+}
+
+/* 2-3% film grain over the whole desk */
+body.desk-on .desk-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.035;
+  mix-blend-mode: screen;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+/* ---------- z3: obsidian-glass wings ---------- */
+body.desk-on .desk-pane {
+  display: block;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  overflow: hidden;
+  color: var(--pane-ink);
+  background: var(--pane-glass);
+  backdrop-filter: blur(20px) saturate(130%);
+  -webkit-backdrop-filter: blur(20px) saturate(130%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  font-family: var(--sans);
+  font-size: 13px;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: width 420ms var(--ease-desk), opacity 650ms var(--ease-desk), filter 650ms var(--ease-desk);
+}
+
+body.desk-on .desk-left {
+  left: 0;
+  width: var(--desk-l);
+}
+
+body.desk-on .desk-right {
+  right: 0;
+  width: var(--desk-r);
+}
+
+/* lamp spill: the edge of each wing that faces the paper catches a little warm light */
+body.desk-on .desk-pane::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 0%, rgba(255, 240, 214, 0.16) 30%, rgba(255, 240, 214, 0.08) 70%, transparent 100%);
+  z-index: 1;
+}
+
+body.desk-on .desk-left::before { right: 0; }
+body.desk-on .desk-right::before { left: 0; }
+
+/* context ripple: a receiving wing breathes in the context light once */
+body.desk-on .desk-pane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 1;
+}
+
+body.desk-on .desk-left::after {
+  background: linear-gradient(270deg, rgba(91, 140, 255, 0.20) 0%, rgba(91, 140, 255, 0.05) 18%, transparent 46%);
+}
+
+body.desk-on .desk-right::after {
+  background: linear-gradient(90deg, rgba(91, 140, 255, 0.20) 0%, rgba(91, 140, 255, 0.05) 18%, transparent 46%);
+}
+
+body.desk-on .desk-pane.desk-ripple::after {
+  animation: desk-wing-ripple 700ms var(--ease-desk);
+}
+
+@keyframes desk-wing-ripple {
+  0% { opacity: 0; }
+  35% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* ---------- z1: the lit paper ---------- */
+body.desk-on .desk-paper {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+body.desk-on .scroller {
+  pointer-events: auto;
+  top: var(--desk-gap);
+  bottom: var(--desk-gap);
+  left: var(--desk-paper-l);
+  right: var(--desk-paper-r);
+  border-radius: 14px;
+  background: #F5F4EF;
+  box-shadow:
+    0 30px 80px -20px rgba(0, 0, 0, 0.6),
+    0 8px 22px -10px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.05);
+  scrollbar-color: rgba(18, 20, 23, 0.22) transparent;
+  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), box-shadow 420ms var(--ease-desk), filter 650ms var(--ease-desk);
+}
+
+/* The lamp: the centre of the sheet is brighter, the edges fall off (#FCFBF7 -> #E8E6DE). It sits above the
+   canvas (which paints its own flat paper) and multiplies, so ink stays crisp and nothing is intercepted. */
+body.desk-on .desk-paper::before,
+body.desk-on .desk-paper::after {
+  content: "";
+  position: absolute;
+  top: var(--desk-gap);
+  bottom: var(--desk-gap);
+  left: var(--desk-paper-l);
+  right: var(--desk-paper-r);
+  border-radius: 14px;
+  pointer-events: none;
+  z-index: 5;
+  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), opacity 650ms var(--ease-desk), box-shadow 300ms var(--ease-desk);
+}
+
+body.desk-on .desk-paper::before {
+  mix-blend-mode: multiply;
+  background:
+    radial-gradient(85% 70% at 50% 34%, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 38%, rgba(232, 230, 222, 0.55) 78%, rgba(214, 211, 200, 0.85) 100%);
+}
+
+/* paper edge + drop / ripple glow */
+body.desk-on .desk-paper::after {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(18, 20, 23, 0.05);
+}
+
+body.desk-on .desk-paper.desk-ripple::after {
+  animation: desk-paper-ripple 700ms var(--ease-desk);
+}
+
+@keyframes desk-paper-ripple {
+  0% { box-shadow: inset 0 0 0 0 rgba(27, 79, 255, 0), 0 0 0 0 rgba(91, 140, 255, 0); }
+  35% { box-shadow: inset 0 0 0 1.5px rgba(27, 79, 255, 0.55), 0 0 36px 2px rgba(91, 140, 255, 0.35); }
+  100% { box-shadow: inset 0 0 0 0 rgba(27, 79, 255, 0), 0 0 0 0 rgba(91, 140, 255, 0); }
+}
+
+body.desk-on.desk-drop .desk-paper::after,
+body.desk-on.rl-over-paper .desk-paper::after {
+  box-shadow: inset 0 0 0 2px rgba(27, 79, 255, 0.65), inset 0 0 60px rgba(27, 79, 255, 0.10), 0 0 44px 4px rgba(91, 140, 255, 0.38);
+}
+
+body.desk-on.rl-dragging .scroller {
+  box-shadow:
+    0 36px 90px -18px rgba(0, 0, 0, 0.66),
+    0 0 0 1px rgba(91, 140, 255, 0.28),
+    0 0 30px rgba(91, 140, 255, 0.16);
+}
+
+body.desk-on.desk-drop .desk-paper .drop-hint,
+body.desk-on.rl-over-paper .desk-paper .drop-hint {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* geometry follows the wings live while dragging a gutter */
+body.desk-resizing .scroller,
+body.desk-resizing .desk-pane,
+body.desk-resizing .topbar,
+body.desk-resizing .composer-wrap,
+body.desk-resizing .desk-paper::before,
+body.desk-resizing .desk-paper::after,
+body.desk-resizing .desk-frame::before,
+body.desk-resizing .desk-stage-mount,
+body.desk-resizing .desk-gutter {
+  transition: none !important;
+}
+
+body.desk-resizing,
+body.desk-resizing * {
+  cursor: col-resize !important;
+}
+
+/* ---------- z2: stage mount (pane module draws inside; empty = see-through) ---------- */
+.desk-stage-mount {
+  display: none;
+}
+
+body.desk-on .desk-stage-mount {
+  display: block;
+  position: fixed;
+  top: var(--desk-gap);
+  bottom: var(--desk-gap);
+  left: var(--desk-paper-l);
+  right: calc(var(--desk-r) + var(--desk-gap));
+  z-index: 2;
+  pointer-events: none;
+  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk);
+}
+
+/* ---------- gutters ---------- */
+body.desk-on .desk-gutter {
+  display: block;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: var(--desk-gap);
+  z-index: 4;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk);
+}
+
+body.desk-on .desk-gutter-l { left: var(--desk-l); }
+body.desk-on .desk-gutter-r { right: var(--desk-r); }
+
+.desk-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 36px;
+  border-radius: 3px;
+  transform: translate(-50%, -50%);
+  background: rgba(255, 255, 255, 0.10);
+  transition: background 160ms var(--ease-desk), height 160ms var(--ease-desk), box-shadow 160ms var(--ease-desk);
+}
+
+body.desk-on .desk-gutter:hover .desk-grip,
+body.desk-on .desk-gutter:focus-visible .desk-grip,
+body.desk-resizing .desk-gutter .desk-grip {
+  height: 64px;
+  background: var(--ctx);
+  box-shadow: 0 0 14px rgba(91, 140, 255, 0.65);
+}
+
+/* ---------- floating controls on the paper: dark glass capsules (Freeform-style) ---------- */
+body.desk-on .topbar {
+  top: calc(var(--desk-gap) + 10px);
+  left: calc(var(--desk-paper-l) + 10px);
+  right: calc(var(--desk-paper-r) + 10px);
+  z-index: 20;
+  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk);
+}
+
+body.desk-on.debug-ui .topbar {
+  right: calc(var(--desk-paper-r) + 10px);
+}
+
+body.desk-on .composer-wrap {
+  bottom: calc(var(--desk-gap) + 14px);
+  left: calc(var(--desk-paper-l) + (100vw - var(--desk-paper-l) - var(--desk-paper-r)) / 2);
+  width: min(720px, calc(100vw - var(--desk-paper-l) - var(--desk-paper-r) - 28px));
+  transition: left 420ms var(--ease-desk), width 420ms var(--ease-desk);
+}
+
+body.desk-on .crumb-trail {
+  display: none;
+}
+
+body.desk-on .crumbs {
+  max-width: none;
+  flex: 0 1 auto;
+}
+
+body.desk-on .crumb-title {
+  max-width: 18ch;
+}
+
+body.desk-on .diagram-trigger-label {
+  display: none;
+}
+
+body.desk-on .diagram-trigger {
+  width: 34px !important;
+  padding: 0;
+  justify-content: center;
+}
+
+body.desk-on .input-mode-btn span {
+  display: none;
+}
+
+body.desk-on .input-mode-btn {
+  padding: 0 9px;
+}
+
+body.desk-on :is(.dock, .crumbs, .input-mode-switch, .composer, .explain-picker, .socratic-rail, .feynman-bar),
+body.desk-on .icon-btn.wb-palette-btn {
+  border: 0;
+  background: var(--desk-glass-capsule);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: var(--desk-capsule-shadow);
+  color: var(--pane-ink);
+}
+
+body.desk-on .icon-btn.wb-palette-btn {
+  height: 42px;
+  color: #B7BECC;
+}
+
+body.desk-on .icon-btn.wb-palette-btn:hover:not(:disabled) {
+  background: rgba(22, 28, 40, 0.92);
+  color: #FFFFFF;
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.45);
+}
+
+body.desk-on :is(.topbar, .composer-wrap) .icon-btn {
+  color: #B7BECC;
+}
+
+body.desk-on :is(.topbar, .composer-wrap) .icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+}
+
+body.desk-on :is(.topbar, .composer-wrap) .icon-btn[aria-pressed="true"] {
+  background: rgba(91, 140, 255, 0.18);
+  color: #C9D7FF;
+  box-shadow: inset 0 0 0 1px rgba(91, 140, 255, 0.45), 0 0 16px rgba(91, 140, 255, 0.25);
+}
+
+body.desk-on .dock-divider {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+body.desk-on .diagram-trigger {
+  color: #9DB8FF;
+}
+
+body.desk-on .diagram-trigger:hover:not(:disabled),
+body.desk-on .diagram-trigger[aria-expanded="true"] {
+  background: rgba(91, 140, 255, 0.16);
+  color: #C9D7FF;
+}
+
+body.desk-on .crumb-title {
+  color: var(--pane-ink);
+}
+
+body.desk-on .crumb-title:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+body.desk-on .crumb-title:focus {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(91, 140, 255, 0.55);
+}
+
+body.desk-on .crumb-title:empty::before {
+  color: var(--pane-ink-3);
+}
+
+body.desk-on .save-status {
+  color: var(--pane-ink-3);
+}
+
+body.desk-on .save-status[data-state="saved"] {
+  color: var(--lit-emerald);
+  text-shadow: 0 0 10px rgba(16, 211, 142, 0.35);
+}
+
+body.desk-on .save-status[data-state="error"] {
+  color: var(--lit-vermilion);
+}
+
+body.desk-on .input-mode-btn {
+  color: var(--pane-ink-2);
+}
+
+body.desk-on .input-mode-btn:hover {
+  color: #FFFFFF;
+}
+
+body.desk-on .input-mode-btn[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.10);
+  color: #FFFFFF;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+/* composer capsule */
+body.desk-on .composer {
+  border-radius: 18px;
+}
+
+body.desk-on .composer:focus-within {
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.55), 0 0 28px rgba(91, 140, 255, 0.28);
+}
+
+body.desk-on .composer.thinking {
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.7);
+  animation: desk-thinking 1.8s ease-in-out infinite;
+}
+
+@keyframes desk-thinking {
+  0%, 100% { box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.55), 0 0 14px rgba(91, 140, 255, 0.18); }
+  50% { box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.85), 0 0 34px rgba(91, 140, 255, 0.42); }
+}
+
+body.desk-on #prompt {
+  color: var(--pane-ink);
+  caret-color: var(--ctx);
+}
+
+body.desk-on #prompt::placeholder {
+  color: #6B7487;
+}
+
+body.desk-on .mode-switch {
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+body.desk-on .mode-switch button {
+  color: var(--pane-ink-2);
+}
+
+body.desk-on .mode-switch button:hover {
+  color: #FFFFFF;
+}
+
+body.desk-on .mode-switch button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+body.desk-on .photo-btn,
+body.desk-on.mode-stylus .photo-btn {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.05);
+  color: #DDE2EA;
+}
+
+body.desk-on .photo-btn:hover:not(:disabled) {
+  border-color: rgba(91, 140, 255, 0.5);
+  background: rgba(91, 140, 255, 0.14);
+  color: #FFFFFF;
+}
+
+body.desk-on .check-work {
+  color: var(--lit-emerald);
+}
+
+body.desk-on .check-work:hover:not(:disabled) {
+  background: rgba(16, 211, 142, 0.12);
+  color: var(--lit-emerald);
+}
+
+body.desk-on .send-btn {
+  background: linear-gradient(180deg, #4A7BFF 0%, #1B4FFF 100%);
+  box-shadow: 0 0 0 1px rgba(91, 140, 255, 0.5), 0 0 18px rgba(91, 140, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+body.desk-on .attachments .chip,
+body.desk-on .photo-chip {
+  border-color: rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--pane-ink);
+  box-shadow: none;
+}
+
+body.desk-on .pinned-chip {
+  border-color: rgba(91, 140, 255, 0.45);
+  background: rgba(91, 140, 255, 0.12);
+  color: #C9D7FF;
+}
+
+body.desk-on .photo-chip-sub {
+  color: var(--pane-ink-2);
+}
+
+/* The coach pane carries the Socratic ladder and the Feynman meter; the paper stays clean. */
+body.desk-on.desk-has-coach #socratic-rail,
+body.desk-on.desk-has-coach #feynman-bar {
+  display: none !important;
+}
+
+/* Off-canvas surfaces (Atlas, Practice) do not need the drawing dock. */
+body.desk-on[data-desk-surface="atlas"] .topbar .dock,
+body.desk-on[data-desk-surface="practice"] .topbar .dock {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.desk-on .topbar .dock {
+  transition: opacity 420ms var(--ease-desk);
+}
+
+/* The reference drawer (fallback when no stage pane is mounted) opens over the paper, not over the coach. */
+body.desk-on .slide-picker {
+  top: var(--desk-gap);
+  bottom: var(--desk-gap);
+  right: calc(var(--desk-r) + var(--desk-gap));
+  border-radius: 0 14px 14px 0;
+}
+
+body.desk-on.ref-open .scroller {
+  right: var(--desk-paper-r);
+}
+
+body.desk-on.ref-open .topbar {
+  right: calc(var(--desk-paper-r) + var(--ref-w) + 10px);
+}
+
+body.desk-on.ref-open .composer-wrap {
+  left: calc(var(--desk-paper-l) + (100vw - var(--desk-paper-l) - var(--desk-paper-r) - var(--ref-w)) / 2);
+  width: min(720px, calc(100vw - var(--desk-paper-l) - var(--desk-paper-r) - var(--ref-w) - 28px));
+}
+
+/* metrics / debug pills and palette fab stay out of the wings */
+body.desk-on .palette-fab {
+  right: calc(var(--desk-r) + var(--desk-gap) + 14px);
+}
+
+/* ---------- context beam ---------- */
+body.desk-on .desk-beam {
+  display: block;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 60;
+  pointer-events: none;
+  overflow: visible;
+  opacity: 0;
+  transition: opacity 160ms var(--ease-desk);
+}
+
+body.desk-on .desk-beam.live {
+  opacity: 1;
+}
+
+body.desk-on .desk-beam.fading {
+  opacity: 0;
+  transition: opacity 520ms var(--ease-desk);
+}
+
+.desk-beam-glow {
+  fill: none;
+  stroke: rgba(91, 140, 255, 0.55);
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+
+.desk-beam-core {
+  fill: none;
+  stroke: #D4E0FF;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.desk-beam-spark {
+  fill: #FFFFFF;
+}
+
+.desk-beam-halo {
+  fill: rgba(91, 140, 255, 0.35);
+  filter: blur(3px);
+}
+
+.desk-beam-flare {
+  fill: none;
+  stroke: #9DB8FF;
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.desk-beam-flare.go {
+  animation: desk-flare 520ms var(--ease-desk) forwards;
+}
+
+@keyframes desk-flare {
+  0% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(5); }
+}
+
+/* anchors the beam leaves from / lands on */
+body.desk-on [data-ctx-anchor].desk-anchor-hit {
+  animation: desk-anchor-hit 900ms var(--ease-desk);
+}
+
+body.desk-on [data-ctx-anchor].desk-anchor-src {
+  animation: desk-anchor-src 700ms var(--ease-desk);
+}
+
+@keyframes desk-anchor-hit {
+  0% { box-shadow: 0 0 0 0 rgba(91, 140, 255, 0); }
+  30% { box-shadow: 0 0 0 1px rgba(91, 140, 255, 0.7), 0 0 26px rgba(91, 140, 255, 0.55); }
+  100% { box-shadow: 0 0 0 0 rgba(91, 140, 255, 0); }
+}
+
+@keyframes desk-anchor-src {
+  0% { box-shadow: 0 0 0 1px rgba(91, 140, 255, 0.6), 0 0 18px rgba(91, 140, 255, 0.5); }
+  100% { box-shadow: 0 0 0 0 rgba(91, 140, 255, 0); }
+}
+
+/* ---------- pinned-slide flight (FLIP ghost) ---------- */
+.drop-hint {
+  display: none;
+}
+
+body.desk-on .drop-hint {
+  display: inline-flex;
+  align-items: center;
+  position: absolute;
+  top: 50%;
+  left: calc(var(--desk-paper-l) + (100vw - var(--desk-paper-l) - var(--desk-paper-r)) / 2);
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 17px;
+  z-index: 6;
+  pointer-events: none;
+  background: var(--desk-glass-capsule);
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(91, 140, 255, 0.5), 0 0 24px rgba(91, 140, 255, 0.35);
+  color: #C9D7FF;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition: opacity 160ms var(--ease-desk), transform 160ms var(--ease-desk);
+}
+
+.desk-ghost {
+  position: fixed;
+  z-index: 70;
+  pointer-events: none;
+  border-radius: 6px;
+  object-fit: contain;
+  background: #FFFFFF;
+  transform-origin: 0 0;
+}
+
+/* ---------- focus session: the desk dims, the lamp brightens ---------- */
+body.desk-on .desk-focus-line {
+  display: block;
+  position: fixed;
+  top: var(--desk-gap);
+  left: calc(var(--desk-paper-l) + 14px);
+  right: calc(var(--desk-paper-r) + 14px);
+  height: 2px;
+  z-index: 25;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 650ms var(--ease-desk), left 420ms var(--ease-desk), right 420ms var(--ease-desk);
+}
+
+.desk-focus-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  transform-origin: left center;
+  background: linear-gradient(90deg, var(--lit-emerald), var(--ctx));
+  box-shadow: 0 0 12px rgba(16, 211, 142, 0.55), 0 0 2px rgba(255, 255, 255, 0.6);
+  transition: transform 1s linear;
+}
+
+.desk-focus-label {
+  position: absolute;
+  top: 62px;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 12px 0 10px;
+  border-radius: 13px;
+  background: var(--desk-glass-capsule);
+  box-shadow: var(--desk-capsule-shadow);
+  color: var(--pane-ink);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.desk-focus-label::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lit-emerald);
+  box-shadow: 0 0 8px var(--lit-emerald);
+  animation: desk-led 2.4s ease-in-out infinite;
+}
+
+@keyframes desk-led {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+body.desk-on.desk-focus .desk-focus-line {
+  opacity: 1;
+}
+
+body.desk-on.desk-focus .topbar .crumbs {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.desk-on .topbar .crumbs {
+  transition: opacity 650ms var(--ease-desk);
+}
+
+body.desk-on.desk-focus .desk-left {
+  opacity: 0.28;
+  filter: saturate(0.2) brightness(0.8);
+}
+
+body.desk-on.desk-focus .desk-left:hover {
+  opacity: 0.9;
+  filter: none;
+}
+
+body.desk-on.desk-focus .desk-frame {
+  background:
+    radial-gradient(120% 60% at 50% 118%, rgba(46, 86, 160, 0.10) 0%, transparent 60%),
+    linear-gradient(180deg, #040507 0%, #080A10 100%);
+}
+
+body.desk-on.desk-focus .desk-frame::before {
+  background: radial-gradient(70% 55% at 50% 38%, rgba(255, 238, 205, 0.17) 0%, rgba(255, 238, 205, 0.05) 45%, transparent 75%);
+}
+
+body.desk-on.desk-focus .desk-paper::before {
+  opacity: 0.6;
+}
+
+/* ---------- narrow paper: keep the capsules on one line (container queries follow the paper, not the window) ---------- */
+body.desk-on .topbar,
+body.desk-on .composer-wrap {
+  container-type: inline-size;
+}
+
+@container (max-width: 760px) {
+  .crumbs .save-status,
+  .crumbs #new-page {
+    display: none;
+  }
+
+  .crumbs .crumb-title {
+    max-width: 12ch;
+  }
+}
+
+@container (max-width: 640px) {
+  .crumbs #prev-page,
+  .crumbs #next-page {
+    display: none;
+  }
+
+  .crumbs .crumb-title {
+    max-width: 9ch;
+  }
+
+  .photo-btn-label {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .mode-switch button {
+    padding: 0 7px;
+  }
+
+  .topbar-right .wb-palette-btn {
+    display: none !important;
+  }
+}
+
+@media (max-width: 1000px) {
+  body.desk-on .topbar {
+    gap: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.desk-on .desk-pane,
+  body.desk-on .scroller,
+  body.desk-on .topbar,
+  body.desk-on .composer-wrap,
+  body.desk-on .desk-gutter,
+  body.desk-on .desk-stage-mount,
+  body.desk-on .desk-paper::before,
+  body.desk-on .desk-paper::after {
+    transition: none !important;
+  }
+
+  body.desk-on .desk-pane.desk-ripple::after,
+  body.desk-on .desk-paper.desk-ripple::after,
+  body.desk-on [data-ctx-anchor].desk-anchor-hit {
+    animation-duration: 1ms;
+  }
+}

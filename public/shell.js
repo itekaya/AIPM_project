@@ -166,6 +166,29 @@ function moreMenu({ onRename, onDelete, confirmText }) {
   return wrap;
 }
 
+// The Desk opens on a course's first whiteboard page; a course with no notebook gets "Study Notes".
+const deskPages = new Map();
+async function deskPageFor(courseId) {
+  if (deskPages.has(courseId)) return deskPages.get(courseId);
+  try {
+    const tree = await api(`/api/courses/${courseId}`);
+    let pageId = tree?.notebooks?.find((nb) => nb.pages?.length)?.pages?.[0]?.id ?? null;
+    if (!pageId) {
+      if (tree?.notebooks?.[0]?.id) {
+        const { page } = await api(`/api/notebooks/${tree.notebooks[0].id}/pages`, { method: "POST", body: {} });
+        pageId = page?.id ?? null;
+      } else {
+        const created = await api(`/api/courses/${courseId}/notebooks`, { method: "POST", body: { title: "Study Notes" } });
+        pageId = created?.page?.id ?? null;
+      }
+    }
+    if (pageId) deskPages.set(courseId, pageId);
+    return pageId;
+  } catch {
+    return null;   // unknown course or offline: the classic course view shows the error
+  }
+}
+
 // ---------- the shell ----------
 
 export function startShell({ openPage, leavePage }) {
@@ -219,6 +242,17 @@ export function startShell({ openPage, leavePage }) {
     }
     if (current.name === "page") await leavePage();
     if (token !== routeToken) return;
+    // #/c/<id> (no tab) is the Spatial Desk: land on the course's first whiteboard page (created if missing).
+    // #/c/<id>/<tab> keeps the classic tabbed course view as a fallback.
+    if (next.name === "course" && !next.tab) {
+      const pageId = await deskPageFor(next.id);
+      if (token !== routeToken) return;
+      if (pageId) {
+        history.replaceState(null, "", `#/p/${pageId}`);
+        next.name = "page";
+        next.id = pageId;
+      }
+    }
     current = next;
     if (next.name === "courses") {
       show("courses");
@@ -239,7 +273,10 @@ export function startShell({ openPage, leavePage }) {
       } catch (err) {
         if (token !== routeToken) return;
         // A page that no longer exists (e.g. after resetting data/) sends the student back to the list.
-        if (err?.status === 404) forgetPage();
+        if (err?.status === 404) {
+          forgetPage();
+          deskPages.clear();
+        }
         current = { name: null, id: null };
         history.replaceState(null, "", "#/");
         route();

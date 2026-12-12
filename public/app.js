@@ -23,6 +23,8 @@ import { createWebcamModal } from "./webcamModal.js";
 import { createDiagramPopover } from "./diagramPopover.js";
 import { takeHandoff, h } from "./ui.js";
 import { createCommandPalette } from "./commandPalette.js";
+import { bus } from "./deskBus.js";
+import { createDesk } from "./desk.js";
 
 applyStrings();   // fills the static HTML from strings.js before anything reads it
 const $ = (sel) => document.querySelector(sel);
@@ -313,10 +315,12 @@ function stop() {
 }
 
 function setWaiting(waiting, anchor = null) {
+  const changed = state.waiting !== waiting;
   state.waiting = waiting;
   if (!waiting) state.cancel = null;
   board.setWaiting(waiting ? anchor : null);
   updateComposer();
+  if (changed) bus.emit("tutor:busy", { busy: waiting, mode: state.mode });
 }
 
 function onSelectionChange(selection) {
@@ -336,6 +340,129 @@ const board = new Board({
     updateComposer();
     pageView.markDirty();
   }
+});
+
+// ---------- Spatial Desk: frame + linked context ----------
+// The desk mounts the rail / stage / coach panes around this whiteboard and links them through deskBus.
+let shellRef = null;
+const desk = createDesk({
+  go: (hash) => (shellRef ? shellRef.go(hash) : (location.hash = hash)),
+  api,
+  onOpenDocFallback: (d) => slidePicker?.show({ documentId: d.documentId, page: d.page || 1, title: d.title })
+});
+
+// Opens a document page in the desk Reader (stage pane) or, without one, the reference drawer.
+function openDoc(ref) {
+  if (!ref?.documentId) return;
+  if (desk.hasStage()) bus.emit("open-doc", { documentId: ref.documentId, page: ref.page || 1, title: ref.title || "" });
+  else slidePicker?.show(ref);
+}
+
+const shaOf = (url) => String(url || "").split("?")[0].split("/").pop();
+
+// FLIP: a ghost of the slide flies from where it was picked up (rail thumbnail) to where it landed.
+function flyGhost(fromRect, item, url) {
+  if (!fromRect || !item || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const cr = $("#board").getBoundingClientRect();
+  const to = { x: cr.left + item.x, y: cr.top + item.y - $("#scroller").scrollTop, w: item.w, h: item.h };
+  const ghost = h("img", { class: "desk-ghost", src: url, alt: "" });
+  Object.assign(ghost.style, { left: `${to.x}px`, top: `${to.y}px`, width: `${to.w}px`, height: `${to.h}px` });
+  document.body.append(ghost);
+  const sx = (fromRect.w || 60) / to.w;
+  const sy = (fromRect.h || 40) / to.h;
+  const anim = ghost.animate([
+    { transform: `translate(${fromRect.x - to.x}px, ${fromRect.y - to.y}px) scale(${sx}, ${sy})`, opacity: 0.9, boxShadow: "0 4px 12px rgba(0,0,0,.4)" },
+    { transform: `translate(${(fromRect.x - to.x) * 0.35}px, ${(fromRect.y - to.y) * 0.35 - 40}px) scale(${(sx + 1) / 2 * 1.04})`, opacity: 1, boxShadow: "0 40px 80px -20px rgba(0,0,0,.55)", offset: 0.55 },
+    { transform: "translate(0,0) scale(1)", opacity: 1, boxShadow: "0 2px 6px rgba(0,0,0,.18)" }
+  ], { duration: 620, easing: "cubic-bezier(.16,1,.3,1)" });
+  anim.onfinish = anim.oncancel = () => {
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140 }).onfinish = () => ghost.remove();
+  };
+}
+
+// pin: a slide (or any course image) lands on the paper, under the cursor when it was dropped there.
+bus.on("pin", async (d) => {
+  if (!d?.imageUrl || viewPageEl.hidden) return;
+  if (state.examLocked) return showMessage(S.lt.board.examLocked);
+  const source = d.documentId ? { documentId: d.documentId, page: Number(d.page) || 1 } : undefined;
+  const item = await board.insertImage({ sha: d.sha || shaOf(d.imageUrl), url: d.imageUrl, naturalW: d.width, naturalH: d.height, source });
+  if (!item) return;
+  if (Number.isFinite(d.clientX) && Number.isFinite(d.clientY)) {
+    const p = board.toDoc({ clientX: d.clientX, clientY: d.clientY });
+    item.x = Math.max(8, Math.min(board.docWidth - item.w - 8, p.x - item.w / 2));
+    item.y = Math.max(8, p.y - item.h / 2);
+    board.ensureHeight(item.y + item.h);
+    board.requestRender();
+  }
+  pageView.markDirty();
+  updateComposer();
+  showMessage(S.slideAdded);
+  requestAnimationFrame(() => flyGhost(d.fromRect, item, d.imageUrl));
+});
+
+// ask: prefill the composer (with the slide pinned as context) and send unless send:false.
+bus.on("ask", (d) => {
+  if (!d || viewPageEl.hidden) return;
+  if (state.examLocked) return showMessage(S.lt.board.examLocked);
+  if (d.ref?.documentId) pinSlide(d.ref);
+  else if (state.mode !== "ask") switchMode("ask");
+  if (d.prompt) {
+    promptEl.value = String(d.prompt).slice(0, 2000);
+    autosize();
+  }
+  updateComposer();
+  if (d.send === false || !promptEl.value.trim()) {
+    promptEl.focus();
+    return;
+  }
+  send();
+});
+
+const STAGE_NAME = (lvl, turnStage) => {
+  if (turnStage === "completed" || turnStage === "analogous_solo_check") return turnStage;
+  const n = Number(lvl) || 0;
+  return n >= 1 ? `hint_${Math.min(3, n)}` : "concept";
+};
+
+// tutor:turn: what the last turn looked like, for the coach (ladder, sources, explain coverage).
+function emitTurn(data, mode, extra = {}) {
+  const r = data?.result || {};
+  const meta = data?.meta || {};
+  const hintLevel = Number(r.hintLevel ?? r.hint_level ?? data?.hintLevel ?? meta.hintLevel ?? 0) || 0;
+  const turnStage = r.turnStage ?? r.turn_stage ?? data?.turnStage ?? meta.turnStage ?? null;
+  const ctx = bus.last("context") || {};
+  const p = data?.progress || null;
+  const sources = (Array.isArray(r.reply?.sources) ? r.reply.sources : [])
+    .filter((s) => s && s.documentId)
+    .map((s) => ({ documentId: s.documentId, page: s.page || 1, title: s.title || s.documentTitle || "", label: s.label || "", exerciseId: s.exerciseId || null }));
+  bus.emit("tutor:turn", {
+    mode,
+    stage: mode === "explain" ? (extra.finished ? "completed" : "explain") : STAGE_NAME(hintLevel, turnStage),
+    turnStage,
+    hintLevel,
+    maxHints: Number(r.maxHints ?? data?.maxHints ?? meta.maxHints ?? appConfig.maxHints ?? 3) || 3,
+    sources,
+    topicId: meta.topicId || r.topicId || ctx.topicId || null,
+    topicName: meta.topicName || ctx.topicName || null,
+    text: String(r.reply?.text || ""),
+    studentText: extra.studentText || "",
+    guardrail: meta.guardrailTriggered || null,
+    language: meta.detectedLanguage || data?.detectedLanguage || null,
+    understanding: p ? p.understanding ?? null : null,
+    covered: p ? (p.covered || []) : null,
+    openGapsCount: p ? p.openGapsCount ?? 0 : null,
+    openErrorsCount: p ? p.openErrorsCount ?? 0 : null,
+    turns: p ? p.turns ?? null : null,
+    readyToFinish: p ? Boolean(p.readyToFinish) : null,
+    score: extra.score ?? null,
+    topicsToReview: extra.topicsToReview || null,
+    ts: Date.now()
+  });
+}
+
+// Leaving the whiteboard for Home / old course tabs tears the desk down.
+window.addEventListener("lt:view-rendered", () => {
+  if ($("#view-page").hidden) desk.unmount();
 });
 
 // Safari still pinch-zooms the page from a resting palm in some cases despite touch-action, through
@@ -651,6 +778,14 @@ pageView = createPageView({
     slidePicker.reset();
     diagramPopover?.close();
     examPage.open(doc, page);
+    desk.mount({ courseId: pageView.getCourseId(), courseTitle: page?.courseTitle || "", pageId: page?.id || pageView.getPageId() });
+    // In the desk, "back" leaves for Home: #/c/<id> would land right back on this desk.
+    const backEl = $("#crumb-back");
+    if (backEl) {
+      backEl.href = "#/";
+      backEl.setAttribute("aria-label", S.lt.desk.home);
+      backEl.dataset.tip = S.lt.desk.home;
+    }
     let requestedMode = null;
     try {
       requestedMode = sessionStorage.getItem("lemanthink-open-mode");
@@ -722,8 +857,8 @@ sourceChips = createSourceChips({
   board,
   overlayEl: $("#overlay"),
   tooltip: S.openSlide,
-  // Source chips open in the docked reference drawer (Moodle sources fall back to lecture notes there).
-  onOpen: (src) => slidePicker.show({ documentId: src.documentId, page: src.page || 1, title: src.title }),
+  // Source chips open in the desk Reader (or, without a stage pane, the docked reference drawer).
+  onOpen: (src) => openDoc({ documentId: src.documentId, page: src.page || 1, title: src.title }),
   async onFlag(item, reason = "other") {
     const c = item.content || {};
     const body = { reason };
@@ -784,7 +919,12 @@ const examPage = createExamPage({
 });
 // The drawer's own close button (#slide-picker-close) is wired inside slidePicker.js.
 $("#slides-btn").addEventListener("click", () => {
-  if (!$("#slides-btn").disabled) slidePicker.toggle();
+  if ($("#slides-btn").disabled) return;
+  if (desk.hasStage()) {
+    const ctx = bus.last("context");
+    if (ctx?.documentId) bus.emit("open-doc", { documentId: ctx.documentId, page: ctx.page || 1 });
+    else bus.emit("surface", { name: bus.last("surface")?.name === "reader" ? "canvas" : "reader", source: "desk" });
+  } else slidePicker.toggle();
 });
 
 function setMode(mode) {
@@ -836,6 +976,7 @@ $("#explain-finish").addEventListener("click", async () => {
     });
     pageView.markDirty();
     updateComposer();
+    emitTurn({ result: { reply: baseReply }, progress: explainMode.progress?.() || null }, "explain", { finished: true, score: result?.score ?? null, topicsToReview: result?.topicsToReview || null });
   } catch (e) {
     setWaiting(false);
     showMessage(explainError(e), "error");
@@ -934,7 +1075,8 @@ ensureAccess().then(() => {
   keyPanel.poll();
   telemetryPanel.refresh();
   // The page is saved (with its exam state) before the exam page controller lets go of it.
-  const shell = startShell({ openPage: pageView.open, leavePage: async () => { await pageView.leave(); examPage.leave(); } });
+  const shell = startShell({ openPage: (id) => { desk.prime(); return pageView.open(id); }, leavePage: async () => { await pageView.leave(); examPage.leave(); } });
+  shellRef = shell;
   createCommandPalette({
     go: shell.go,
     getContext: () => {
@@ -943,10 +1085,14 @@ ensureAccess().then(() => {
     },
     actions: {
       toggleMetrics: () => telemetryPanel.toggleEnabled(),
-      toggleReference: () => !$("#slides-btn")?.disabled && slidePicker.toggle(),
+      toggleReference: () => !$("#slides-btn")?.disabled && $("#slides-btn").click(),
       openDiagram: () => !state.examLocked && diagramPopover?.open(),
       setMode: (m) => !state.examLocked && switchMode(m),
-      openHit: (r) => !state.examLocked && slidePicker.showHit(r)
+      openHit: (r) => {
+        if (state.examLocked) return;
+        if (desk.hasStage() && r?.ref?.documentId) openDoc({ documentId: r.ref.documentId, page: r.ref.page || 1, title: r.ref.title });
+        else slidePicker.showHit(r);
+      }
     }
   });
 });
@@ -1119,6 +1265,7 @@ async function send() {
       mode: explain ? "explain" : "ask",
       inputMode: effectiveInputMode
     });
+    emitTurn(data, explain ? "explain" : "ask", { studentText: text });
   } catch {
     if (token !== state.token) return;
     setWaiting(false);

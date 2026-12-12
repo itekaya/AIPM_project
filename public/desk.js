@@ -1,0 +1,531 @@
+// Spatial Desk frame: one living 3-pane study desk per course.
+//   left  = course spine (deskRail.js)   centre = lit paper + stage surfaces (deskStage.js)   right = Prof Hoo (deskCoach.js)
+// This module owns geometry (wing widths, gutters, collapse), the context beam that links the panes,
+// the focus-session chrome and the slide drop target. Panes are loaded defensively so a missing or
+// broken pane never takes the whiteboard down.
+import { bus } from "./deskBus.js";
+import { S } from "./strings.js";
+
+const LAYOUT_KEY = "lt-desk-layout";
+const NARROW_AT = 1000;
+const LIMITS = { l: [208, 380], r: [272, 440] };
+const DEFAULTS = { lw: 264, rw: 320, lc: false, rc: false };
+const SLIM = { l: 56, r: 64 };
+const PIN_MIME = "application/x-lt-pin";
+const PANES = {
+  rail: { id: "desk-left", path: "./deskRail.js", fn: "mountRail" },
+  stage: { id: "desk-stage", path: "./deskStage.js", fn: "mountStage" },
+  coach: { id: "desk-right", path: "./deskCoach.js", fn: "mountCoach" }
+};
+// context.source -> the pane the beam starts from
+const SOURCE_PANE = { rail: "desk-left", coach: "desk-right", atlas: "desk-stage", reader: "desk-stage", practice: "desk-stage", stage: "desk-stage", canvas: "desk-paper", desk: null };
+
+const $ = (id) => document.getElementById(id);
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+const clamp = (v, [a, b]) => Math.max(a, Math.min(b, v));
+
+function readLayout() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null");
+    if (raw && typeof raw === "object") {
+      return {
+        lw: clamp(Number(raw.lw) || DEFAULTS.lw, LIMITS.l),
+        rw: clamp(Number(raw.rw) || DEFAULTS.rw, LIMITS.r),
+        lc: Boolean(raw.lc),
+        rc: Boolean(raw.rc)
+      };
+    }
+  } catch { /* storage blocked */ }
+  return { ...DEFAULTS };
+}
+
+function saveLayout(l) {
+  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)); } catch { /* storage blocked */ }
+}
+
+async function loadPane(key) {
+  const p = PANES[key];
+  try {
+    const mod = await import(p.path);
+    const fn = mod[p.fn] || mod.default;
+    return typeof fn === "function" ? fn : null;
+  } catch (err) {
+    console.warn(`[desk] ${p.path} unavailable`, err);
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
+  const viewEl = $("view-page");
+  const leftEl = $("desk-left");
+  const rightEl = $("desk-right");
+  const stageEl = $("desk-stage");
+  const paperEl = $("desk-paper");
+  const beamEl = $("desk-beam");
+  const frameEl = $("desk-frame");
+  const root = document.documentElement;
+
+  let layout = readLayout();
+  const sessionOpen = { l: false, r: false };   // narrow screens: wings the student opened by hand
+  let mounted = null;                            // { courseId, pageId, panes: {rail, stage, coach} }
+  let mountToken = 0;
+  let active = false;
+  let offs = [];
+
+  const narrow = () => window.innerWidth < NARROW_AT;
+  const isCollapsed = (side) => {
+    const s = side === "left" || side === "l" ? "l" : "r";
+    return narrow() ? !sessionOpen[s] : layout[`${s}c`];
+  };
+
+  // ---------- geometry ----------
+  function applyLayout({ announce = true } = {}) {
+    const lc = isCollapsed("l");
+    const rc = isCollapsed("r");
+    const lw = lc ? SLIM.l : layout.lw;
+    const rw = rc ? SLIM.r : layout.rw;
+    root.style.setProperty("--desk-l", `${lw}px`);
+    root.style.setProperty("--desk-r", `${rw}px`);
+    leftEl.toggleAttribute("data-collapsed", lc);
+    rightEl.toggleAttribute("data-collapsed", rc);
+    document.body.classList.toggle("desk-l-collapsed", lc);
+    document.body.classList.toggle("desk-r-collapsed", rc);
+    gutters.l?.setAttribute("aria-valuenow", String(lw));
+    gutters.r?.setAttribute("aria-valuenow", String(rw));
+    gutters.l?.setAttribute("aria-expanded", String(!lc));
+    gutters.r?.setAttribute("aria-expanded", String(!rc));
+    if (announce && active) bus.emit("desk", { state: "layout", left: lc ? "collapsed" : "open", right: rc ? "collapsed" : "open", lw, rw });
+  }
+
+  function toggle(side) {
+    const s = side === "left" || side === "l" ? "l" : "r";
+    if (narrow()) sessionOpen[s] = !sessionOpen[s];
+    else {
+      layout[`${s}c`] = !layout[`${s}c`];
+      saveLayout(layout);
+    }
+    document.body.classList.add("desk-animating");
+    clearTimeout(toggle.t);
+    toggle.t = setTimeout(() => document.body.classList.remove("desk-animating"), 480);
+    applyLayout();
+  }
+
+  // ---------- gutters (drag to resize, click / double-click to collapse) ----------
+  const gutters = {};
+  function makeGutter(s) {
+    const g = document.createElement("div");
+    g.className = `desk-gutter desk-gutter-${s}`;
+    g.setAttribute("role", "separator");
+    g.setAttribute("aria-orientation", "vertical");
+    g.setAttribute("tabindex", "0");
+    g.setAttribute("aria-label", s === "l" ? S.lt.desk.resizeSpine : S.lt.desk.resizeCoach);
+    g.setAttribute("aria-valuemin", String(SLIM[s]));
+    g.setAttribute("aria-valuemax", String(LIMITS[s][1]));
+    g.title = s === "l" ? S.lt.desk.gutterTipL : S.lt.desk.gutterTipR;
+    const grip = document.createElement("span");
+    grip.className = "desk-grip";
+    grip.setAttribute("aria-hidden", "true");
+    g.append(grip);
+
+    let drag = null;
+    g.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      g.setPointerCapture(e.pointerId);
+      drag = { x: e.clientX, start: isCollapsed(s) ? SLIM[s] : layout[`${s}w`], moved: false };
+      document.body.classList.add("desk-resizing");
+    });
+    g.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      if (Math.abs(dx) > 3) drag.moved = true;
+      if (!drag.moved) return;
+      const raw = drag.start + (s === "l" ? dx : -dx);
+      if (raw < LIMITS[s][0] - 60) {
+        // Dragged well past the minimum: snap to the slim strip.
+        if (!isCollapsed(s)) toggle(s);
+        return;
+      }
+      if (isCollapsed(s)) toggle(s);
+      layout[`${s}w`] = clamp(raw, LIMITS[s]);
+      applyLayout({ announce: false });
+    });
+    const end = () => {
+      if (!drag) return;
+      const wasClick = !drag.moved;
+      drag = null;
+      document.body.classList.remove("desk-resizing");
+      if (wasClick) toggle(s);
+      else {
+        saveLayout(layout);
+        applyLayout();
+      }
+    };
+    g.addEventListener("pointerup", end);
+    g.addEventListener("pointercancel", end);
+    g.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggle(s);
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        if (isCollapsed(s)) toggle(s);
+        const grow = (e.key === "ArrowRight") === (s === "l");
+        layout[`${s}w`] = clamp(layout[`${s}w`] + (grow ? 16 : -16), LIMITS[s]);
+        saveLayout(layout);
+        applyLayout();
+      }
+    });
+    viewEl.append(g);
+    gutters[s] = g;
+  }
+  makeGutter("l");
+  makeGutter("r");
+
+  // ---------- keyboard: [ ] \ ----------
+  function onKey(e) {
+    if (!active || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable) return;
+    if (e.key === "[") { e.preventDefault(); toggle("l"); }
+    else if (e.key === "]") { e.preventDefault(); toggle("r"); }
+    else if (e.key === "\\") {
+      e.preventDefault();
+      const zen = !(isCollapsed("l") && isCollapsed("r"));
+      for (const s of ["l", "r"]) if (isCollapsed(s) !== zen) toggle(s);
+    }
+  }
+  window.addEventListener("keydown", onKey);
+  let lastNarrow = narrow();
+  window.addEventListener("resize", () => {
+    if (narrow() !== lastNarrow) {
+      lastNarrow = narrow();
+      sessionOpen.l = sessionOpen.r = false;
+      applyLayout();
+    }
+  });
+
+  // ---------- slide drop target (rail thumbnails dragged onto the paper) ----------
+  const hasPin = (e) => [...(e.dataTransfer?.types || [])].includes(PIN_MIME);
+  let dropDepth = 0;
+  paperEl.addEventListener("dragenter", (e) => {
+    if (!hasPin(e)) return;
+    e.preventDefault();
+    dropDepth++;
+    document.body.classList.add("desk-drop");
+  });
+  paperEl.addEventListener("dragover", (e) => {
+    if (!hasPin(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  paperEl.addEventListener("dragleave", (e) => {
+    if (!hasPin(e)) return;
+    dropDepth = Math.max(0, dropDepth - 1);
+    if (!dropDepth) document.body.classList.remove("desk-drop");
+  });
+  paperEl.addEventListener("drop", (e) => {
+    if (!hasPin(e)) return;
+    e.preventDefault();
+    dropDepth = 0;
+    document.body.classList.remove("desk-drop");
+    try {
+      const d = JSON.parse(e.dataTransfer.getData(PIN_MIME) || "{}");
+      if (d?.imageUrl) bus.emit("pin", { ...d, clientX: e.clientX, clientY: e.clientY });
+    } catch { /* malformed drag payload */ }
+  });
+  window.addEventListener("dragend", () => {
+    dropDepth = 0;
+    document.body.classList.remove("desk-drop");
+  });
+  const dropHint = document.createElement("div");
+  dropHint.className = "drop-hint";
+  dropHint.setAttribute("aria-hidden", "true");
+  dropHint.textContent = S.lt.desk.dropHere;
+  paperEl.append(dropHint);
+
+  // ---------- context beam ----------
+  let beamToken = 0;
+  function anchorPoint(paneId) {
+    const pane = $(paneId);
+    if (!pane) return null;
+    const pr = pane.getBoundingClientRect();
+    if (pr.width < 2 || pr.height < 2) return null;
+    let a = null;
+    for (const el of pane.querySelectorAll("[data-ctx-anchor]")) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 1 && r.height > 1 && r.bottom > pr.top && r.top < pr.bottom && !el.closest("[hidden]")) { a = { el, r }; break; }
+    }
+    if (paneId === "desk-stage" && !a) return anchorPoint("desk-paper");
+    if (paneId === "desk-paper" && !a) {
+      const comp = document.querySelector(".composer");
+      const cr = comp?.getBoundingClientRect();
+      if (cr && cr.width > 1) return { x: cr.left + cr.width / 2, y: cr.top, el: null, pane };
+      return { x: pr.left + pr.width / 2, y: pr.top + pr.height * 0.42, el: null, pane };
+    }
+    if (!a) return { x: pr.left + pr.width / 2, y: pr.top + Math.min(pr.height * 0.3, 220), el: null, pane };
+    const r = a.r;
+    // Leave the anchor from the edge that faces the paper.
+    const x = paneId === "desk-left" ? Math.min(r.right, pr.right - 4) : paneId === "desk-right" ? Math.max(r.left, pr.left + 4) : r.left + r.width / 2;
+    return { x, y: r.top + r.height / 2, el: a.el, pane };
+  }
+
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const mk = (tag, attrs) => {
+    const el = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    return el;
+  };
+
+  function hit(el, cls, ms) {
+    if (!el) return;
+    el.classList.remove(cls);
+    void el.offsetWidth;   // restart the animation
+    el.classList.add(cls);
+    setTimeout(() => el.classList.remove(cls), ms);
+  }
+
+  function drawBeam(sourceId) {
+    const token = ++beamToken;
+    const from = sourceId ? anchorPoint(sourceId) : null;
+    const targets = ["desk-left", "desk-stage", "desk-right"].filter((id) => id !== sourceId && !(sourceId === "desk-paper" && id === "desk-stage"));
+    const tos = targets.map((id) => ({ id, p: anchorPoint(id) })).filter((t) => t.p);
+    if (from?.el) hit(from.el, "desk-anchor-src", 700);
+    for (const t of tos) {
+      hit(t.p.pane, "desk-ripple", 700);
+      if (t.p.el) setTimeout(() => token === beamToken && hit(t.p.el, "desk-anchor-hit", 900), reducedMotion() ? 0 : 420);
+    }
+    if (!from || reducedMotion() || !beamEl) return;
+
+    beamEl.replaceChildren();
+    const defs = mk("defs", {});
+    const grad = mk("linearGradient", { id: "desk-beam-grad", gradientUnits: "userSpaceOnUse" });
+    const blur = mk("filter", { id: "desk-beam-blur", x: "-20%", y: "-20%", width: "140%", height: "140%" });
+    blur.append(mk("feGaussianBlur", { stdDeviation: "5" }));
+    defs.append(grad, blur);
+    beamEl.append(defs);
+
+    const runs = tos.map((t, i) => {
+      const a = from;
+      const b = t.p;
+      const dx = b.x - a.x;
+      const lift = Math.min(120, Math.abs(dx) * 0.22 + 30);
+      const d = `M${a.x},${a.y} C${a.x + dx * 0.35},${a.y - lift} ${b.x - dx * 0.35},${b.y - lift} ${b.x},${b.y}`;
+      const g = mk("g", { class: "desk-beam-run" });
+      const glow = mk("path", { d, class: "desk-beam-glow", filter: "url(#desk-beam-blur)" });
+      const core = mk("path", { d, class: "desk-beam-core" });
+      const spark = mk("circle", { r: "3.2", class: "desk-beam-spark", cx: a.x, cy: a.y });
+      const halo = mk("circle", { r: "11", class: "desk-beam-halo", cx: a.x, cy: a.y });
+      const flare = mk("circle", { r: "4", class: "desk-beam-flare", cx: b.x, cy: b.y, opacity: "0" });
+      g.append(glow, core, halo, spark, flare);
+      beamEl.append(g);
+      const len = core.getTotalLength();
+      for (const p of [glow, core]) {
+        p.style.strokeDasharray = `${len}`;
+        p.style.strokeDashoffset = `${len}`;
+      }
+      return { core, glow, spark, halo, flare, len, delay: i * 70 };
+    });
+    beamEl.classList.add("live");
+    const DUR = 650;
+    const t0 = performance.now();
+    const ease = (x) => 1 - Math.pow(1 - x, 3);
+    const step = (now) => {
+      if (token !== beamToken) return;
+      let done = true;
+      for (const r of runs) {
+        const t = Math.max(0, Math.min(1, (now - t0 - r.delay) / DUR));
+        if (t < 1) done = false;
+        const k = ease(t);
+        const off = r.len * (1 - k);
+        r.core.style.strokeDashoffset = `${off}`;
+        r.glow.style.strokeDashoffset = `${off}`;
+        const pt = r.core.getPointAtLength(r.len * k);
+        for (const c of [r.spark, r.halo]) {
+          c.setAttribute("cx", pt.x);
+          c.setAttribute("cy", pt.y);
+        }
+        if (t >= 1 && !r.landed) {
+          r.landed = true;
+          r.flare.classList.add("go");
+        }
+      }
+      if (!done) requestAnimationFrame(step);
+      else {
+        beamEl.classList.add("fading");
+        setTimeout(() => {
+          if (token !== beamToken) return;
+          beamEl.classList.remove("live", "fading");
+          beamEl.replaceChildren();
+        }, 520);
+      }
+    };
+    beamEl.classList.remove("fading");
+    requestAnimationFrame(step);
+  }
+
+  function onContext(d) {
+    if (!active || !d) return;
+    const src = SOURCE_PANE[d.source] ?? null;
+    if (!src) return;
+    document.body.dataset.deskTopic = d.topicName ? "1" : "";
+    // Let the receiving panes move their data-ctx-anchor first.
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => drawBeam(src), 90)));
+  }
+
+  // ---------- focus session chrome ----------
+  let focusTimer = 0;
+  const focusLine = document.createElement("div");
+  focusLine.className = "desk-focus-line";
+  focusLine.setAttribute("aria-hidden", "true");
+  const focusFill = document.createElement("span");
+  focusFill.className = "desk-focus-fill";
+  const focusLabel = document.createElement("span");
+  focusLabel.className = "desk-focus-label";
+  focusLine.append(focusFill, focusLabel);
+  viewEl.append(focusLine);
+
+  function stopFocusChrome() {
+    clearInterval(focusTimer);
+    focusTimer = 0;
+    document.body.classList.remove("desk-focus");
+    focusLabel.textContent = "";
+  }
+  function onFocus(d) {
+    if (!d) return;
+    if (d.state !== "start") return stopFocusChrome();
+    const minutes = Math.max(1, Number(d.minutes) || 25);
+    const endsAt = Number(d.endsAt) || Date.now() + minutes * 60000;
+    const total = endsAt - Date.now();
+    document.body.classList.add("desk-focus");
+    const tick = () => {
+      const left = Math.max(0, endsAt - Date.now());
+      focusFill.style.transform = `scaleX(${total > 0 ? left / total : 0})`;
+      const m = Math.floor(left / 60000);
+      const s = Math.floor((left % 60000) / 1000);
+      focusLabel.textContent = `${S.lt.desk.focus}${d.task ? ` · ${String(d.task).slice(0, 48)}` : ""} · ${m}:${String(s).padStart(2, "0")}`;
+      if (left <= 0) stopFocusChrome();
+    };
+    clearInterval(focusTimer);
+    tick();
+    focusTimer = setInterval(tick, 1000);
+  }
+
+  // ---------- surface mirror ----------
+  function onSurface(d) {
+    const name = d?.name || "canvas";
+    document.body.dataset.deskSurface = name;
+  }
+
+  // ---------- open-doc fallback when no stage pane is mounted ----------
+  function onOpenDoc(d) {
+    if (!active || !d?.documentId) return;
+    if (!mounted?.panes?.stage) onOpenDocFallback?.(d);
+  }
+
+  // ---------- mount / unmount ----------
+  function ctxFor(m) {
+    return {
+      courseId: m.courseId,
+      courseTitle: m.courseTitle,
+      pageId: m.pageId,
+      bus,
+      go,
+      api,
+      desk: { toggle, isCollapsed }
+    };
+  }
+
+  async function mount({ courseId, courseTitle = "", pageId }) {
+    if (!courseId) return;
+    const token = ++mountToken;
+    if (!active) {
+      active = true;
+      prime();
+      document.body.classList.add("desk-on");
+      document.body.dataset.deskSurface = bus.last("surface")?.name || "canvas";
+      offs = [bus.on("context", onContext), bus.on("focus", onFocus), bus.on("surface", onSurface), bus.on("open-doc", onOpenDoc)];
+      applyLayout({ announce: false });
+      frameEl?.classList.add("lit");
+    }
+    if (mounted && mounted.courseId === courseId) {
+      mounted.pageId = pageId;
+      mounted.courseTitle = courseTitle || mounted.courseTitle;
+      const ctx = ctxFor(mounted);
+      for (const p of Object.values(mounted.panes)) {
+        try { p?.update?.(ctx); } catch (err) { console.error("[desk] pane update failed", err); }
+      }
+      return;
+    }
+    destroyPanes();
+    bus.reset();
+    bus.emit("surface", { name: "canvas", source: "desk" });
+    const m = { courseId, courseTitle, pageId, panes: {} };
+    mounted = m;
+    const ctx = ctxFor(m);
+    const fns = await Promise.all(Object.keys(PANES).map(async (k) => [k, await loadPane(k)]));
+    if (token !== mountToken || mounted !== m) return;
+    for (const [k, fn] of fns) {
+      if (!fn) continue;
+      const el = $(PANES[k].id);
+      try {
+        m.panes[k] = (await fn(el, ctx)) || null;
+      } catch (err) {
+        console.error(`[desk] ${k} failed to mount`, err);
+      }
+      if (token !== mountToken || mounted !== m) {
+        try { m.panes[k]?.destroy?.(); } catch { /* ignore */ }
+        return;
+      }
+    }
+    const lc = isCollapsed("l");
+    const rc = isCollapsed("r");
+    document.body.classList.toggle("desk-has-coach", Boolean(m.panes.coach));
+    document.body.classList.toggle("desk-has-stage", Boolean(m.panes.stage));
+    document.body.classList.toggle("desk-has-rail", Boolean(m.panes.rail));
+    bus.emit("desk", { state: "mounted", courseId, pageId, left: lc ? "collapsed" : "open", right: rc ? "collapsed" : "open", lw: lc ? SLIM.l : layout.lw, rw: rc ? SLIM.r : layout.rw });
+    if (!bus.last("context")) bus.emit("context", { courseId, source: "desk" });
+  }
+
+  function destroyPanes() {
+    if (!mounted) return;
+    for (const [k, p] of Object.entries(mounted.panes)) {
+      try { p?.destroy?.(); } catch (err) { console.error(`[desk] ${k} destroy failed`, err); }
+      const el = $(PANES[k].id);
+      if (el) {
+        el.replaceChildren();
+        el.className = k === "stage" ? "desk-stage-mount" : `desk-pane ${k === "rail" ? "desk-left" : "desk-right"}`;
+      }
+    }
+    mounted = null;
+  }
+
+  function unmount() {
+    mountToken++;
+    if (!active) return;
+    active = false;
+    destroyPanes();
+    stopFocusChrome();
+    for (const off of offs) off();
+    offs = [];
+    beamToken++;
+    beamEl?.replaceChildren();
+    document.body.classList.remove("desk-on", "desk-drop", "desk-l-collapsed", "desk-r-collapsed", "desk-has-coach", "desk-has-stage", "desk-has-rail");
+    delete document.body.dataset.deskSurface;
+    viewEl.removeAttribute("data-ds-surface");
+    viewEl.style.removeProperty("--desk-split");
+    paperEl.style.removeProperty("transform");
+    bus.emit("desk", { state: "unmounted" });
+  }
+
+  // Called before a page opens so the canvas measures the paper (not the full window) on first layout.
+  function prime() {
+    document.body.classList.add("desk-on");
+    applyLayout({ announce: false });
+  }
+
+  applyLayout({ announce: false });
+  return { mount, unmount, prime, toggle, isCollapsed, isActive: () => active, hasStage: () => Boolean(mounted?.panes?.stage) };
+}

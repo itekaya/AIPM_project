@@ -4,12 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LemanThink — Prof Hoo AI Study Companion</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230D1119'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%235B8CFF'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600;700&family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..500&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="desk.css">
+  <link rel="stylesheet" href="desk-rail.css">
+  <link rel="stylesheet" href="desk-stage.css">
+  <link rel="stylesheet" href="desk-coach.css">
 </head>
 <body>
   <section id="view-courses" class="view" hidden></section>
@@ -67,6 +72,11 @@
   </aside>
 
   <div id="view-page" hidden>
+  <!-- Spatial Desk: dark-glass wings around the lit paper. desk.js owns the frame; panes own their mounts. -->
+  <div id="desk-frame" class="desk-frame" aria-hidden="true"></div>
+  <aside id="desk-left" class="desk-pane desk-left" aria-label="Course spine" data-s-attr="aria-label:lt.desk.spine"></aside>
+  <aside id="desk-right" class="desk-pane desk-right" aria-label="Prof Hoo coach" data-s-attr="aria-label:lt.desk.coach"></aside>
+  <div id="desk-paper" class="desk-paper">
   <main id="scroller" class="scroller">
     <div id="sizer" class="sizer">
       <canvas id="board" aria-label="Writing canvas" data-s-attr="aria-label:ui.canvas"></canvas>
@@ -225,6 +235,10 @@
       </div>
     </form>
   </footer>
+  </div><!-- /#desk-paper -->
+
+  <div id="desk-stage" class="desk-stage-mount"></div>
+  <svg id="desk-beam" class="desk-beam" aria-hidden="true"></svg>
 
   </div>
 

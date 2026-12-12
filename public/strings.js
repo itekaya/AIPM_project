@@ -638,6 +638,18 @@ export const S = {
       student: "Student",
       faculty: "Faculty",
       persona: "View as"
+    },
+    desk: {
+      spine: "Course spine",
+      coach: "Prof Hoo coach",
+      stage: "Study stage",
+      resizeSpine: "Resize the course spine",
+      resizeCoach: "Resize the Prof Hoo coach",
+      gutterTipL: "Drag to resize · click or [ to fold the spine",
+      gutterTipR: "Drag to resize · click or ] to fold the coach",
+      focus: "FOCUS",
+      home: "All courses",
+      dropHere: "Drop to pin on the page"
     }
   }
 };
