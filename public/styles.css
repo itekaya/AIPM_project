@@ -5555,8 +5555,7 @@ body[data-persona="faculty"] .course-command-bar .persona-switch .seg[aria-selec
 .scroller {
   position: fixed;
   inset: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
   overflow-anchor: none;
   background-color: var(--paper);
   background-image: linear-gradient(180deg, #FCFBF7 0%, #F6F2EA 100%);

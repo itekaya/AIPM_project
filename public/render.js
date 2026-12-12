@@ -1464,6 +1464,7 @@ function cleanPrintedMd(text) {
   return String(text || "")
     .replace(/\$\$([\s\S]+?)\$\$/g, (_, inner) => latexToPlain(inner.trim()))
     .replace(/(^|[^\w\\])\$([^$\n]+?)\$(?!\d)/g, (_, pre, inner) => pre + latexToPlain(inner.trim()))
+    .replace(/(^|[\s(])\$(?=[A-Za-z\\])/g, "$1")
     .replace(/\*\*(.+?)\*\*/g, "$1")
     .replace(/(^|[\s(])\*([^*\n]+?)\*(?=[\s).,;:!?]|$)/g, "$1$2")
     .replace(/`([^`]+)`/g, "$1");
