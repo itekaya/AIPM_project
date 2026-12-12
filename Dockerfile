@@ -6,7 +6,10 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOST=0.0.0.0
 
-# Install production dependencies first for clean layer caching.
+# Install production dependencies first for clean layer caching (build tools ensure better-sqlite3 compiles if prebuild misses).
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
@@ -20,7 +23,6 @@ COPY scripts ./scripts
 
 RUN mkdir -p /app/data
 
-VOLUME ["/app/data"]
 EXPOSE 3000
 
 CMD ["node", "server.js"]

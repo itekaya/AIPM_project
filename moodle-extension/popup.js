@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const DEFAULT_API_BASE = "http://127.0.0.1:3000";
+  const DEFAULT_API_BASE = "https://lemanthink.harkeerat.workers.dev";
 
   const courseTitleEl = document.getElementById("courseTitle");
   const weeksPillEl = document.getElementById("weeksPill");

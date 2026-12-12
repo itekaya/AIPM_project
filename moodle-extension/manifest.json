@@ -9,6 +9,8 @@
   ],
   "host_permissions": [
     "https://moodle.epfl.ch/*",
+    "https://lemanthink.harkeerat.workers.dev/*",
+    "https://*.up.railway.app/*",
     "http://127.0.0.1:3000/*",
     "http://localhost:3000/*"
   ],

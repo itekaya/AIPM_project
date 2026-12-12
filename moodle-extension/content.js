@@ -5,7 +5,7 @@
     return;
   }
 
-  const DEFAULT_API_BASE = "http://127.0.0.1:3000";
+  const DEFAULT_API_BASE = "https://lemanthink.harkeerat.workers.dev";
   const MAX_CONTENT_TEXT_LENGTH = 3000;
   const BANNER_ID = "lt-moodle-banner";
   const SECTION_SELECTOR = "li.section, .course-section, [data-moodle-week]";
