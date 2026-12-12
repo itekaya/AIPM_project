@@ -1428,6 +1428,16 @@ export function scheduleWriting(ctx, ops) {
       op.t0 = t;
       op.t1 = t + 240;
       t = op.t1;
+    } else if (op.t === "fill" && op.layer === "under") {
+      op.t0 = t;
+      op.t1 = t + 200;
+    } else if (op.t === "card" && op.fadeIn) {
+      op.t0 = t;
+      op.t1 = t + 180;
+      t = op.t1;
+    } else if (op.t === "text" && op.fadeIn) {
+      op.t0 = Math.max(0, t - 160);
+      op.t1 = Math.max(op.t0 + 120, t);
     } else if (op.frame) {
       pause(WRITE.liftMs);
       drawPath(op);
@@ -1507,116 +1517,408 @@ export function layoutQuestion(ctx, { label, points, statementMd, subparts }, wi
   ], width);
 }
 
-// A message the student typed: plain text on a soft rounded card.
-// Marks drawn by "Check my work", hand-wobbled like diagrams. Returns { x, y, w, h, ops } with ops relative to (x, y).
-// type: "tick" | "underline" | "circle" | "margin_note"; box: the step's box on the page; text: the note (margin_note).
-export function buildAnnotation(ctx, { type, box, text = "", color, seed = 1 }) {
-  const r = rng(seed);
-  const pen = (pts, c, width = 2.6) => ({ t: "path", pts, width, color: c, frame: true });
-  if (type === "tick") {
-    const c = color || COLORS.green;
-    const padX = 8, padY = 4;
-    const hlW = box.w + padX * 2;
-    const hlH = box.h + padY * 2;
-    const itemH = Math.max(hlH, 24);
-    const hlY = (itemH - hlH) / 2;
-    const highlightOp = {
-      t: "highlight",
-      x: 0,
-      y: hlY,
-      w: hlW,
-      h: hlH,
-      r: 8,
-      color: "rgba(22, 138, 87, 0.13)",
-      glow: "rgba(22, 138, 87, 0.22)",
-      border: "rgba(22, 138, 87, 0.28)",
-      barColor: "#168a57"
+// Warm Tactile Daylight palettes for Prof Hoo visual annotations & Check My Work marks.
+const ANNOTATION_PALETTES = {
+  yellow: {
+    pen: "#B45309",
+    fill: "rgba(255, 224, 102, 0.44)",
+    softFill: "rgba(255, 224, 102, 0.24)",
+    glow: "rgba(245, 185, 36, 0.22)",
+    border: "rgba(196, 117, 14, 0.34)",
+    tagBg: "#FFFBEB",
+    tagInk: "#78350F"
+  },
+  red: {
+    pen: "#D91515",
+    fill: "rgba(217, 21, 21, 0.14)",
+    softFill: "rgba(217, 21, 21, 0.08)",
+    glow: "rgba(217, 21, 21, 0.20)",
+    border: "rgba(217, 21, 21, 0.32)",
+    tagBg: "#FEF2F2",
+    tagInk: "#991B1B"
+  },
+  blue: {
+    pen: "#2B4CB8",
+    fill: "rgba(43, 76, 184, 0.14)",
+    softFill: "rgba(43, 76, 184, 0.08)",
+    glow: "rgba(43, 76, 184, 0.20)",
+    border: "rgba(43, 76, 184, 0.30)",
+    tagBg: "#EFF6FF",
+    tagInk: "#1E3A8A"
+  },
+  green: {
+    pen: "#158053",
+    fill: "rgba(21, 128, 83, 0.16)",
+    softFill: "rgba(21, 128, 83, 0.10)",
+    glow: "rgba(21, 128, 83, 0.22)",
+    border: "rgba(21, 128, 83, 0.30)",
+    tagBg: "#ECFDF5",
+    tagInk: "#065F46"
+  },
+  orange: {
+    pen: "#C4750E",
+    fill: "rgba(196, 117, 14, 0.14)",
+    softFill: "rgba(196, 117, 14, 0.09)",
+    glow: "rgba(196, 117, 14, 0.20)",
+    border: "rgba(196, 117, 14, 0.30)",
+    tagBg: "#FFFBEB",
+    tagInk: "#92400E"
+  }
+};
+
+function resolveAnnotationPalette(color, fallbackKey = "yellow") {
+  const def = ANNOTATION_PALETTES[fallbackKey] || ANNOTATION_PALETTES.yellow;
+  if (!color || typeof color !== "string") return def;
+  const key = color.trim().toLowerCase();
+  if (ANNOTATION_PALETTES[key]) return ANNOTATION_PALETTES[key];
+  if (key === "amber" || key === "gold" || key === "ochre") return ANNOTATION_PALETTES.yellow;
+  if (key === "crimson" || key === "vermilion") return ANNOTATION_PALETTES.red;
+  if (key === "cobalt" || key === "indigo") return ANNOTATION_PALETTES.blue;
+  if (key === "emerald" || key === "teal") return ANNOTATION_PALETTES.green;
+
+  // Match known hex colors (including R.COLORS used by reviewMode.js)
+  if (key === COLORS.red.toLowerCase() || key === "#c82323" || key === "#e60000") {
+    return { ...ANNOTATION_PALETTES.red, pen: color };
+  }
+  if (key === COLORS.green.toLowerCase() || key === "#168a57") {
+    return { ...ANNOTATION_PALETTES.green, pen: color };
+  }
+  if (key === COLORS.tutor.toLowerCase() || key === "#2546a6") {
+    return { ...ANNOTATION_PALETTES.blue, pen: color };
+  }
+  if (key === COLORS.orange.toLowerCase() || key === "#d97706") {
+    return { ...ANNOTATION_PALETTES.orange, pen: color };
+  }
+  if (key === "#b45309" || key === "#ffe066") {
+    return ANNOTATION_PALETTES.yellow;
+  }
+
+  const hex = key.match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    const rr = (n >> 16) & 255;
+    const gg = (n >> 8) & 255;
+    const bb = n & 255;
+    return {
+      pen: color,
+      fill: `rgba(${rr}, ${gg}, ${bb}, 0.16)`,
+      softFill: `rgba(${rr}, ${gg}, ${bb}, 0.09)`,
+      glow: `rgba(${rr}, ${gg}, ${bb}, 0.20)`,
+      border: `rgba(${rr}, ${gg}, ${bb}, 0.32)`,
+      tagBg: "#FBF9F4",
+      tagInk: color
     };
-    const tickX = hlW + 8;
-    const tickY = itemH / 2 - 8;
-    const pts = [[0, 9], [5, 15], [16, 1]].map(([px, py]) => [
+  }
+  return def;
+}
+
+function buildCurvedArrowOps(r, fromPt, toPt, color, width = 1.9) {
+  const [x1, y1] = fromPt;
+  const [x2, y2] = toPt;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dist = Math.hypot(dx, dy) || 1;
+  // Gentle organic arch perpendicular to chord
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  const arch = Math.min(12, Math.max(4, dist * 0.16)) * (r() > 0.5 ? 1 : -1);
+  const mid = [(x1 + x2) / 2 + nx * arch, (y1 + y2) / 2 + ny * arch];
+  const shaft = catmullRom([fromPt, mid, toPt], 6);
+
+  // Tangent at tip for crisp hand-drawn arrowhead
+  const prev = shaft[Math.max(0, shaft.length - 2)] || fromPt;
+  const ang = Math.atan2(y2 - prev[1], x2 - prev[0]);
+  const headLen = 7.5;
+  const wing = (side) => [
+    toPt,
+    [x2 + Math.cos(ang + Math.PI + side * 0.52) * headLen, y2 + Math.sin(ang + Math.PI + side * 0.52) * headLen]
+  ];
+  return [
+    { t: "path", pts: shaft, width, color, frame: true },
+    { t: "path", pts: wing(-1), width, color, frame: true, quick: true },
+    { t: "path", pts: wing(1), width, color, frame: true, quick: true }
+  ];
+}
+
+function buildCalloutPillOps(ctx, r, text, pal, anchorBox, { placement = "auto", maxWidth = 220, withArrow = true } = {}) {
+  const clean = latexToPlain(String(text || "").trim());
+  if (!clean) return [];
+  const padX = 10;
+  const padY = 6;
+  const tb = textOps(ctx, clean, {
+    x: 0,
+    y: 0,
+    size: 12.5,
+    lineHeight: 17,
+    color: pal.tagInk,
+    weight: 600,
+    maxWidth: Math.max(80, maxWidth - padX * 2),
+    font: "ui",
+    math: true
+  });
+  const pillW = Math.min(maxWidth, Math.max(44, Math.ceil(tb.w + padX * 2)));
+  const pillH = Math.max(26, Math.ceil(tb.h + padY * 2));
+
+  const placeAbove = placement === "above" || (placement === "auto" && anchorBox.w > 260);
+  let px;
+  let py;
+  let arrowOps = [];
+
+  if (placeAbove) {
+    px = anchorBox.x + Math.max(0, (anchorBox.w - pillW) * 0.5);
+    py = anchorBox.y - pillH - (withArrow ? 18 : 8);
+    if (withArrow) {
+      const from = [px + Math.min(pillW - 14, Math.max(14, pillW * 0.35)), py + pillH + 1];
+      const targetX = Math.max(anchorBox.x + 12, Math.min(anchorBox.x + anchorBox.w - 12, from[0] + 8));
+      const to = [targetX, anchorBox.y - 3];
+      arrowOps = buildCurvedArrowOps(r, from, to, pal.pen, 1.85);
+    }
+  } else {
+    px = anchorBox.x + anchorBox.w + (withArrow ? 26 : 10);
+    py = anchorBox.y + (anchorBox.h - pillH) / 2;
+    if (withArrow) {
+      const from = [px - 2, py + pillH / 2];
+      const to = [anchorBox.x + anchorBox.w + 4, anchorBox.y + anchorBox.h / 2];
+      arrowOps = buildCurvedArrowOps(r, from, to, pal.pen, 1.85);
+    }
+  }
+
+  const cardOp = {
+    t: "card",
+    x: px,
+    y: py,
+    w: pillW,
+    h: pillH,
+    r: 9,
+    color: pal.tagBg,
+    stroke: pal.border,
+    shadow: true,
+    fadeIn: true
+  };
+  const labelOps = tb.ops.map((op) => ({
+    ...op,
+    x: op.x + px + padX,
+    y: op.y + py + padY,
+    fadeIn: true
+  }));
+
+  return [...arrowOps, cardOp, ...labelOps];
+}
+
+function finalizeAnnotationOps(ctx, ops, fallbackBox) {
+  const b = opsBounds(ctx, ops);
+  if (!b || (b.w === 0 && b.h === 0)) {
+    return { x: fallbackBox.x, y: fallbackBox.y, w: fallbackBox.w, h: fallbackBox.h, ops };
+  }
+  const pad = 4;
+  const ox = Math.floor(b.x - pad);
+  const oy = Math.floor(b.y - pad);
+  const ow = Math.ceil(b.w + pad * 2);
+  const oh = Math.ceil(b.h + pad * 2);
+  shiftOps(ops, -ox, -oy);
+  return { x: ox, y: oy, w: ow, h: oh, ops };
+}
+
+// Marks drawn by Prof Hoo (Live Tutor, Mock Exam Grading, and Check My Work), hand-wobbled like diagrams.
+// Returns { x, y, w, h, ops } with ops relative to (x, y).
+// type: "highlight" | "circle" | "underline" | "tick" | "callout" | "margin_note"
+export function buildAnnotation(ctx, { type, box, text = "", color, seed = 1, style = "auto" }) {
+  const r = rng(seed);
+  const pen = (pts, c, width = 2.6, extra = {}) => ({ t: "path", pts, width, color: c, frame: true, ...extra });
+  const bx = Number(box?.x) || 0;
+  const by = Number(box?.y) || 0;
+  const bw = Math.max(14, Number(box?.w) || 60);
+  const bh = Math.max(14, Number(box?.h) || 24);
+  const normBox = { x: bx, y: by, w: bw, h: bh };
+  const labelText = String(text || "").trim();
+
+  if (type === "highlight") {
+    const pal = resolveAnnotationPalette(color, "yellow");
+    const padX = 6;
+    const padY = 4;
+    const anchor = { x: bx - padX, y: by - padY, w: bw + padX * 2, h: bh + padY * 2 };
+    const ops = [
+      {
+        t: "highlight",
+        layer: "under",
+        sweep: true,
+        x: anchor.x,
+        y: anchor.y,
+        w: anchor.w,
+        h: anchor.h,
+        r: 6,
+        color: pal.fill,
+        glow: pal.glow,
+        border: null,
+        barColor: null
+      }
+    ];
+    if (labelText) {
+      ops.push(...buildCalloutPillOps(ctx, r, labelText, pal, anchor, {
+        placement: bw > 220 ? "above" : "right"
+      }));
+    }
+    return finalizeAnnotationOps(ctx, ops, anchor);
+  }
+
+  if (type === "circle") {
+    const pal = resolveAnnotationPalette(color, style === "review" ? "orange" : "red");
+    const padX = 10;
+    const padY = 7;
+    const cx = bx + bw / 2;
+    const cy = by + bh / 2;
+    const rx = bw * 0.56 + padX;
+    const ry = bh * 0.58 + padY;
+
+    // Soft translucent interior fill (renders behind student pen ink)
+    const fillPts = [];
+    const fn = 28;
+    for (let i = 0; i < fn; i++) {
+      const a = (i / fn) * Math.PI * 2;
+      fillPts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
+    }
+
+    // Genuine hand-wobbled elliptical loop (~36 Catmull-Rom points sweeping 2.18 * PI)
+    const ctrl = [];
+    const ctrlN = 12;
+    const start = -0.35 + (r() - 0.5) * 0.45;
+    const sweep = Math.PI * 2.18;
+    for (let i = 0; i <= ctrlN; i++) {
+      const u = i / ctrlN;
+      const a = start + u * sweep;
+      const wobble = 1 + (r() - 0.5) * 0.065 + u * 0.032;
+      ctrl.push([cx + Math.cos(a) * rx * wobble, cy + Math.sin(a) * ry * wobble]);
+    }
+    const loopPts = catmullRom(ctrl, 3);
+    const ops = [
+      { t: "fill", layer: "under", pts: fillPts, color: pal.softFill },
+      pen(loopPts, pal.pen, 2.75)
+    ];
+
+    if (labelText) {
+      const ovalBox = { x: cx - rx, y: cy - ry, w: rx * 2, h: ry * 2 };
+      ops.push(...buildCalloutPillOps(ctx, r, labelText, pal, ovalBox, {
+        placement: bw > 240 ? "above" : "right"
+      }));
+    }
+    return finalizeAnnotationOps(ctx, ops, { x: cx - rx, y: cy - ry, w: rx * 2, h: ry * 2 });
+  }
+
+  if (type === "underline") {
+    const pal = resolveAnnotationPalette(color, "red");
+    const padX = 6;
+    const padY = 4;
+    const anchor = { x: bx - padX, y: by - padY, w: Math.max(32, bw + padX * 2), h: bh + padY * 2 };
+    const ulY = anchor.y + anchor.h + 2;
+    const mainLine = wobbleLine(r, anchor.x + 2, ulY, anchor.x + anchor.w - 2, ulY, 2.5, 3);
+    const echoW = Math.max(18, anchor.w * 0.72);
+    const echoStart = anchor.x + (anchor.w - echoW) * 0.45;
+    const echoLine = wobbleLine(r, echoStart, ulY + 4.5, echoStart + echoW, ulY + 4.2, 1.8, 1);
+
+    const ops = [
+      {
+        t: "highlight",
+        layer: "under",
+        sweep: true,
+        x: anchor.x,
+        y: anchor.y,
+        w: anchor.w,
+        h: anchor.h,
+        r: 6,
+        color: pal.softFill,
+        glow: null,
+        border: null,
+        barColor: null
+      },
+      pen(mainLine, pal.pen, 2.8),
+      pen(echoLine, pal.pen, 1.7, { quick: true })
+    ];
+    if (labelText) {
+      ops.push(...buildCalloutPillOps(ctx, r, labelText, pal, { ...anchor, h: anchor.h + 8 }, {
+        placement: bw > 240 ? "above" : "right"
+      }));
+    }
+    return finalizeAnnotationOps(ctx, ops, anchor);
+  }
+
+  if (type === "tick") {
+    const pal = resolveAnnotationPalette(color, "green");
+    const padX = 8;
+    const padY = 4;
+    const hlBox = { x: bx - padX, y: by - padY, w: bw + padX * 2, h: bh + padY * 2 };
+    const midY = hlBox.y + hlBox.h / 2;
+    const tickX = hlBox.x + hlBox.w + 8;
+    const tickY = midY - 8;
+    const pts = [[0, 9], [5.5, 15.5], [17, 1]].map(([px, py]) => [
       tickX + px + (r() - 0.5) * 1.2,
       tickY + py + (r() - 0.5) * 1.2
     ]);
-    return {
-      x: box.x - padX,
-      y: box.y - padY - hlY,
-      w: hlW + 28,
-      h: itemH,
-      ops: [highlightOp, pen(catmullRom(pts, 4), c, 3)]
-    };
-  }
-  if (type === "underline") {
-    const c = color || COLORS.red;
-    const padX = 8, padY = 4;
-    const hlW = Math.max(36, box.w + padX * 2);
-    const hlH = box.h + padY * 2;
-    const highlightOp = {
-      t: "highlight",
-      x: 0,
-      y: 0,
-      w: hlW,
-      h: hlH,
-      r: 8,
-      color: "rgba(200, 35, 35, 0.08)",
-      glow: "rgba(200, 35, 35, 0.20)",
-      border: "rgba(200, 35, 35, 0.30)",
-      barColor: "#c82323"
-    };
-    const ulY = hlH + 2;
-    const underlinePathOp = pen(wobbleLine(r, 4, ulY, hlW - 4, ulY, 2.8, 3), c, 2.8);
-    return {
-      x: box.x - padX,
-      y: box.y - padY,
-      w: hlW,
-      h: hlH + 8,
-      ops: [highlightOp, underlinePathOp]
-    };
-  }
-  if (type === "circle") {
-    const c = color || COLORS.orange;
-    const padX = 8, padY = 4;
-    const hlW = box.w + padX * 2;
-    const hlH = box.h + padY * 2;
-    const itemH = Math.max(hlH, 28);
-    const hlY = (itemH - hlH) / 2;
-    const highlightOp = {
-      t: "highlight",
-      x: 0,
-      y: hlY,
-      w: hlW,
-      h: hlH,
-      r: 8,
-      color: "rgba(217, 119, 6, 0.11)",
-      glow: "rgba(217, 119, 6, 0.20)",
-      border: "rgba(217, 119, 6, 0.28)",
-      barColor: "#d97706"
-    };
-    const cx = hlW + 20;
-    const cy = itemH / 2;
-    const pts = [];
-    const n = 26;
-    const start = r() * Math.PI;
-    for (let i = 0; i <= n; i++) {
-      const a = start + (i / n) * Math.PI * 2.15;
-      const rad = 11 + (r() - 0.5) * 1.6;
-      pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+    const ops = [
+      {
+        t: "highlight",
+        layer: "under",
+        sweep: true,
+        x: hlBox.x,
+        y: hlBox.y,
+        w: hlBox.w,
+        h: hlBox.h,
+        r: 8,
+        color: pal.fill,
+        glow: pal.glow,
+        border: pal.border,
+        barColor: pal.pen
+      },
+      pen(catmullRom(pts, 4), pal.pen, 3.1)
+    ];
+    if (labelText) {
+      const tickAnchor = { x: hlBox.x, y: hlBox.y, w: hlBox.w + 26, h: hlBox.h };
+      ops.push(...buildCalloutPillOps(ctx, r, labelText, pal, tickAnchor, {
+        placement: "right",
+        withArrow: false
+      }));
     }
-    return {
-      x: box.x - padX,
-      y: box.y - padY - hlY,
-      w: hlW + 36,
-      h: itemH,
-      ops: [highlightOp, pen(pts, c, 2), { t: "text", x: cx - 5, y: cy - 10, text: "?", size: 18, color: c, weight: 600, write: true }]
-    };
+    return finalizeAnnotationOps(ctx, ops, hlBox);
   }
-  // margin_note: handwritten text with a small arrow pointing back toward the step
-  const c = color || COLORS.red;
+
+  if (type === "callout") {
+    const pal = resolveAnnotationPalette(color, "blue");
+    const padX = 6;
+    const padY = 4;
+    const anchor = { x: bx - padX, y: by - padY, w: bw + padX * 2, h: bh + padY * 2 };
+    const ops = [
+      {
+        t: "highlight",
+        layer: "under",
+        sweep: true,
+        x: anchor.x,
+        y: anchor.y,
+        w: anchor.w,
+        h: anchor.h,
+        r: 7,
+        color: pal.softFill,
+        glow: null,
+        border: pal.border,
+        barColor: null
+      }
+    ];
+    if (labelText) {
+      ops.push(...buildCalloutPillOps(ctx, r, labelText, pal, anchor, {
+        placement: bw > 340 ? "above" : "right",
+        maxWidth: 220,
+        withArrow: true
+      }));
+    }
+    return finalizeAnnotationOps(ctx, ops, anchor);
+  }
+
+  // margin_note (backward compatible with reviewMode.js margin placement): handwritten text with arrow pointing left
+  const pal = resolveAnnotationPalette(color, "red");
+  const c = pal.pen;
   const size = 17;
-  const body = textOps(ctx, text, { x: 32, y: 0, size, lineHeight: 22, color: c, maxWidth: 220, write: true });
+  const body = textOps(ctx, labelText, { x: 32, y: 0, size, lineHeight: 22, color: c, maxWidth: 220, write: true });
   const h = Math.max(22, body.h);
   const arrow = [wobbleLine(r, 26, 11, 3, 11, 1.2), [[3, 11], [9, 6]], [[3, 11], [9, 16]]];
-  return { x: box.x, y: box.y, w: 32 + body.w, h, ops: [...arrow.map((pts) => pen(pts, c, 1.8)), ...body.ops] };
+  return { x: bx, y: by, w: 32 + body.w, h, ops: [...arrow.map((pts) => pen(pts, c, 1.8)), ...body.ops] };
 }
 
 export function layoutUserNote(ctx, text, availableWidth) {
@@ -1677,6 +1979,14 @@ function drawText(ctx, op, e) {
   }
   const local = e - op.t0;
   if (local <= 0) return;
+  if (op.fadeIn) {
+    const f = Math.min(1, local / Math.max(1, op.t1 - op.t0));
+    ctx.save();
+    ctx.globalAlpha = f;
+    drawSegs(ctx, op);
+    ctx.restore();
+    return;
+  }
   let i = 0;
   while (i < op.ct.length - 2 && op.ct[i + 1] <= local) i++;
   const span = op.ct[i + 1] - op.ct[i] || 1;
@@ -1691,7 +2001,7 @@ function drawText(ctx, op, e) {
   ctx.restore();
 }
 
-export function drawTutorItem(ctx, item, now = performance.now()) {
+export function drawTutorItem(ctx, item, now = performance.now(), layer = "all") {
   const e = playback(item, now);
 
   ctx.save();
@@ -1699,12 +2009,18 @@ export function drawTutorItem(ctx, item, now = performance.now()) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const op of item.ops) {
+    if (layer !== "all") {
+      const isUnder = op.t === "highlight" || op.layer === "under";
+      if (layer === "under" && !isUnder) continue;
+      if (layer === "over" && isUnder) continue;
+    }
     const timed = op.t0 !== undefined && e < op.t1;
     if (timed && e <= op.t0) continue;
-    const f = timed ? (e - op.t0) / (op.t1 - op.t0) : 1;
+    const f = timed ? (e - op.t0) / Math.max(1, op.t1 - op.t0) : 1;
     ctx.globalAlpha = 1;
     if (op.t === "card") {
       ctx.save();
+      if (op.fadeIn && timed) ctx.globalAlpha = f;
       if (op.shadow) {
         ctx.shadowColor = "rgba(15, 15, 30, 0.08)";
         ctx.shadowBlur = 18;
@@ -1731,7 +2047,14 @@ export function drawTutorItem(ctx, item, now = performance.now()) {
       ctx.restore();
     } else if (op.t === "highlight") {
       ctx.save();
-      ctx.globalAlpha = f;
+      if (op.sweep && timed) {
+        ctx.globalAlpha = Math.min(1, 0.35 + f * 0.65);
+        ctx.beginPath();
+        ctx.rect(op.x - 4, op.y - 6, (op.w + 8) * f, op.h + 12);
+        ctx.clip();
+      } else {
+        ctx.globalAlpha = f;
+      }
       if (op.glow) {
         ctx.shadowColor = op.glow;
         ctx.shadowBlur = 14;
@@ -1904,30 +2227,34 @@ export function drawRichNoteToCanvas(ctx, note, scale = 1, ox = 0, oy = 0) {
 }
 
 // New ink only: highlighters behind dark ink on white, tight crop, longest side at most maxSide.
-export function renderInkCrop(strokes, maxSide = 768) {
-  const pad = 14;
+// Accepts either a numeric maxSide (legacy) or an options object `{ maxSide, pad }`.
+export function renderInkCrop(strokes, opts = 768) {
+  if (!Array.isArray(strokes) || !strokes.length) return null;
+  const maxSide = typeof opts === "number" ? opts : (opts?.maxSide ?? 768);
+  const pad = typeof opts === "object" && opts && Number.isFinite(opts.pad) ? opts.pad : 16;
   const b = unionRects(strokes.map(strokeBounds));
-  const box = { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad };
-  const scale = Math.min(maxSide / Math.max(box.w, box.h, 1), 2);
-  const c = makeCanvas(box.w * scale, box.h * scale);
+  if (!b) return null;
+  const normB = { x: b.x, y: b.y, w: Math.max(4, b.w), h: Math.max(4, b.h) };
+  const cropRect = { x: normB.x - pad, y: normB.y - pad, w: normB.w + 2 * pad, h: normB.h + 2 * pad };
+  const scale = Math.min(maxSide / Math.max(cropRect.w, cropRect.h, 1), 2);
+  const c = makeCanvas(cropRect.w * scale, cropRect.h * scale);
   const ctx = c.getContext("2d");
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, c.width, c.height);
   for (const s of strokes) {
     if (s.tool !== "highlighter") continue;
-    drawStroke(ctx, s, s.color || HIGHLIGHTER_COLORS[0], scale, box.x, box.y);
+    drawStroke(ctx, s, s.color || HIGHLIGHTER_COLORS[0], scale, cropRect.x, cropRect.y);
   }
   for (const s of strokes) {
     if (s.tool === "highlighter") continue;
-    drawStroke(ctx, { ...s, width: Math.max(s.width || 2.6, 1.6 / scale) }, s.color || "#111111", scale, box.x, box.y);
+    drawStroke(ctx, { ...s, width: Math.max(s.width || 2.6, 1.6 / scale) }, s.color || "#111111", scale, cropRect.x, cropRect.y);
   }
-  return { dataUrl: c.toDataURL("image/png"), bounds: b };
+  return { dataUrl: c.toDataURL("image/png"), bounds: normB, box: normB, pad, cropW: c.width, cropH: c.height };
 }
 
 // Renders a vertical exam answer band (pen strokes, highlighter strokes behind pen, rich-text notes, and optional images)
-// into a crisp white-background PNG data URL so exam grading captures every modality accurately.
-export function renderBandToDataUrl(strokes = [], notes = [], { images = [], maxSide = 1400 } = {}) {
-  const pad = 18;
+// into a crisp white-background PNG data URL + exact crop geometry metadata so visual grading marks map back to canvas space.
+export function renderBandToDataUrl(strokes = [], notes = [], { images = [], maxSide = 1400, pad = 18 } = {}) {
   const probe = makeCanvas(1, 1).getContext("2d");
   const validNotes = (notes || []).filter((n) => extractNotePlainText(n?.html).length > 0);
   const validImages = (images || []).filter((im) => im?.img?.complete && im.img.naturalWidth);
@@ -1939,29 +2266,34 @@ export function renderBandToDataUrl(strokes = [], notes = [], { images = [], max
   if (!rects.length) return null;
 
   const b = unionRects(rects);
-  const box = { x: b.x - pad, y: b.y - pad, w: Math.max(40, b.w + 2 * pad), h: Math.max(40, b.h + 2 * pad) };
-  const scale = Math.min(maxSide / Math.max(box.w, box.h, 1), 2);
-  const c = makeCanvas(box.w * scale, box.h * scale);
+  const normB = { x: b.x, y: b.y, w: Math.max(4, b.w), h: Math.max(4, b.h) };
+  const cropRect = { x: normB.x - pad, y: normB.y - pad, w: normB.w + 2 * pad, h: normB.h + 2 * pad };
+  const scale = Math.min(maxSide / Math.max(cropRect.w, cropRect.h, 1), 2);
+  const c = makeCanvas(cropRect.w * scale, cropRect.h * scale);
   const ctx = c.getContext("2d");
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.imageSmoothingQuality = "high";
 
   for (const im of validImages) {
-    ctx.drawImage(im.img, (im.x - box.x) * scale, (im.y - box.y) * scale, im.w * scale, im.h * scale);
+    ctx.drawImage(im.img, (im.x - cropRect.x) * scale, (im.y - cropRect.y) * scale, im.w * scale, im.h * scale);
   }
   for (const s of strokes) {
     if (s.tool !== "highlighter") continue;
-    drawStroke(ctx, s, s.color || HIGHLIGHTER_COLORS[0], scale, box.x, box.y);
+    drawStroke(ctx, s, s.color || HIGHLIGHTER_COLORS[0], scale, cropRect.x, cropRect.y);
   }
   for (const n of validNotes) {
-    drawRichNoteToCanvas(ctx, n, scale, box.x, box.y);
+    drawRichNoteToCanvas(ctx, n, scale, cropRect.x, cropRect.y);
   }
   for (const s of strokes) {
     if (s.tool === "highlighter") continue;
-    drawStroke(ctx, { ...s, width: Math.max(s.width || 2.6, 1.6 / scale) }, s.color || "#111111", scale, box.x, box.y);
+    drawStroke(ctx, { ...s, width: Math.max(s.width || 2.6, 1.6 / scale) }, s.color || "#111111", scale, cropRect.x, cropRect.y);
   }
-  return { dataUrl: c.toDataURL("image/png"), bounds: b };
+  return { dataUrl: c.toDataURL("image/png"), bounds: normB, box: normB, pad, cropW: c.width, cropH: c.height };
+}
+
+export function renderBandWithMeta(strokes = [], notes = [], opts = {}) {
+  return renderBandToDataUrl(strokes, notes, opts);
 }
 
 // Selected region: images, highlighters, tutor items, rich-text notes, and user ink inside the loop, on white.

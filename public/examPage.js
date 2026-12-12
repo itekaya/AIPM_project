@@ -67,6 +67,7 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
   let poll = 0;
   let confirmEmpty = false;
   let submitting = false;
+  let marksVisible = true;
   let offBoardChange = null;
   let offBoardRemote = null;
 
@@ -107,6 +108,8 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
     openDrawers = new Set();
     confirmEmpty = false;
     submitting = false;
+    marksVisible = true;
+    board.setExamMarksVisible?.(true);
     setClosedBookLocks(false);
     onLock(false);
     onExamPage(false);
@@ -454,26 +457,72 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
   }
 
   // Captures pen strokes, highlighter strokes behind pen, rich-text notes, and user images inside the zone
-  // (sliced at SLICE_MAX px for expanded tall zones), followed by any attached draft photos.
-  function answerImages(zone) {
-    const bandUrls = [];
+  // (sliced at SLICE_MAX px for expanded tall zones), returning PNG images, exact slice crop boxes, and rich-text notes.
+  function captureZoneWork(zone) {
+    const inkImages = [];
+    const imageBoxes = [];
     const totalH = Math.max(1, zone.y1 - zone.y0);
-    if (typeof board.renderBandToDataUrl === "function") {
-      if (totalH <= SLICE_MAX) {
-        const res = board.renderBandToDataUrl(zone.y0, zone.y1, { maxSide: 1400 });
-        if (res?.dataUrl) bandUrls.push(res.dataUrl);
-      } else {
-        for (let sy = zone.y0; sy < zone.y1; sy += SLICE_MAX) {
-          const res = board.renderBandToDataUrl(sy, Math.min(zone.y1, sy + SLICE_MAX), { maxSide: 1400 });
-          if (res?.dataUrl) bandUrls.push(res.dataUrl);
-        }
+
+    const captureSlice = (y0, y1) => {
+      if (typeof board.renderBandWithMeta === "function") {
+        return board.renderBandWithMeta(y0, y1, { maxSide: 1400 });
       }
+      if (typeof board.renderBandToDataUrl === "function") {
+        return board.renderBandToDataUrl(y0, y1, { maxSide: 1400 });
+      }
+      const strokes = board.strokesInBand(y0, y1, { includeHighlighter: true });
+      const notes = typeof board.notesInBand === "function" ? board.notesInBand(y0, y1) : [];
+      const images = (board.images || []).filter((im) => !im.source && (im.y + im.h / 2) >= y0 && (im.y + im.h / 2) < y1);
+      return R.renderBandWithMeta(strokes, notes, { images, maxSide: 1400 });
+    };
+
+    const pushSlice = (res) => {
+      if (!res?.dataUrl || inkImages.length >= MAX_TOTAL_IMAGES) return;
+      inkImages.push(res.dataUrl);
+      const b = res.box || res.bounds;
+      if (b) {
+        imageBoxes.push({
+          x: Math.round(b.x),
+          y: Math.round(b.y),
+          w: Math.round(b.w),
+          h: Math.round(b.h),
+          pad: Number.isFinite(res.pad) ? res.pad : 18,
+          cropW: Number(res.cropW) || 0,
+          cropH: Number(res.cropH) || 0
+        });
+      }
+    };
+
+    if (totalH <= SLICE_MAX) {
+      pushSlice(captureSlice(zone.y0, zone.y1));
     } else {
-      const strokes = board.strokesInBand(zone.y0, zone.y1);
-      if (strokes.length) bandUrls.push(R.renderInkCrop(strokes, 1400).dataUrl);
+      for (let sy = zone.y0; sy < zone.y1; sy += SLICE_MAX) {
+        pushSlice(captureSlice(sy, Math.min(zone.y1, sy + SLICE_MAX)));
+      }
     }
+
     const photoUrls = (drafts[zone.questionId]?.photos || []).map((p) => p.dataUrl).filter(Boolean);
-    return [...bandUrls, ...photoUrls].slice(0, MAX_TOTAL_IMAGES);
+    for (const url of photoUrls) {
+      if (inkImages.length >= MAX_TOTAL_IMAGES) break;
+      inkImages.push(url);
+    }
+
+    const rawNotes = typeof board.notesInBand === "function" ? board.notesInBand(zone.y0, zone.y1) : [];
+    const notes = rawNotes
+      .map((n) => {
+        const b = R.noteBounds(board.ctx, n);
+        return {
+          id: String(n.id),
+          text: R.extractNotePlainText(n.html).slice(0, 800),
+          x: Math.round(n.x),
+          y: Math.round(n.y),
+          w: Math.round(n.w || b.w),
+          h: Math.round(n._h || b.h || 64)
+        };
+      })
+      .filter((n) => n.text);
+
+    return { inkImages, imageBoxes, notes };
   }
 
   async function submit() {
@@ -491,19 +540,24 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
     renderInProgressBanner(currentTimeText, currentUrgency);
 
     try {
+      const submittedTyped = {};
       const payload = st.zones.map((z) => {
         const d = drafts[z.questionId];
         const drawerText = typeof d?.typedText === "string" ? d.typedText.trim() : "";
+        if (drawerText) submittedTyped[z.questionId] = drawerText;
         const canvasNotesText = notesTextInZone(z);
         const typedText = [drawerText, canvasNotesText].filter(Boolean).join("\n\n").trim();
-        const inkImages = answerImages(z);
+        const { inkImages, imageBoxes, notes: zoneNotes } = captureZoneWork(z);
         return {
           questionId: z.questionId,
           inkImages,
-          ...(typedText ? { typedText } : {})
+          ...(typedText ? { typedText } : {}),
+          imageBoxes,
+          notes: zoneNotes
         };
       });
       await api(`/api/attempts/${st.attemptId}/submit`, { method: "POST", body: { answers: payload } });
+      st.submittedTyped = submittedTyped;
       clearDrafts(st.attemptId);
       drafts = {};
       st.attempt.status = "grading";
@@ -517,6 +571,108 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
       drawOverlay();
       renderInProgressBanner(currentTimeText, currentUrgency);
     }
+  }
+
+  function hasGradingMarks() {
+    if (!st) return false;
+    return board.tutorItems.some(
+      (it) => it.kind === "annotation" && it.content?.examGrading && String(it.content?.attemptId) === String(st.attemptId)
+    );
+  }
+
+  function resolveGradedTypedText(z, a) {
+    const direct = typeof a?.typedText === "string" && a.typedText.trim()
+      ? a.typedText.trim()
+      : (typeof a?.layoutMeta?.typedText === "string" && a.layoutMeta.typedText.trim() ? a.layoutMeta.typedText.trim() : "");
+    if (direct) return direct;
+    const fromMem = st?.submittedTyped?.[z.questionId];
+    if (fromMem) return fromMem;
+    const fromDraft = drafts[z.questionId]?.typedText?.trim();
+    if (fromDraft) return fromDraft;
+    const hasStrokes = board.strokesInBand(z.y0, z.y1).length > 0;
+    const hasNotes = notesTextInZone(z).length > 0;
+    if (!hasStrokes && !hasNotes && typeof a?.reading === "string" && a.reading.trim()) {
+      return a.reading.trim();
+    }
+    return "";
+  }
+
+  function applyGradingAnnotations() {
+    if (!st || st.attempt?.status !== "graded" || !Array.isArray(st.answers)) return;
+    if (typeof board.applyTutorAnnotations !== "function") return;
+    if (hasGradingMarks()) {
+      board.setExamMarksVisible?.(marksVisible);
+      return;
+    }
+
+    let addedAny = false;
+    const w = zoneWidth();
+    for (const a of st.answers) {
+      const anns = Array.isArray(a.annotations) ? a.annotations : [];
+      if (!anns.length) continue;
+      const z = st.zones.find((zn) => zn.questionId === a.questionId);
+      if (!z) continue;
+
+      const typedText = resolveGradedTypedText(z, a);
+      const canvasAnns = anns.filter((ann) => {
+        const t = String(ann?.target || "").toLowerCase();
+        if (t === "typed" && typedText && (ann?.phrase || ann?.label || ann?.text)) return false;
+        return true;
+      });
+      if (!canvasAnns.length) continue;
+
+      let imageBoxes = Array.isArray(a.layoutMeta?.imageBoxes) && a.layoutMeta.imageBoxes.length
+        ? a.layoutMeta.imageBoxes
+        : (Array.isArray(a.imageBoxes) && a.imageBoxes.length ? a.imageBoxes : null);
+
+      if (!imageBoxes) {
+        const live = captureZoneWork(z);
+        if (live.imageBoxes.length) imageBoxes = live.imageBoxes;
+      }
+
+      const zoneBox = {
+        x: X + 16,
+        y: z.y0 + 48,
+        w: Math.max(240, w - 32),
+        h: Math.max(120, z.y1 - z.y0 - 64)
+      };
+
+      const created = board.applyTutorAnnotations(canvasAnns, {
+        imageBoxes,
+        zoneBox,
+        tag: { examGrading: true, attemptId: st.attemptId, questionId: a.questionId }
+      });
+      if (created.length) addedAny = true;
+    }
+
+    if (addedAny) {
+      board.setExamMarksVisible?.(marksVisible);
+      markDirty();
+    }
+  }
+
+  function renderGradedBanner() {
+    if (!st || st.attempt?.status !== "graded") return;
+    const anyMarks = hasGradingMarks()
+      || (st.answers || []).some((a) => Array.isArray(a.annotations) && a.annotations.length > 0);
+    banner(
+      led("emerald"), " ",
+      S.scoreBanner(st.attempt.score, st.attempt.maxScore), " ",
+      anyMarks
+        ? h("button", {
+          type: "button",
+          class: `exam-marks-toggle${marksVisible ? " active" : ""}`,
+          "aria-pressed": String(marksVisible),
+          onclick: () => {
+            marksVisible = !marksVisible;
+            board.setExamMarksVisible?.(marksVisible);
+            drawOverlay();
+            renderGradedBanner();
+          }
+        }, marksVisible ? "Hide marks" : "Show marks")
+        : null,
+      " ",
+      h("a", { class: "btn small primary", href: `#/a/${st.attemptId}` }, S.seeResults));
   }
 
   function banner(...children) {
@@ -551,27 +707,103 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
       }, S.retry));
     } else if (data.attempt.status === "graded") {
       setClosedBookLocks(false);
-      banner(
-        led("emerald"), " ",
-        S.scoreBanner(data.attempt.score, data.attempt.maxScore), " ",
-        h("a", { class: "btn small primary", href: `#/a/${st.attemptId}` }, S.seeResults));
+      applyGradingAnnotations();
+      renderGradedBanner();
       onLock(false);
       drawOverlay();
     }
   }
 
+  const normalizeMarkColor = (raw) => {
+    const c = String(raw || "").trim().toLowerCase();
+    if (c === "red" || c === "crimson" || c === "vermilion") return "red";
+    if (c === "green" || c === "emerald") return "green";
+    if (c === "blue" || c === "cobalt") return "blue";
+    return "yellow";
+  };
+
+  function buildGradedTypedCard(typedText, typedAnns, idx) {
+    const lower = typedText.toLowerCase();
+    const matchedSpans = [];
+    const unmatchedNotes = [];
+
+    for (const ann of typedAnns) {
+      const phrase = String(ann?.phrase || "").trim();
+      const color = normalizeMarkColor(ann?.color);
+      const label = String(ann?.label ?? ann?.text ?? "").trim();
+      if (!phrase) {
+        if (label) unmatchedNotes.push({ color, label });
+        continue;
+      }
+      const pos = lower.indexOf(phrase.toLowerCase());
+      if (pos >= 0) {
+        matchedSpans.push({ start: pos, end: pos + phrase.length, color, label });
+      } else if (label) {
+        unmatchedNotes.push({ color, label });
+      }
+    }
+
+    matchedSpans.sort((a, b) => (a.start - b.start) || (b.end - a.end));
+    const accepted = [];
+    let cursor = 0;
+    for (const sp of matchedSpans) {
+      if (sp.start < cursor) continue;
+      accepted.push(sp);
+      cursor = sp.end;
+    }
+
+    const body = h("div", { class: "exam-typed-graded-body" });
+    let pos = 0;
+    for (const sp of accepted) {
+      if (sp.start > pos) body.append(document.createTextNode(typedText.slice(pos, sp.start)));
+      const mark = h("mark", {
+        class: `exam-mark exam-mark-${sp.color}`,
+        ...(sp.label ? { title: sp.label } : {})
+      }, typedText.slice(sp.start, sp.end));
+      body.append(mark);
+      if (sp.label) {
+        body.append(h("span", { class: `exam-mark-badge exam-mark-badge-${sp.color}` }, sp.label));
+      }
+      pos = sp.end;
+    }
+    if (pos < typedText.length) body.append(document.createTextNode(typedText.slice(pos)));
+
+    const card = h("div", { class: `exam-typed-graded${marksVisible ? "" : " marks-hidden"}` },
+      h("div", { class: "exam-typed-graded-head mono" },
+        h("span", {}, `Q${idx + 1} GRADED TYPED ANSWER`),
+        h("span", {}, `${typedAnns.length} mark${typedAnns.length === 1 ? "" : "s"}`)),
+      body,
+      unmatchedNotes.length
+        ? h("div", { class: "exam-typed-graded-notes" }, unmatchedNotes.map((n) => h("span", {
+          class: `exam-mark-badge exam-mark-badge-${n.color}`
+        }, n.label)))
+        : null);
+    card.addEventListener("pointerdown", (e) => e.stopPropagation());
+    return card;
+  }
+
   function showCards() {
     const w = zoneWidth();
-    for (const z of st.zones) {
+    st.zones.forEach((z, idx) => {
       const a = st.answers?.find((x) => x.questionId === z.questionId);
-      if (!a) continue;
+      if (!a) return;
+
+      const typedAnns = (Array.isArray(a.annotations) ? a.annotations : [])
+        .filter((ann) => String(ann?.target || "").toLowerCase() === "typed" && (ann?.phrase || ann?.label || ann?.text));
+      const typedText = typedAnns.length ? resolveGradedTypedText(z, a) : "";
+      if (typedText && typedAnns.length) {
+        const typedCard = buildGradedTypedCard(typedText, typedAnns, idx);
+        place(typedCard, X + 16, z.y0 + 46, Math.max(240, w - 352));
+      }
+
       const card = h("div", { class: "result-card" },
         h("strong", { class: "mono" }, `${a.awarded ?? 0} / ${a.points}`),
         a.feedback ? h("p", {}, a.feedback) : null,
         a.reading ? h("details", {}, h("summary", {}, S.readAs), h("pre", {}, a.reading)) : null,
         a.criteria?.length ? h("details", {}, h("summary", {}, S.criteria), h("ul", {}, a.criteria.map((c) => h("li", {}, `${c.part} ${c.criterion}: ${c.awarded}/${c.max}${c.comment ? ` — ${c.comment}` : ""}`)))) : null);
-      place(card, X + w - 320, z.y0 + 44);
-    }
+      card.addEventListener("pointerdown", (e) => e.stopPropagation());
+      place(card, X + w - 320, z.y0 + 44, 310);
+    });
   }
 
   let currentTimeText = null;
@@ -644,6 +876,7 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
         st.attempt = data.attempt;
         st.answers = data.answers;
         if (!st.laidOut) await layout();
+        if (st.attempt.status === "graded") applyGradingAnnotations();
         drawOverlay();
         if (st.attempt.status === "in_progress") {
           onLock(true);

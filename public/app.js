@@ -1479,6 +1479,14 @@ async function send() {
   const isLaptopMode = state.inputMode === "laptop";
   const inkCrop = ink.length ? board.inkCrop(ink) : null;
   const inkImage = inkCrop?.dataUrl ?? null;
+  const canvasNotes = !explain && typeof board.exportNotesForTutor === "function"
+    ? board.exportNotesForTutor()
+    : [];
+  const boardCrop = !ink.length && !explain && typeof board.boardInkCrop === "function"
+    ? board.boardInkCrop()
+    : null;
+  const boardInkImage = boardCrop?.dataUrl || undefined;
+  const activeInkMeta = inkCrop || boardCrop || null;
   const regionImage = photo ? photo.dataUrl : (selection ? board.regionCrop(selection) : null);
   const effectiveInputMode = state.inputMode === "stylus"
     ? (photo && !ink.length && !selection ? "photo" : "stylus")
@@ -1517,7 +1525,17 @@ async function send() {
   const resetHints = !explain && state.resetHintsNext;
   const body = explain
     ? { pageId: pageView.getPageId(), text, inkImage }
-    : { pageId: pageView.getPageId(), text, inkImage, regionImage, regionSources, inputMode: effectiveInputMode, ...(resetHints ? { resetHints: true } : {}) };
+    : {
+      pageId: pageView.getPageId(),
+      text,
+      inkImage,
+      ...(boardInkImage ? { boardInkImage } : {}),
+      ...(canvasNotes.length ? { canvasNotes } : {}),
+      regionImage,
+      regionSources,
+      inputMode: effectiveInputMode,
+      ...(resetHints ? { resetHints: true } : {})
+    };
   const token = ++state.token;
   const controller = new AbortController();
 
@@ -1599,7 +1617,8 @@ async function send() {
       anchor,
       meta: data.meta,
       mode: explain ? "explain" : "ask",
-      inputMode: effectiveInputMode
+      inputMode: effectiveInputMode,
+      activeInkMeta
     });
     emitTurn(data, explain ? "explain" : "ask", { studentText: text });
   } catch {
@@ -1609,7 +1628,7 @@ async function send() {
   }
 }
 
-function applyResult(data, { ink, selection, hadPhoto, anchor, meta, mode = "ask", inputMode = state.inputMode }) {
+function applyResult(data, { ink, selection, hadPhoto, anchor, meta, mode = "ask", inputMode = state.inputMode, activeInkMeta = null }) {
   for (const stroke of ink) stroke.sent = true;
   const r = data.result;
   // Verified diagrams (compiled server-side from reply.diagramSpec by lib/diagrams.js, meta.diagramTemplate set)
@@ -1633,7 +1652,17 @@ function applyResult(data, { ink, selection, hadPhoto, anchor, meta, mode = "ask
     allowDiagram,
     meta: { hintLevel, maxHints, turnStage, callId, turnId, inputMode }
   });
-  pageView.markDirty(); // the new reply (and the strokes, now marked as sent) must be saved
+
+  const replyAnnotations = Array.isArray(r.reply?.annotations)
+    ? r.reply.annotations
+    : (Array.isArray(r.annotations) ? r.annotations : []);
+  if (replyAnnotations.length && typeof board.applyTutorAnnotations === "function") {
+    board.applyTutorAnnotations(replyAnnotations, {
+      inkMeta: activeInkMeta,
+      tag: { fromTutor: true, turnId }
+    });
+  }
+  pageView.markDirty(); // the new reply, strokes marked as sent, and any visual annotations must be saved
 
   const item = state.lastItem;
   const waitMs = board.writingLeft(item);

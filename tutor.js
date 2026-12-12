@@ -37,9 +37,22 @@ export const INPUT_MODES = ["laptop", "photo", "stylus"];
 
 const MAX_HISTORY_TURNS = 30;
 const MAX_TEXT_LENGTH = 4000;
+const MAX_CANVAS_NOTES = 20;
+const MAX_CANVAS_NOTE_CHARS = 800;
+const MAX_ANNOTATIONS = 6;
 const PEN_COLORS = ["blue", "red", "green", "orange", "black"];
 const FILL_COLORS = ["blue", "teal", "red", "green", "yellow", "orange"];
 const MAX_DIAGRAM_SIDE = 1000;
+const ANNOTATION_KINDS = new Set(["highlight", "circle", "underline", "tick", "callout"]);
+const ANNOTATION_KIND_ALIASES = { mark: "highlight", box: "highlight", rect: "highlight", check: "tick", checkmark: "tick" };
+const ANNOTATION_COLORS = new Set(["yellow", "red", "blue", "green"]);
+const DEFAULT_ANNOTATION_COLOR = {
+  highlight: "yellow",
+  circle: "red",
+  underline: "red",
+  tick: "green",
+  callout: "blue"
+};
 
 function quote(s) {
   return JSON.stringify(String(s ?? ""));
@@ -179,7 +192,7 @@ export function inferInputMode(input) {
 }
 
 // Builds the chat messages for one turn. `input` comes from the browser:
-// { text, inkImage, regionImage, hintLevel?, inputMode?, history: [{ student, tutor, had_diagram, hint_level? }], context?: { courseTitle, mapText, sources, regionPages } }
+// { text, inkImage, boardInkImage?, regionImage, canvasNotes?, hintLevel?, inputMode?, history: [{ student, tutor, had_diagram, hint_level? }], context?: { courseTitle, mapText, sources, regionPages } }
 export function buildUserContent(input) {
   const lines = [];
   const ctx = input.context;
@@ -214,13 +227,37 @@ export function buildUserContent(input) {
     lines.push("");
   }
 
+  const canvasNotes = Array.isArray(input.canvasNotes)
+    ? input.canvasNotes
+      .slice(0, MAX_CANVAS_NOTES)
+      .filter((note) => note && typeof note === "object" && typeof note.id === "string" && note.id.trim() && typeof note.text === "string" && note.text.trim())
+      .map((note) => ({ id: note.id.trim().slice(0, 80), text: note.text.trim().slice(0, MAX_CANVAS_NOTE_CHARS) }))
+    : [];
+  if (canvasNotes.length && input._variant !== "v1") {
+    lines.push('Typed rich-text notes currently on the whiteboard (you can highlight, circle, underline, or comment on them via reply.annotations with target: "note", noteId, and exact phrase):');
+    for (const note of canvasNotes) {
+      lines.push(`- [noteId=${quote(note.id)}] ${quote(note.text)}`);
+    }
+    lines.push("");
+  }
+
   lines.push("New message from the student:");
   const text = typeof input.text === "string" ? input.text.trim() : "";
   if (text) lines.push(`Typed: ${quote(text)}`);
   let n = 0;
   if (input.regionImage) lines.push(`Image ${++n} is the region of the page or photo the student attached.`);
   if (ctx?.regionPages?.length) lines.push(`The circled region shows these course pages: ${ctx.regionPages.join(", ")}`);
-  if (input.inkImage) lines.push(`Image ${++n} is the student's new handwriting.`);
+  if (input.inkImage) {
+    lines.push(
+      input._variant === "v1"
+        ? `Image ${++n} is the student's new handwriting.`
+        : `Image ${++n} is the student's new handwriting on the whiteboard (if marking specific words/terms with reply.annotations, use target: "ink" and Gemini 2D normalized coordinates box_2d: [ymin, xmin, ymax, xmax] from 0 to 1000 on this image).`
+    );
+  } else if (input.boardInkImage) {
+    lines.push(
+      `Image ${++n} is the student's existing handwriting currently on the whiteboard (already read in an earlier turn — you can reference it and mark specific words/terms using reply.annotations with target: "ink" and box_2d: [ymin, xmin, ymax, xmax] from 0 to 1000 on this image).`
+    );
+  }
   if (!text && !input.inkImage) lines.push("(No typed text or handwriting. Respond to the attached/circled image.)");
   lines.push("");
   lines.push("Return only the JSON object.");
@@ -228,6 +265,7 @@ export function buildUserContent(input) {
   const content = [{ type: "text", text: lines.join("\n") }];
   if (input.regionImage) content.push({ type: "image_url", image_url: { url: input.regionImage } });
   if (input.inkImage) content.push({ type: "image_url", image_url: { url: input.inkImage } });
+  else if (input.boardInkImage) content.push({ type: "image_url", image_url: { url: input.boardInkImage } });
 
   return content;
 }
@@ -381,6 +419,102 @@ export function sanitizeDiagram(d) {
   return out.elements.length ? out : null;
 }
 
+function finiteNumber(v) {
+  if (v == null || (typeof v === "string" && !v.trim())) return null;
+  const n = typeof v === "string" ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
+}
+
+// Sanitizes visual annotations on handwritten ink, canvas notes, or (for exam grading) typed/zone targets.
+// Never throws; drops malformed entries cleanly and caps at 6 entries.
+export function sanitizeAnnotations(raw, { allowedNoteIds = null, allowImageIndex = false, allowTypedTarget = false } = {}) {
+  if (!Array.isArray(raw)) return [];
+  const allowedSet = allowedNoteIds instanceof Set
+    ? allowedNoteIds
+    : Array.isArray(allowedNoteIds) ? new Set(allowedNoteIds) : null;
+  const out = [];
+  for (const item of raw.slice(0, 24)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rawKind = String(item.kind || "").trim().toLowerCase();
+    const kind = ANNOTATION_KINDS.has(rawKind) ? rawKind : (ANNOTATION_KIND_ALIASES[rawKind] || null);
+    if (!kind) continue;
+
+    const rawColor = String(item.color || "").trim().toLowerCase();
+    const color = ANNOTATION_COLORS.has(rawColor) ? rawColor : DEFAULT_ANNOTATION_COLOR[kind];
+    const label = typeof item.label === "string" ? item.label.trim().slice(0, 80) : "";
+
+    let target = item.target == null ? "" : String(item.target).trim().toLowerCase();
+    if (!target) {
+      if (Array.isArray(item.box_2d)) target = "ink";
+      else if (typeof item.noteId === "string" && item.noteId.trim()) target = "note";
+      else continue;
+    }
+
+    if (target === "ink") {
+      const rawBox = item.box_2d;
+      if (!Array.isArray(rawBox) || rawBox.length !== 4) continue;
+      const parsed = rawBox.map(finiteNumber);
+      if (parsed.some((v) => v === null)) continue;
+      let [ymin, xmin, ymax, xmax] = parsed;
+      const maxVal = Math.max(ymin, xmin, ymax, xmax);
+      const minVal = Math.min(ymin, xmin, ymax, xmax);
+      if (minVal >= -0.05 && maxVal > 0 && maxVal <= 1.01) {
+        ymin *= 1000;
+        xmin *= 1000;
+        ymax *= 1000;
+        xmax *= 1000;
+      }
+      const clamp = (v) => Math.round(Math.max(0, Math.min(1000, v)));
+      ymin = clamp(ymin);
+      xmin = clamp(xmin);
+      ymax = clamp(ymax);
+      xmax = clamp(xmax);
+      if (!(ymax > ymin && xmax > xmin)) continue;
+
+      let imageIndex;
+      if (allowImageIndex) {
+        const idx = finiteNumber(item.imageIndex);
+        imageIndex = idx !== null && Number.isInteger(idx) && idx >= 0 ? idx : 0;
+      }
+      out.push({
+        kind,
+        target: "ink",
+        box_2d: [ymin, xmin, ymax, xmax],
+        ...(allowImageIndex ? { imageIndex } : {}),
+        color,
+        label
+      });
+    } else if (target === "note") {
+      const noteId = typeof item.noteId === "string" ? item.noteId.trim() : "";
+      if (!noteId) continue;
+      if (allowedSet && allowedSet.size > 0 && !allowedSet.has(noteId)) continue;
+      const phrase = typeof item.phrase === "string" ? item.phrase.trim().slice(0, 160) : "";
+      out.push({
+        kind,
+        target: "note",
+        noteId,
+        ...(phrase ? { phrase } : {}),
+        color,
+        label
+      });
+    } else if (allowTypedTarget && (target === "typed" || target === "zone")) {
+      const phrase = typeof item.phrase === "string" ? item.phrase.trim().slice(0, 160) : "";
+      out.push({
+        kind,
+        target,
+        ...(phrase ? { phrase } : {}),
+        color,
+        label
+      });
+    } else {
+      continue;
+    }
+
+    if (out.length >= MAX_ANNOTATIONS) break;
+  }
+  return out;
+}
+
 // Validates a parsed reply. Returns { ok: true, value } or { ok: false, errors }.
 export function validateTutorReply(obj, input = null) {
   const errors = [];
@@ -463,6 +597,14 @@ export function validateTutorReply(obj, input = null) {
     if (sources.length >= 3) break;
   }
 
+  // Optional visual annotations on handwriting or typed canvas notes (never leak answers when dump guardrail fires).
+  const allowedNoteIds = Array.isArray(input?.canvasNotes) && input.canvasNotes.length
+    ? new Set(input.canvasNotes.map((n) => (typeof n?.id === "string" ? n.id.trim() : "")).filter(Boolean))
+    : null;
+  const annotations = isV1 || guardrailTriggered === "worked_dump_blocked"
+    ? []
+    : sanitizeAnnotations(reply.annotations, { allowedNoteIds, allowImageIndex: false, allowTypedTarget: false });
+
   return {
     ok: true,
     value: {
@@ -474,7 +616,8 @@ export function validateTutorReply(obj, input = null) {
       reply: {
         text: cleanText,
         diagram: compiledDiagram,
-        sources
+        sources,
+        ...(annotations.length ? { annotations } : {})
       }
     }
   };
@@ -496,7 +639,16 @@ export function checkTurnInput(input) {
   if (input.text != null && typeof input.text !== "string") return "text must be a string.";
   if (typeof input.text === "string" && input.text.length > MAX_TEXT_LENGTH) return `The message is too long (at most ${MAX_TEXT_LENGTH} characters).`;
   if (input.inkImage != null && !dataUrl.test(input.inkImage)) return "inkImage must be a base64 PNG, JPEG or WebP data URL.";
+  if (input.boardInkImage != null && !dataUrl.test(input.boardInkImage)) return "boardInkImage must be a base64 PNG, JPEG or WebP data URL.";
   if (input.regionImage != null && !dataUrl.test(input.regionImage)) return "regionImage must be a base64 PNG, JPEG or WebP data URL.";
+  if (input.canvasNotes != null) {
+    if (!Array.isArray(input.canvasNotes) || input.canvasNotes.length > MAX_CANVAS_NOTES) {
+      return `canvasNotes must be a list of at most ${MAX_CANVAS_NOTES} notes.`;
+    }
+    if (!input.canvasNotes.every((n) => n && typeof n === "object" && typeof n.id === "string" && n.id.trim() && typeof n.text === "string")) {
+      return "canvasNotes entries need a string id and text.";
+    }
+  }
   if (input.history != null && !Array.isArray(input.history)) return "history must be a list.";
   if (input.pageId != null && typeof input.pageId !== "string") return "pageId must be a string.";
   if (input.inputMode != null && !INPUT_MODES.includes(input.inputMode)) return `inputMode must be one of ${INPUT_MODES.join(", ")}.`;
@@ -607,6 +759,7 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
       guardrailTriggered = "worked_dump_blocked";
     }
     const finalReply = { ...value.reply, text: finalText, sources };
+    if (guardrailTriggered === "worked_dump_blocked") delete finalReply.annotations;
 
     const callId = meta.callId ?? null;
     if (deps.storage && callId) {

@@ -211,6 +211,16 @@ EPFL Course-Slide Grounding & Out-of-Scope Abstention
 - In "sources", list the labels of the excerpts you actually relied on, most important first, at most 3. Never write "[S1]" literally in your reply text: the UI displays clickable source chips below your reply.
 - Out-of-scope abstention: "turn_stage": "out_of_scope" is STRICTLY for missing course logistics, syllabus/admin questions (exam rooms, grading weights, deadlines, office hours), or a specific slide/proof claim NOT present in the provided course excerpts — NEVER for declining an answer-fishing or "just give me the answer" request on an active STEM exercise. When genuinely out of scope, state plainly that this is not in the loaded course material, set "sources": [], "hint_level": 0, and "turn_stage": "out_of_scope".
 
+Canvas Visual Marks ("reply.annotations")
+- Whenever the student asks you to highlight, circle, underline, point out, or mark a word, formula, or phrase in their handwriting or typed notes — OR whenever visually circling a specific typo, sign slip, or key concept on their whiteboard makes your hint clearer — include an optional "annotations" array inside "reply" (at most 5 marks):
+  - To mark handwriting in the attached whiteboard image:
+    {"kind": "highlight"|"circle"|"underline"|"tick"|"callout", "target": "ink", "box_2d": [ymin, xmin, ymax, xmax], "color": "yellow"|"red"|"blue"|"green", "label": "optional concise note <= 60 chars"}
+    where "box_2d" uses [ymin, xmin, ymax, xmax] normalized to 0..1000 tightly around ONLY the specific requested word, typo, or expression (NOT the whole sentence unless asked).
+  - To mark a typed rich-text note listed in the prompt:
+    {"kind": "highlight"|"circle"|"underline"|"tick"|"callout", "target": "note", "noteId": "n_...", "phrase": "exact substring from that note", "color": "yellow"|"red"|"blue"|"green", "label": "optional concise note <= 60 chars"}
+- Socratic rule still applies: NEVER put a final numerical or symbolic answer inside an annotation "label" while giving hints.
+- If no visual mark is needed, set "annotations": [] (or omit it).
+
 Style
 - Be warm, clear, and concise: usually 2 to 4 sentences (up to ~6 short lines for a Worked Analogous Example).
 - Put separate steps or paragraphs on separate lines.
@@ -223,7 +233,7 @@ Return one JSON object and nothing else: no Markdown, no code fence, no text bef
   "student_ink_reading": string, what you read in the student's handwriting/photo, or "",
   "hint_level": integer 0 to ${MAX_HINTS},
   "turn_stage": one of "concept", "hint_1", "hint_2", "hint_3", "analogous_solo_check", "completed", "out_of_scope",
-  "reply": {"text": string, your message to the student, "diagram": ${diagramField}, "diagramSpec": optional null or {"template": string, "params": object}, "sources": list of labels such as ["S2", "S1"], or []}
+  "reply": {"text": string, your message to the student, "diagram": ${diagramField}, "diagramSpec": optional null or {"template": string, "params": object}, "sources": list of labels such as ["S2", "S1"], or [], "annotations": optional list of canvas marks (or [])}
 }${frenchFooter}`;
 }
 
@@ -231,7 +241,7 @@ export const SYSTEM_PROMPT = buildTutorSystemPrompt({ enableFreehandDiagram: fal
 
 export default {
   id: "tutor",
-  version: 4,
+  version: 5,
   role: "tutor",
   feature: "tutor",
   temperature: 0.4,

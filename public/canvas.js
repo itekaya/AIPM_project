@@ -168,6 +168,8 @@ export class Board {
     this.focusedNoteId = null;
     this.draggingNoteId = null;
     this.noteEditBaseline = null;
+    this.showExamMarks = true;
+    this.annotationOverlayEls = new Map();
 
     this.changeListeners = new Set();
     this.remoteListeners = new Set();
@@ -531,14 +533,25 @@ export class Board {
       R.drawStroke(ctx, s, s.color || R.HIGHLIGHTER_COLORS[0]);
     }
 
-    // 4. Tutor items (printed exam questions, Socratic replies, verified diagrams, annotations)
+    // 4. Tutor items before pen strokes:
+    //    - Printed exam questions, Socratic replies, notes, verified diagrams render normally
+    //    - Prof Hoo visual annotations render their "under" layer (translucent highlight sweeps & soft fills)
+    //      BEHIND the student's pen strokes so dark handwriting remains 100% razor-sharp!
+    const overlayAnnotationIds = this.syncAnnotationOverlays();
     let animating = Boolean(this.waitingAt);
     for (const it of this.tutorItems) {
+      if (it.kind === "annotation") {
+        if (it.content?.examGrading && !this.showExamMarks) continue;
+        if (overlayAnnotationIds.has(it.id)) continue;
+        if (R.isRevealing(it, now)) animating = true;
+        if (R.rectsOverlap(it, view, 24 / z)) R.drawTutorItem(ctx, it, now, "under");
+        continue;
+      }
       if (R.isRevealing(it, now)) animating = true;
       if (R.rectsOverlap(it, view, 24 / z)) R.drawTutorItem(ctx, it, now);
     }
 
-    // 5. Pen & lasso strokes — always crisp ON TOP of highlighters and tutor items
+    // 5. Pen & lasso strokes — always crisp ON TOP of highlighters and tutor highlights
     for (const s of this.strokes) {
       if (s.tool === "highlighter") continue;
       if (!R.rectsOverlap(R.strokeBounds(s), view, 24 / z)) continue;
@@ -550,6 +563,15 @@ export class Board {
       } else {
         R.drawStroke(ctx, s, s.color || R.COLORS.ink);
       }
+    }
+
+    // 5.5 Prof Hoo visual annotations "over" layer (hand-drawn circles, underlines, checkmarks,
+    //     curved pointer arrows, and archival callout tags) rendered cleanly ON TOP of pen strokes!
+    for (const it of this.tutorItems) {
+      if (it.kind !== "annotation") continue;
+      if (it.content?.examGrading && !this.showExamMarks) continue;
+      if (overlayAnnotationIds.has(it.id)) continue;
+      if (R.rectsOverlap(it, view, 24 / z)) R.drawTutorItem(ctx, it, now, "over");
     }
 
     // 6. Image resize handles, waiting pulse, and zoom-scaled eraser cursor
@@ -687,7 +709,7 @@ export class Board {
 
     // Allow natively scrollable exam textareas / result cards to scroll before panning the canvas.
     if (!e.ctrlKey && !e.metaKey && e.target instanceof Element) {
-      const scrollable = e.target.closest("textarea, .exam-typed-input, .result-card");
+      const scrollable = e.target.closest("textarea, .exam-typed-input, .result-card, .exam-typed-graded");
       if (scrollable && scrollable.scrollHeight > scrollable.clientHeight + 1) {
         const atTop = scrollable.scrollTop <= 0 && e.deltaY < 0;
         const atBottom = scrollable.scrollTop + scrollable.clientHeight >= scrollable.scrollHeight - 1 && e.deltaY > 0;
@@ -1190,6 +1212,59 @@ export class Board {
     this.focusedNoteId = null;
     this.draggingNoteId = null;
     this.noteEditBaseline = null;
+  }
+
+  clearAnnotationOverlays() {
+    for (const entry of this.annotationOverlayEls.values()) {
+      entry.hlWrap?.remove();
+      entry.inkWrap?.remove();
+    }
+    this.annotationOverlayEls.clear();
+  }
+
+  setExamMarksVisible(visible) {
+    this.showExamMarks = Boolean(visible);
+    this.requestRender();
+  }
+
+  // Renders pointer-events-none SVG mark overlays inside #overlay above opaque .rt-note DOM cards
+  // so Prof Hoo's highlights (multiply blend) and hand-drawn circles/underlines/callouts stay 100% visible over rich-text notes.
+  syncAnnotationOverlays() {
+    const activeIds = new Set();
+    if (!this.overlay || typeof document === "undefined") return activeIds;
+
+    const noteBoxes = this.notes.length
+      ? this.notes.map((n) => R.noteBounds(this.ctx, n))
+      : null;
+
+    for (const it of this.tutorItems) {
+      if (it.kind !== "annotation" || !Array.isArray(it.ops) || !it.ops.length) continue;
+      if (it.content?.examGrading && !this.showExamMarks) continue;
+      const targetsNote = it.content?.target === "note"
+        || Boolean(noteBoxes && noteBoxes.some((nb) => R.rectsOverlap(it, nb, 2)));
+      if (!targetsNote) continue;
+
+      activeIds.add(it.id);
+      const key = `${it.x}|${it.y}|${it.w}|${it.h}|${it.ops.length}`;
+      const existing = this.annotationOverlayEls.get(it.id);
+      if (existing && existing.key === key) continue;
+      existing?.hlWrap?.remove();
+      existing?.inkWrap?.remove();
+
+      const built = buildAnnotationSvgLayers(it);
+      if (built.hlWrap) this.overlay.append(built.hlWrap);
+      if (built.inkWrap) this.overlay.append(built.inkWrap);
+      this.annotationOverlayEls.set(it.id, { ...built, key });
+    }
+
+    for (const [id, entry] of this.annotationOverlayEls) {
+      if (!activeIds.has(id)) {
+        entry.hlWrap?.remove();
+        entry.inkWrap?.remove();
+        this.annotationOverlayEls.delete(id);
+      }
+    }
+    return activeIds;
   }
 
   syncNotesDom() {
@@ -1820,6 +1895,7 @@ export class Board {
     this.selection = null;
     this.waitingAt = null;
     this.clearNotesDom();
+    this.clearAnnotationOverlays();
     this.onSelectionChange(null);
     this.resetView({ smooth: false });
     this.requestRender();
@@ -1974,6 +2050,16 @@ export class Board {
     return R.renderBandToDataUrl(strokes, notes, { images, maxSide });
   }
 
+  renderBandWithMeta(y0, y1, { maxSide = 1400, includeImages = true } = {}) {
+    const strokes = this.strokesInBand(y0, y1, { includeHighlighter: true });
+    const notes = this.notesInBand(y0, y1);
+    const images = includeImages
+      ? this.images.filter((im) => !im.source && (im.y + im.h / 2) >= y0 && (im.y + im.h / 2) < y1)
+      : [];
+    const res = R.renderBandWithMeta(strokes, notes, { images, maxSide });
+    return res ? { ...res, strokes: strokes.filter((s) => s.tool === "pen") } : null;
+  }
+
   // Pen strokes with at least 60% of their points inside the lasso loop.
   strokesInSelection(selection) {
     if (!selection) return [];
@@ -1982,6 +2068,36 @@ export class Board {
       const inPoly = s.points.filter((p) => pointInPolygon(p, selection.polygon)).length;
       return inPoly / s.points.length >= 0.6;
     });
+  }
+
+  addAnnotation(built, { content = {}, instant = false, recordUndo = true, silent = false } = {}) {
+    if (!built || !Array.isArray(built.ops) || !built.ops.length) return null;
+    const item = {
+      id: this.nextId++,
+      author: "tutor",
+      kind: "annotation",
+      x: built.x,
+      y: built.y,
+      w: built.w,
+      h: built.h,
+      ops: built.ops,
+      content
+    };
+    if (!instant) {
+      const total = R.scheduleWriting(this.ctx, item.ops);
+      if (total > 0) {
+        const speed = Math.max(1, total / Math.min(2400, R.WRITE.maxMs));
+        item.write = { start: performance.now(), total, speed };
+      }
+    }
+    this.tutorItems.push(item);
+    this.ensureHeight(item.y + item.h);
+    if (recordUndo) this.pushUndo({ type: "annotations", items: [item] });
+    if (!silent) {
+      this.requestRender();
+      this.notifyChange();
+    }
+    return item;
   }
 
   addAnnotations(list) {
@@ -2123,6 +2239,8 @@ export class Board {
     this.tutorItems = [];
     this.notes = [];
     this.clearNotesDom();
+    this.clearAnnotationOverlays();
+    this.showExamMarks = true;
     this.undoStack = [];
     this.redoStack = [];
     this.selection = null;
@@ -2563,14 +2681,305 @@ export class Board {
     }
   }
 
-  // ---------- data for the tutor ----------
+  // ---------- data for the tutor & visual annotation grounding ----------
 
   pendingInk() {
     return this.strokes.filter((s) => s.author === "user" && s.tool === "pen" && !s.sent);
   }
 
   inkCrop(strokes) {
-    return R.renderInkCrop(strokes);
+    const crop = R.renderInkCrop(strokes);
+    return crop ? { ...crop, strokes } : null;
+  }
+
+  // Renders all visible pen strokes on the board (preferring strokes within a generous window around the viewport)
+  // so multi-turn follow-up prompts still ground Prof Hoo's visual annotations to existing handwriting.
+  boardInkCrop() {
+    const allPen = this.strokes.filter((s) => s.tool !== "highlighter" && s.tool !== "select" && s.points?.length);
+    if (!allPen.length) return null;
+    const z = Math.max(0.1, this.camera.zoom || 1);
+    const expandedView = {
+      x: this.camera.x - 600,
+      y: this.camera.y - 600,
+      w: (this.viewWidth || 960) / z + 1200,
+      h: (this.viewHeight || 640) / z + 1200
+    };
+    const inView = allPen.filter((s) => R.rectsOverlap(R.strokeBounds(s), expandedView));
+    const targetStrokes = inView.length ? inView : allPen;
+    const crop = R.renderInkCrop(targetStrokes);
+    return crop ? { ...crop, strokes: targetStrokes } : null;
+  }
+
+  exportNotesForTutor() {
+    return this.notes
+      .map((n) => {
+        const b = R.noteBounds(this.ctx, n);
+        return {
+          id: String(n.id),
+          text: R.extractNotePlainText(n.html).slice(0, 800),
+          x: Math.round(n.x),
+          y: Math.round(n.y),
+          w: Math.round(n.w || b.w),
+          h: Math.round(n._h || this.noteEls.get(n.id)?.wrap?.offsetHeight || b.h || 64)
+        };
+      })
+      .filter((n) => n.text)
+      .slice(0, 20);
+  }
+
+  // Converts normalized [ymin, xmin, ymax, xmax] (0..1000) from an ink/band crop back into world coordinates,
+  // gently snapping vertical bounds to hug actual pen strokes while keeping horizontal word bounds intact.
+  resolveInkBox2d(box2d, inkMeta) {
+    if (!Array.isArray(box2d) || box2d.length !== 4 || !inkMeta) return null;
+    const nums = box2d.map(Number);
+    if (nums.some((v) => !Number.isFinite(v))) return null;
+    let [ymin, xmin, ymax, xmax] = nums.map((v) => clamp(v, 0, 1000));
+    if (ymin > ymax) [ymin, ymax] = [ymax, ymin];
+    if (xmin > xmax) [xmin, xmax] = [xmax, xmin];
+
+    const b = inkMeta.box || inkMeta.bounds || (Number.isFinite(inkMeta.x) ? inkMeta : null);
+    if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y)) return null;
+    const pad = Number.isFinite(inkMeta.pad) ? inkMeta.pad : 16;
+    const fullX = b.x - pad;
+    const fullY = b.y - pad;
+    const fullW = (Number(b.w) || 0) + 2 * pad;
+    const fullH = (Number(b.h) || 0) + 2 * pad;
+    if (fullW <= 0 || fullH <= 0) return null;
+
+    const raw = {
+      x: fullX + (xmin / 1000) * fullW,
+      y: fullY + (ymin / 1000) * fullH,
+      w: Math.max(18, ((xmax - xmin) / 1000) * fullW),
+      h: Math.max(18, ((ymax - ymin) / 1000) * fullH)
+    };
+
+    const candidateStrokes = Array.isArray(inkMeta.strokes) && inkMeta.strokes.length
+      ? inkMeta.strokes
+      : this.strokes.filter((s) => s.tool === "pen" && s.points?.length);
+    const expandedRaw = { x: raw.x - 8, y: raw.y - 8, w: raw.w + 16, h: raw.h + 16 };
+    const overlapping = candidateStrokes.filter((s) => {
+      const sb = R.strokeBounds(s);
+      const cx = sb.x + sb.w / 2;
+      const cy = sb.y + sb.h / 2;
+      const touches = R.rectsOverlap(sb, raw) || inside({ x: cx, y: cy }, expandedRaw);
+      if (!touches) return false;
+      const ovY = Math.max(0, Math.min(sb.y + sb.h, raw.y + raw.h + 6) - Math.max(sb.y, raw.y - 6));
+      return ovY / Math.max(1, sb.h) >= 0.4;
+    });
+
+    if (overlapping.length) {
+      const ub = R.unionRects(overlapping.map((s) => R.strokeBounds(s)));
+      if (ub && ub.h >= 10 && ub.h <= raw.h * 1.45) {
+        return { x: raw.x, y: ub.y, w: raw.w, h: ub.h };
+      }
+    }
+    return raw;
+  }
+
+  // Locates an exact phrase inside a rich-text canvas note via Range.getBoundingClientRect() and converts to world coords.
+  resolveNotePhraseBox(noteId, phrase) {
+    const cleanPhrase = String(phrase || "").trim();
+    let note = noteId ? this.notes.find((n) => String(n.id) === String(noteId)) : null;
+    if (!note && cleanPhrase) {
+      const needle = cleanPhrase.toLowerCase();
+      note = this.notes.find((n) => R.extractNotePlainText(n.html).toLowerCase().includes(needle)) || null;
+      if (!note) {
+        const tokens = needle.split(/[^a-z0-9\u00c0-\u024f]+/i).filter((t) => t.length >= 3).sort((a, b) => b.length - a.length);
+        for (const tok of tokens) {
+          note = this.notes.find((n) => R.extractNotePlainText(n.html).toLowerCase().includes(tok)) || null;
+          if (note) break;
+        }
+      }
+    }
+    if (!note) return null;
+
+    const entry = this.noteEls.get(note.id);
+    const wrap = entry?.wrap || this.overlay?.querySelector(`.rt-note[data-note-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(String(note.id)) : String(note.id).replace(/"/g, '\\"')}"]`);
+    const body = entry?.body || wrap?.querySelector(".rt-note-body");
+    const canvasRect = this.canvas?.getBoundingClientRect?.();
+    const zoom = Math.max(0.1, this.camera.zoom || 1);
+
+    if (body && cleanPhrase && canvasRect && typeof document !== "undefined" && typeof document.createTreeWalker === "function") {
+      const segments = [];
+      let rawConcat = "";
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      let tn;
+      while ((tn = walker.nextNode())) {
+        const val = tn.nodeValue || "";
+        if (!val) continue;
+        const start = rawConcat.length;
+        rawConcat += val;
+        segments.push({ node: tn, start, end: rawConcat.length });
+      }
+
+      if (rawConcat.length) {
+        const lower = rawConcat.toLowerCase();
+        const needle = cleanPhrase.toLowerCase();
+        let matchStart = lower.indexOf(needle);
+        let matchLen = needle.length;
+
+        if (matchStart < 0) {
+          // Whitespace-tolerant match across line breaks / inline tags
+          const normMap = [];
+          let normStr = "";
+          let prevSpace = false;
+          for (let i = 0; i < lower.length; i++) {
+            const isWs = /\s/.test(lower[i]);
+            if (isWs) {
+              if (!prevSpace && normStr.length) {
+                normStr += " ";
+                normMap.push(i);
+              }
+              prevSpace = true;
+            } else {
+              normStr += lower[i];
+              normMap.push(i);
+              prevSpace = false;
+            }
+          }
+          const normNeedle = needle.replace(/\s+/g, " ").trim();
+          const ni = normStr.indexOf(normNeedle);
+          if (ni >= 0 && ni + normNeedle.length - 1 < normMap.length) {
+            matchStart = normMap[ni];
+            matchLen = normMap[ni + normNeedle.length - 1] - matchStart + 1;
+          }
+        }
+
+        if (matchStart < 0) {
+          // Fallback to longest significant word token
+          const tokens = needle.split(/[^a-z0-9\u00c0-\u024f]+/i).filter((t) => t.length >= 3).sort((a, b) => b.length - a.length);
+          for (const tok of tokens) {
+            const idx = lower.indexOf(tok);
+            if (idx >= 0) {
+              matchStart = idx;
+              matchLen = tok.length;
+              break;
+            }
+          }
+        }
+
+        if (matchStart >= 0 && matchLen > 0) {
+          const matchEnd = matchStart + matchLen;
+          const startSeg = segments.find((s) => matchStart >= s.start && matchStart < s.end);
+          const endSeg = segments.find((s) => matchEnd > s.start && matchEnd <= s.end) || startSeg;
+          if (startSeg && endSeg) {
+            try {
+              const range = document.createRange();
+              range.setStart(startSeg.node, matchStart - startSeg.start);
+              range.setEnd(endSeg.node, Math.min(endSeg.node.nodeValue.length, matchEnd - endSeg.start));
+              const rect = range.getBoundingClientRect();
+              if (rect && rect.width > 0 && rect.height > 0) {
+                const tl = this.screenToWorld(rect.left - canvasRect.left, rect.top - canvasRect.top);
+                return {
+                  x: tl.x,
+                  y: tl.y,
+                  w: Math.max(16, rect.width / zoom),
+                  h: Math.max(16, rect.height / zoom),
+                  noteId: note.id
+                };
+              }
+            } catch { /* fallback to full note rect */ }
+          }
+        }
+      }
+    }
+
+    const domRect = wrap?.getBoundingClientRect?.();
+    const noteH = domRect && domRect.height > 0 ? domRect.height / zoom : (note._h || R.noteBounds(this.ctx, note).h || 44);
+    return {
+      x: note.x + 8,
+      y: note.y + 8,
+      w: Math.max(60, (note.w || NOTE_DEFAULT_W) - 16),
+      h: Math.max(28, noteH - 16),
+      noteId: note.id
+    };
+  }
+
+  // Applies validated Prof Hoo visual annotations (from Live Tutor or Mock Exam grading) onto the canvas.
+  applyTutorAnnotations(annotations, { inkMeta = null, imageBoxes = null, zoneBox = null, tag = null, instant = false } = {}) {
+    if (!Array.isArray(annotations) || !annotations.length) return [];
+    const validKinds = new Set(["highlight", "circle", "underline", "tick", "callout", "margin_note"]);
+    const created = [];
+    let zoneStaggerY = zoneBox ? zoneBox.y + 12 : null;
+    let delay = 0;
+    const now = performance.now();
+
+    for (let i = 0; i < annotations.length; i++) {
+      const ann = annotations[i];
+      if (!ann || typeof ann !== "object") continue;
+      const rawKind = String(ann.kind || ann.type || "highlight").trim().toLowerCase();
+      let kind = validKinds.has(rawKind) ? rawKind : "highlight";
+      const color = ann.color || undefined;
+      const label = String(ann.label ?? ann.text ?? "").trim();
+      const rawTarget = String(ann.target || (ann.noteId ? "note" : (Array.isArray(ann.box_2d) ? "ink" : "zone"))).trim().toLowerCase();
+
+      let box = null;
+      let resolvedTarget = rawTarget;
+
+      if (rawTarget === "ink") {
+        const idx = Number.isInteger(ann.imageIndex) ? ann.imageIndex : 0;
+        const meta = (Array.isArray(imageBoxes) && imageBoxes[idx]) || inkMeta || (Array.isArray(imageBoxes) ? imageBoxes[0] : null);
+        box = this.resolveInkBox2d(ann.box_2d, meta);
+        if (!box && zoneBox && zoneStaggerY != null) {
+          box = { x: zoneBox.x + 12, y: zoneStaggerY, w: Math.min(260, Math.max(120, zoneBox.w - 360)), h: 28 };
+          zoneStaggerY += 56;
+          resolvedTarget = "zone";
+        }
+      } else if (rawTarget === "note") {
+        box = this.resolveNotePhraseBox(ann.noteId, ann.phrase);
+        if (!box && Array.isArray(ann.box_2d)) {
+          const meta = inkMeta || (Array.isArray(imageBoxes) ? imageBoxes[0] : null);
+          box = this.resolveInkBox2d(ann.box_2d, meta);
+          if (box) resolvedTarget = "ink";
+        }
+      } else {
+        // "typed" or "zone": check if phrase lives in a canvas rich-text note first
+        if (ann.phrase) {
+          const noteBox = this.resolveNotePhraseBox(ann.noteId, ann.phrase);
+          if (noteBox) {
+            box = noteBox;
+            resolvedTarget = "note";
+          }
+        }
+        if (!box && zoneBox && zoneStaggerY != null) {
+          box = { x: zoneBox.x + 12, y: zoneStaggerY, w: Math.min(240, Math.max(110, zoneBox.w - 360)), h: 26 };
+          zoneStaggerY += 56;
+          if (kind !== "tick" && kind !== "callout" && label) kind = "callout";
+        }
+      }
+
+      if (!box) continue;
+
+      const seed = (this.nextId * 37 + i * 19 + 7) >>> 0;
+      const built = R.buildAnnotation(this.ctx, { type: kind, box, text: label, color, seed });
+      const content = {
+        ...(tag || {}),
+        target: resolvedTarget,
+        annotationKind: kind,
+        color: color || null,
+        label,
+        ...(box.noteId ? { noteId: box.noteId } : {})
+      };
+      const item = this.addAnnotation(built, { content, instant: true, recordUndo: false, silent: true });
+      if (!item) continue;
+
+      if (!instant && resolvedTarget !== "note") {
+        const total = R.scheduleWriting(this.ctx, item.ops);
+        if (total > 0) {
+          const speed = Math.max(1, total / Math.min(2400, R.WRITE.maxMs));
+          item.write = { start: now + delay, total, speed };
+          delay += Math.min(420, total / speed) + 90;
+        }
+      }
+      created.push(item);
+    }
+
+    if (created.length) {
+      this.pushUndo({ type: "annotations", items: created });
+      this.requestRender();
+      this.notifyChange();
+    }
+    return created;
   }
 
   regionCrop(selection) {
@@ -2607,4 +3016,126 @@ function shiftSelection(sel, dx, dy) {
   }
   sel.bounds = { ...sel.bounds, x: sel.bounds.x + dx, y: sel.bounds.y + dy };
   delete sel.stroke._bounds;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svgEl(tag, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v != null) el.setAttribute(k, String(v));
+  }
+  return el;
+}
+
+function svgSmoothPathD(pts, closed = false) {
+  if (!Array.isArray(pts) || pts.length < 2) return "";
+  const f = (n) => Number(n).toFixed(1);
+  let d = `M ${f(pts[0][0])} ${f(pts[0][1])}`;
+  if (pts.length < 3) {
+    for (let i = 1; i < pts.length; i++) d += ` L ${f(pts[i][0])} ${f(pts[i][1])}`;
+  } else {
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i][0] + pts[i + 1][0]) / 2;
+      const my = (pts[i][1] + pts[i + 1][1]) / 2;
+      d += ` Q ${f(pts[i][0])} ${f(pts[i][1])} ${f(mx)} ${f(my)}`;
+    }
+    const last = pts[pts.length - 1];
+    d += ` L ${f(last[0])} ${f(last[1])}`;
+  }
+  if (closed) d += " Z";
+  return d;
+}
+
+function buildAnnotationSvgLayers(item) {
+  const underOps = [];
+  const overOps = [];
+  for (const op of item.ops || []) {
+    if (op.t === "highlight" || op.layer === "under") underOps.push(op);
+    else overOps.push(op);
+  }
+
+  const makeWrap = (cls) => {
+    const wrap = document.createElement("div");
+    wrap.className = cls;
+    wrap.style.left = `${item.x}px`;
+    wrap.style.top = `${item.y}px`;
+    wrap.style.width = `${Math.max(1, item.w)}px`;
+    wrap.style.height = `${Math.max(1, item.h)}px`;
+    const svg = svgEl("svg", {
+      width: Math.max(1, item.w),
+      height: Math.max(1, item.h),
+      viewBox: `0 0 ${Math.max(1, item.w)} ${Math.max(1, item.h)}`
+    });
+    wrap.append(svg);
+    return { wrap, svg };
+  };
+
+  let hlWrap = null;
+  if (underOps.length) {
+    const { wrap, svg } = makeWrap("tutor-mark-overlay-hl");
+    for (const op of underOps) {
+      if (op.t === "highlight") {
+        svg.append(svgEl("rect", {
+          x: op.x, y: op.y, width: op.w, height: op.h, rx: op.r ?? 6,
+          fill: op.color,
+          stroke: op.border || "none",
+          "stroke-width": op.border ? 1.25 : 0
+        }));
+        if (op.barColor) {
+          svg.append(svgEl("rect", {
+            x: op.x, y: op.y + 2, width: 3.5, height: Math.max(4, op.h - 4), rx: 2,
+            fill: op.barColor
+          }));
+        }
+      } else if (op.t === "fill" && op.pts?.length >= 3) {
+        svg.append(svgEl("path", { d: svgSmoothPathD(op.pts, true), fill: op.color }));
+      }
+    }
+    hlWrap = wrap;
+  }
+
+  let inkWrap = null;
+  if (overOps.length) {
+    const { wrap, svg } = makeWrap("tutor-mark-overlay-ink");
+    for (const op of overOps) {
+      if (op.t === "path" && op.pts?.length >= 2) {
+        svg.append(svgEl("path", {
+          d: svgSmoothPathD(op.pts, false),
+          fill: "none",
+          stroke: op.color || R.COLORS.tutor,
+          "stroke-width": op.width || 2.4,
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+          "stroke-dasharray": op.dashed ? "9 7" : null
+        }));
+      } else if (op.t === "card") {
+        const rect = svgEl("rect", {
+          x: op.x, y: op.y, width: op.w, height: op.h, rx: op.r ?? 9,
+          fill: op.color,
+          stroke: op.stroke || "none",
+          "stroke-width": op.stroke ? 1 : 0
+        });
+        if (op.shadow) rect.style.filter = "drop-shadow(0 3px 8px rgba(15, 15, 30, 0.10))";
+        svg.append(rect);
+      } else if (op.t === "dot") {
+        svg.append(svgEl("circle", { cx: op.x, cy: op.y, r: op.r, fill: op.color || R.COLORS.tutor }));
+      } else if (op.t === "text" && op.text) {
+        const tEl = svgEl("text", {
+          x: op.x,
+          y: op.middle ? op.y : op.y + (op.size || 13) * 0.85,
+          fill: op.color || R.COLORS.tutor,
+          "font-size": op.size || 13,
+          "font-weight": op.weight || 600,
+          "font-family": op.font === "ui" ? R.FONTS.ui : R.FONTS.hand,
+          "dominant-baseline": op.middle ? "central" : "auto"
+        });
+        tEl.textContent = op.text;
+        svg.append(tEl);
+      }
+    }
+    inkWrap = wrap;
+  }
+
+  return { hlWrap, inkWrap };
 }

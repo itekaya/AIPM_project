@@ -53,8 +53,9 @@ export function createSourceChips({ board, overlayEl, onOpen, onFlag = null, onC
     const el = document.createElement("div");
     el.className = "source-row";
     el.style.left = `${item.x}px`;
+    el.style.width = `${Math.max(440, Math.round(item.w || 540))}px`;
     const reserved = Boolean(c.hasChipRow) || sources.length > 0;
-    el.style.top = `${reserved ? item.y + item.h - CHIP_ROW + 6 : item.y + item.h + 4}px`;
+    el.style.top = `${reserved ? item.y + item.h - CHIP_ROW + 8 : item.y + item.h + 6}px`;
     if (c.turnStage) el.dataset.turnStage = c.turnStage;
     if (c.hintLevel != null) el.dataset.hintLevel = String(c.hintLevel);
     if (c.turnId) el.dataset.turnId = String(c.turnId);
@@ -72,7 +73,8 @@ export function createSourceChips({ board, overlayEl, onOpen, onFlag = null, onC
       b.type = "button";
       b.className = "source-chip";
       b.textContent = chipLabel(src);
-      b.title = tooltip;
+      const fullTitle = src.documentTitle || src.title || "";
+      b.title = fullTitle && tooltip ? `${fullTitle} — ${tooltip}` : (tooltip || fullTitle);
       b.addEventListener("click", () => onOpen(src));
       el.append(b);
     }
@@ -169,7 +171,7 @@ export function createSourceChips({ board, overlayEl, onOpen, onFlag = null, onC
 
       live.add(item.id);
       const key = [
-        item.x, item.y, item.h,
+        item.x, item.y, item.w, item.h,
         c.turnStage || "", c.hintLevel ?? "", c.maxHints ?? "",
         c.flagged ? "1" : "0", c.flagReason || "", item._showReasons ? "1" : "0",
         item._copied ? "1" : "0",

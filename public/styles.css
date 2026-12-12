@@ -7722,11 +7722,17 @@ body.mode-stylus .photo-btn-label {
 /* Source Chips, Socratic Stage Badges & Flag Bar on Canvas Overlay */
 .source-row {
   position: absolute;
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
-  max-width: min(760px, calc(100% - 48px));
+  gap: 6px;
+  width: max-content;
+  max-width: 720px;
+  pointer-events: none;
+  z-index: 12;
+}
+
+.source-row > * {
   pointer-events: auto;
 }
 
@@ -7744,6 +7750,7 @@ body.mode-stylus .photo-btn-label {
   font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
+  flex-shrink: 0;
   box-shadow: var(--shadow-xs);
 }
 
@@ -7765,9 +7772,9 @@ body.mode-stylus .photo-btn-label {
 .stage-badge.stage-oos { --stage-c: var(--ink-4); color: var(--ink-3); }
 
 .source-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  display: inline-block;
+  line-height: 22px;
+  vertical-align: middle;
   height: 24px;
   padding: 0 9px;
   border-radius: 999px;
@@ -7776,6 +7783,11 @@ body.mode-stylus .photo-btn-label {
   color: var(--cobalt);
   font-size: 11.5px;
   font-weight: 560;
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
   box-shadow: var(--shadow-xs);
   transition: background var(--t), border-color var(--t), transform var(--t);
 }
@@ -7799,6 +7811,7 @@ body.mode-stylus .photo-btn-label {
   font-size: 11px;
   font-weight: 550;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: border-color var(--t), color var(--t), background var(--t);
 }
 
@@ -8008,7 +8021,7 @@ body.desk-on .exam-banner {
   display: inline-flex;
   align-items: center;
   width: fit-content !important;
-  max-width: calc(100% - 28px);
+  max-width: 760px;
   padding: 4px 6px;
   border-radius: 10px;
   border: 1px solid rgba(38, 34, 28, 0.11);
@@ -8133,7 +8146,10 @@ body.desk-on .exam-banner {
 }
 
 .result-card {
-  width: 300px;
+  width: 310px;
+  max-width: 340px;
+  max-height: 360px;
+  overflow-y: auto;
   padding: 12px 14px;
   border-radius: 12px;
   border: 1px solid var(--emerald-line);
@@ -8141,11 +8157,184 @@ body.desk-on .exam-banner {
   color: var(--ink);
   box-shadow: var(--shadow-card);
   font-size: 12.5px;
+  z-index: 18;
 }
 
 .result-card strong {
   font-size: 16px;
   color: var(--emerald);
+}
+
+/* Graded Exam Visual Marks Toggle & Inline Highlighted Typed Answer Card */
+.exam-marks-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(43, 76, 184, 0.28);
+  background: rgba(43, 76, 184, 0.08);
+  color: #1E3A8A;
+  font-size: 11.5px;
+  font-weight: 620;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t), border-color var(--t), color var(--t);
+}
+
+.exam-marks-toggle:hover {
+  background: rgba(43, 76, 184, 0.14);
+  border-color: rgba(43, 76, 184, 0.44);
+}
+
+.exam-marks-toggle.active {
+  background: rgba(255, 224, 102, 0.34);
+  border-color: rgba(196, 117, 14, 0.42);
+  color: #78350F;
+}
+
+.exam-typed-graded {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(38, 34, 28, 0.13);
+  background: rgba(251, 249, 244, 0.96);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+  font-size: 13px;
+  line-height: 1.58;
+  z-index: 16;
+}
+
+.exam-typed-graded-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--ink-3);
+  text-transform: uppercase;
+}
+
+.exam-typed-graded-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+}
+
+.exam-mark {
+  padding: 1px 4px;
+  border-radius: 5px;
+  color: inherit;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.exam-mark-yellow {
+  background: rgba(255, 224, 102, 0.56);
+  border-bottom: 1.5px solid rgba(180, 83, 9, 0.48);
+}
+
+.exam-mark-green {
+  background: rgba(21, 128, 83, 0.18);
+  border-bottom: 1.5px solid rgba(21, 128, 83, 0.48);
+}
+
+.exam-mark-red {
+  background: rgba(217, 21, 21, 0.15);
+  border-bottom: 1.5px dashed rgba(217, 21, 21, 0.62);
+}
+
+.exam-mark-blue {
+  background: rgba(43, 76, 184, 0.15);
+  border-bottom: 1.5px solid rgba(43, 76, 184, 0.48);
+}
+
+.exam-mark-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  margin-right: 3px;
+  padding: 0 6px;
+  height: 19px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 620;
+  vertical-align: baseline;
+  border: 1px solid transparent;
+}
+
+.exam-mark-badge-yellow {
+  background: #FFFBEB;
+  border-color: rgba(196, 117, 14, 0.36);
+  color: #78350F;
+}
+
+.exam-mark-badge-green {
+  background: #ECFDF5;
+  border-color: rgba(21, 128, 83, 0.34);
+  color: #065F46;
+}
+
+.exam-mark-badge-red {
+  background: #FEF2F2;
+  border-color: rgba(217, 21, 21, 0.34);
+  color: #991B1B;
+}
+
+.exam-mark-badge-blue {
+  background: #EFF6FF;
+  border-color: rgba(43, 76, 184, 0.32);
+  color: #1E3A8A;
+}
+
+.exam-typed-graded-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--rule);
+}
+
+.exam-typed-graded.marks-hidden .exam-mark {
+  background: transparent;
+  border-bottom-color: transparent;
+  padding: 0;
+}
+
+.exam-typed-graded.marks-hidden .exam-mark-badge,
+.exam-typed-graded.marks-hidden .exam-typed-graded-notes {
+  display: none;
+}
+
+/* Prof Hoo Rich-Text Note Visual Mark Overlays (above .rt-note cards in #overlay) */
+.tutor-mark-overlay-hl {
+  position: absolute;
+  pointer-events: none;
+  z-index: 15;
+  mix-blend-mode: multiply;
+  overflow: visible;
+}
+
+.tutor-mark-overlay-ink {
+  position: absolute;
+  pointer-events: none;
+  z-index: 16;
+  overflow: visible;
+}
+
+.tutor-mark-overlay-hl svg,
+.tutor-mark-overlay-ink svg {
+  display: block;
+  overflow: visible;
 }
 
 /* ==========================================================================
