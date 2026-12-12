@@ -1,12 +1,12 @@
 // Spatial Desk, left wing: the COURSE SPINE.
-// A physical syllabus you can touch: a vertical semester timeline whose spine line is a heat ribbon
-// (one glowing node per week, coloured by mastery light), expandable weeks with a scrubbable page sheet,
-// draggable pages (drag onto the paper = pin), click = read in the Reader, Alt-click = ask Prof Hoo.
-// Linked context: the rail emits `context` (source "rail") and re-centres itself whenever any other
-// pane emits one; it lights the weeks Prof Hoo just cited and re-heats when mastery changes.
-// Collapsed (pane < 120px, container query) it becomes a slim live heat strip, never nothing.
+// A physical syllabus you can touch: a vertical semester timeline whose spine ribbon carries
+// two honest channels — thickness = exam weight (/map), light = mastery (/mastery; hollow dashed
+// when unassessed). Expanding a week reveals a scrubbable paper stack typeset with real lecture
+// markdown (/lectures/:docId) and a live stack index (2px heat tick + read/cited/active LED).
+// Click = open in Reader, drag onto the paper = pin, Alt-click = ask Prof Hoo.
+// Collapsed (pane < 120px or [data-collapsed]) it becomes a slim live heat strip, never nothing.
 //
-//   mountRail(el, { courseId, pageId?, bus?, api? }) -> { update(ctx), destroy() }
+//   mountRail(el, { courseId, pageId?, bus?, api?, desk? }) -> { update(ctx), destroy() }
 import { h, svg, masteryTone } from "./ui.js";
 import { api as apiDefault, uploadBlob } from "./api.js";
 import { courseDocuments } from "./courseReader.js";
@@ -25,13 +25,13 @@ const L = {
   pages: "pages",
   empty: "Nothing synced for this week yet.",
   loadFail: "The course spine could not load. Check that the server is running.",
-  hintIdle: "Click read · drag onto paper · ⌥ click ask Hoo",
-  hintItem: (w, p) => `W${pad(w)}${p ? ` · p.${p}` : ""} · click read · drag pin · ⌥ ask`,
+  hintIdle: "Click · drag · ⌥ ask",
+  hintItem: (w, p) => `W${pad(w)}${p ? ` · p.${p}` : ""} · click · drag · ⌥ ask`,
   cited: "Cited",
   open: "Read",
   pin: "Pin to paper",
   ask: "Ask Prof Hoo",
-  pinned: "Pinned to the paper",
+  pinned: "Pinned to paper",
   dropHere: "Release to pin",
   askPrompt: (title, w, wt) => `Help me understand "${title}"${w ? ` (Week ${w}${wt ? `: ${wt}` : ""})` : ""}. Start by asking me what I already know.`,
   taskPrompt: (t) => `Let's do this together: ${t}. Guide me step by step, don't give me the answer.`,
@@ -43,26 +43,44 @@ const pad = (n) => String(n ?? "").padStart(2, "0");
 const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-// ---------- glyphs (stroke icons, currentColor) ----------
+// Lightweight stemmer so "hypothesis" matches "Hypotheses", "deliver" matches "Delivery", etc.
+function stem(w) {
+  let s = String(w || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (s.length <= 3) return s;
+  if (s.endsWith("ies") && s.length > 4) return s.slice(0, -3) + "y";
+  if (s.endsWith("ses") && s.length > 5) return s.slice(0, -2);
+  if (s.endsWith("is") && s.length > 5) return s.slice(0, -2);
+  if (s.endsWith("es") && s.length > 5 && /(ch|sh|x|z|s)es$/.test(s)) return s.slice(0, -2);
+  if (s.endsWith("ing") && s.length > 5) return s.slice(0, -3);
+  if (s.endsWith("ed") && s.length > 4) return s.slice(0, -2);
+  if (s.endsWith("s") && !s.endsWith("ss") && s.length > 3) return s.slice(0, -1);
+  return s;
+}
+function stemPrefix(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const sa = stem(a), sb = stem(b);
+  if (sa === sb) return true;
+  if (sa.length >= 4 && sb.length >= 4 && (sa.startsWith(sb) || sb.startsWith(sa))) return true;
+  // Share a >= 5-char root (e.g. hypothesi / hypothese, deliver / delivery).
+  const min = Math.min(a.length, b.length);
+  if (min >= 5) {
+    let i = 0;
+    while (i < min && a[i] === b[i]) i++;
+    if (i >= Math.max(5, Math.floor(min * 0.75))) return true;
+  }
+  return false;
+}
+
+// ---------- glyphs (stroke icons for search & sheet hover actions only) ----------
 const GLYPH = {
-  slides: [["rect", { x: 2.5, y: 3.5, width: 11, height: 7.5, rx: 1 }], ["path", { d: "M8 11v2.5M5.5 13.5h5" }]],
-  exercises: [["path", { d: "M3.5 2.5h7l2 2v9h-9z" }], ["path", { d: "M5.5 8l1.6 1.6L10.5 6.2" }]],
-  notes: [["path", { d: "M3.5 2.5h9v11h-9z" }], ["path", { d: "M5.5 5.5h5M5.5 8h5M5.5 10.5h3" }]],
-  exam: [["circle", { cx: 8, cy: 8.5, r: 5 }], ["path", { d: "M8 6v2.7l1.8 1.1M6.5 2h3" }]],
-  explain: [["path", { d: "M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7l-3 2.5v-2.5h0.5a2 2 0 0 1-2-2z" }]],
-  reading: [["path", { d: "M2.5 3.5c2 0 4 .4 5.5 1.5 1.5-1.1 3.5-1.5 5.5-1.5v9c-2 0-4 .4-5.5 1.5-1.5-1.1-3.5-1.5-5.5-1.5zM8 5v9" }]],
-  exercise: null,
   search: [["circle", { cx: 7, cy: 7, r: 4.2 }], ["path", { d: "M10.2 10.2l3.3 3.3" }]],
   pin: [["path", { d: "M9.5 2.5l4 4-2.2.8-2.6 2.6.3 2.6-1 1-2.4-2.4-3 3M6.6 6.1l2.6-2.6.3-1" }]],
   open: [["path", { d: "M3 3.5h4l1 1h5v8H3z" }], ["path", { d: "M3 6.5h10" }]],
-  ask: [["path", { d: "M8 13.5c3 0 5.5-2.2 5.5-5S11 3.5 8 3.5 2.5 5.7 2.5 8.5c0 1.1.4 2.1 1 3l-.5 2 2.2-.6c.8.4 1.8.6 2.8.6z" }], ["path", { d: "M6.6 7.2a1.5 1.5 0 1 1 2 1.4c-.4.2-.6.5-.6.9M8 11v.01" }]],
-  lecture: null
+  ask: [["path", { d: "M8 13.5c3 0 5.5-2.2 5.5-5S11 3.5 8 3.5 2.5 5.7 2.5 8.5c0 1.1.4 2.1 1 3l-.5 2 2.2-.6c.8.4 1.8.6 2.8.6z" }], ["path", { d: "M6.6 7.2a1.5 1.5 0 1 1 2 1.4c-.4.2-.6.5-.6.9M8 11v.01" }]]
 };
-GLYPH.exercise = GLYPH.exercises;
-GLYPH.lecture = GLYPH.notes;
-GLYPH.slide = GLYPH.slides;
 function glyph(name, cls = "rl-glyph") {
-  const parts = GLYPH[name] || GLYPH.notes;
+  const parts = GLYPH[name] || GLYPH.open;
   return svg("svg", { viewBox: "0 0 16 16", width: 16, height: 16, class: cls, "aria-hidden": "true", fill: "none", stroke: "currentColor", "stroke-width": 1.3, "stroke-linecap": "round", "stroke-linejoin": "round" },
     parts.map(([t, a]) => svg(t, a)));
 }
@@ -124,13 +142,26 @@ export function buildModel({ moodleWeeks, plan, docs, topics, mastery, exercises
     w.tasks = (pw.items || []).filter((t) => !t.completed);
     w.done = (pw.items || []).filter((t) => t.completed).length;
     w.total = (pw.items || []).length;
-    if (pw.hasMastery) { w.pct = pw.readinessPct; w.assessed = true; }
   }
+  // One honest mastery source across the desk: GET /mastery (evidence > 0).
+  // Unassessed weeks stay hollow dashed slate; exam share (/map weight) drives ribbon thickness.
   for (const w of weeks) {
     const m = w.topic && masteryBy.get(w.topic.id);
-    if (!w.assessed && m && m.evidence > 0) { w.pct = Math.round(Number(m.score) * 100); w.assessed = true; }
+    if (m && (m.evidence ?? 1) > 0 && Number.isFinite(Number(m.score))) {
+      const sc = Number(m.score);
+      w.pct = Math.round(sc <= 1 ? sc * 100 : sc);
+      w.assessed = true;
+    }
     w.tone = masteryTone(w.pct, { assessed: w.assessed });
+    w.weight = Number(w.topic?.weight) || 0;
+    w.weightPct = w.weight > 0 ? Math.round(w.weight * 100) : null;
     w.pages = pagesOf(w);
+  }
+  const maxWeight = Math.max(0, ...weeks.map((w) => w.weight));
+  for (const w of weeks) {
+    w.wrel = maxWeight > 0 ? w.weight / maxWeight : 0.45;
+    w.ribbonW = Number((1.8 + Math.pow(w.wrel, 1.1) * 5.2).toFixed(1)); // 1.8px .. 7.0px
+    w.nodeD = Math.round(8 + w.wrel * 5);                               // 8px .. 13px
   }
   return {
     courseTitle: plan?.courseTitle || "",
@@ -160,7 +191,7 @@ function pagesOf(w) {
   return out;
 }
 
-// ---------- page images + generated syllabus cards (for pinning Moodle pages that have no image) ----------
+// ---------- page images + lecture markdown parsing + generated syllabus cards ----------
 const pageCache = new Map();
 function pageData(api, docId, page) {
   const key = `${docId}:${page}`;
@@ -168,12 +199,124 @@ function pageData(api, docId, page) {
   return pageCache.get(key);
 }
 
+const lectureCache = new Map();
+function lectureOf(api, courseId, docId) {
+  if (!courseId || !docId) return Promise.resolve(null);
+  const key = `${courseId}:${docId}`;
+  if (!lectureCache.has(key)) {
+    lectureCache.set(key, api(`/api/courses/${courseId}/lectures/${encodeURIComponent(docId)}`).then((r) => parseLecture(r?.markdown || "")).catch(() => {
+      lectureCache.delete(key);
+      return null;
+    }));
+  }
+  return lectureCache.get(key);
+}
+
+export function parseLecture(md) {
+  const sections = new Map();
+  const keyPoints = [];
+  const intro = [];
+  let mode = "intro";
+  let cur = null;
+  for (const raw of String(md || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = /^##\s+(.+?)\s*\[p(\d+)(?:[-–]\d+)?\]\s*$/.exec(line);
+    if (m) {
+      cur = { title: m[1], page: Number(m[2]), boldTerms: [], lines: [] };
+      sections.set(cur.page, cur);
+      mode = "sec";
+      continue;
+    }
+    if (/^##\s+key points/i.test(line)) { mode = "kp"; cur = null; continue; }
+    if (/^#{1,6}\s/.test(line)) { if (mode !== "sec") cur = null; continue; }
+    // Collect any **bold** emphasis terms inside the markdown.
+    const bolds = [...line.matchAll(/\*\*([^*]{2,64})\*\*/g)].map((x) => x[1].trim());
+    const clean = line.replace(/^[-*]\s+/, "").replace(/\*\*/g, "").replace(/`([^`]+)`/g, "$1").trim();
+    if (!clean) continue;
+    if (mode === "sec" && cur) {
+      cur.boldTerms.push(...bolds);
+      cur.lines.push(clean);
+    } else if (mode === "kp") {
+      keyPoints.push(clean);
+    } else {
+      intro.push(clean);
+    }
+  }
+  return { sections, keyPoints, intro, text: String(md || "").replace(/[#*_>`]/g, " ") };
+}
+
+function stripPrefix(title) {
+  return String(title || "")
+    .replace(/^(?:week\s*\d+|w\d+|assignment\s*\d+)\s*[-–:]\s*/i, "")
+    .replace(/^week\s*\d+:\s*/i, "")
+    .trim() || String(title || "").trim();
+}
+function formatMoodleLine(line) {
+  const m = /https?:\/\/moodle\.epfl\.ch\/mod\/([a-z]+)\/view\.php\?id=(\d+)/i.exec(line);
+  if (m) return `Moodle ${m[1]} #${m[2]}`;
+  if (/^Type:\s*/i.test(line)) return "";
+  if (/^Synced from Moodle|^Course link:/i.test(line)) return "";
+  return line.replace(/https?:\/\/\S+/g, (u) => u.replace(/^https?:\/\/(www\.)?/, "").slice(0, 38));
+}
+// Extract 1 bold key term + 4–5 real typeset lines for the miniature paper sheet.
+export function excerptFor(lec, p, w) {
+  const sec = lec?.sections.get(p.page);
+  const rawTitle = sec?.title || p.title || w?.title || "";
+  const stripped = stripPrefix(rawTitle);
+  // Key term: explicit **bold** term in lecture markdown, else the core concept clause of the heading.
+  const clause = stripped.split(/[–—:]\s*/).find((c) => c.length >= 6) || stripped;
+  const term = sec?.boldTerms?.[0] || clause.replace(/\s*\([^)]*\)\s*$/, "").trim() || stripped;
+
+  const lines = [];
+  const rawLines = sec?.lines || [];
+  const richLines = rawLines.map(formatMoodleLine).filter(Boolean);
+  const moodleRef = richLines.find((l) => l.startsWith("Moodle "));
+  const prose = richLines.filter((l) => !l.startsWith("Moodle "));
+
+  if (prose.length >= 2) {
+    lines.push(...prose.slice(0, 5));
+  } else {
+    if (prose.length) lines.push(...prose);
+    // Parenthetical subtitle if present (e.g. "Step 1&2 of AI Product Discovery").
+    const paren = /\(([^)]{4,60})\)/.exec(rawTitle);
+    if (paren) lines.push(paren[1] + ".");
+    if (moodleRef) lines.push(`${moodleRef} · ${p.type || "notes"}.`);
+    // Real adjacent syllabus items from the parsed lecture sections / key points.
+    const prev = lec?.sections.get((p.page || 0) - 1)?.title || w?.pages?.[p.page - 2]?.title;
+    const next = lec?.sections.get((p.page || 0) + 1)?.title || w?.pages?.[p.page]?.title;
+    if (prev) lines.push(`Builds on ${stripPrefix(prev)}.`);
+    if (next) lines.push(`Leads into ${stripPrefix(next)}.`);
+    // Matching study-plan activity if any mentions this item.
+    const pNorm = norm(stripped).slice(0, 22);
+    const task = w?.tasks?.find((t) => pNorm && norm(t.title).includes(pNorm)) || w?.tasks?.[0];
+    if (task && lines.length < 4) lines.push(`${cleanTask(task.title)} (${task.estMinutes || 15} min).`);
+    // Module exam-weight context as a final grounding line when short.
+    if (lines.length < 4 && w?.title) {
+      const share = w.weightPct ? ` · ${w.weightPct}% of exam` : "";
+      lines.push(`${w.title}${share}.`);
+    }
+    // Intro topics from lecture markdown if still sparse (e.g. single-page review week).
+    if (lines.length < 3 && lec?.intro?.length) {
+      for (const il of lec.intro) {
+        const fl = formatMoodleLine(il);
+        if (fl && !lines.includes(fl)) lines.push(fl);
+      }
+    }
+  }
+  return { term, body: lines.filter(Boolean).slice(0, 4).join(" ") };
+}
+
+function cleanTask(t) {
+  return String(t || "").replace(/^(Timed mock exam drill|Practice with Prof Hoo|Explain-it-back session|Review slides):\s*/i, (m) => `${m.split(":")[0]} · `);
+}
+
 const cardCache = new Map();
-async function syllabusCard({ title, type, weekNum, weekTitle, page, courseTitle, tone }) {
+async function syllabusCard({ title, type, weekNum, weekTitle, page, courseTitle, tone, excerpt }) {
   const key = [title, type, weekNum, page, tone].join("|");
   if (cardCache.has(key)) return cardCache.get(key);
   const p = (async () => {
-    try { await Promise.all([document.fonts?.load?.("600 48px Newsreader"), document.fonts?.load?.("500 20px 'JetBrains Mono'"), document.fonts?.load?.("500 24px 'Instrument Sans'")]); } catch { /* fonts optional */ }
+    try { await Promise.all([document.fonts?.load?.("600 48px Newsreader"), document.fonts?.load?.("400 24px Newsreader"), document.fonts?.load?.("500 20px 'JetBrains Mono'"), document.fonts?.load?.("500 24px 'Instrument Sans'")]); } catch { /* fonts optional */ }
     const W = 960, H = 600;
     const c = document.createElement("canvas");
     c.width = W; c.height = H;
@@ -184,15 +327,17 @@ async function syllabusCard({ title, type, weekNum, weekTitle, page, courseTitle
     g.fillStyle = TONE_HEX[tone] || "#1B4FFF"; g.fillRect(0, 0, 12, H);
     g.fillStyle = "#7A8291"; g.font = "500 20px 'JetBrains Mono', ui-monospace, monospace";
     const kick = [`WEEK ${pad(weekNum)}`, String(type || "notes").toUpperCase(), page ? `P.${page}` : null].filter(Boolean).join("  ·  ");
-    g.fillText(kick, 64, 84);
-    g.fillStyle = "#121417"; g.font = "600 50px Newsreader, Georgia, serif";
-    const lines = wrap(g, title || "", W - 128, 4);
-    lines.forEach((ln, i) => g.fillText(ln, 64, 168 + i * 62));
-    g.fillStyle = "#4B5260"; g.font = "500 24px 'Instrument Sans', system-ui, sans-serif";
-    wrap(g, weekTitle || "", W - 128, 2).forEach((ln, i) => g.fillText(ln, 64, 168 + lines.length * 62 + 26 + i * 32));
-    g.strokeStyle = "rgba(18,20,23,0.12)"; g.lineWidth = 2; g.beginPath(); g.moveTo(64, H - 92); g.lineTo(W - 64, H - 92); g.stroke();
+    g.fillText(kick, 64, 82);
+    g.fillStyle = "#121417"; g.font = "600 44px Newsreader, Georgia, serif";
+    const lines = wrap(g, title || "", W - 128, 3);
+    lines.forEach((ln, i) => g.fillText(ln, 64, 154 + i * 54));
+    const bodyY = 154 + lines.length * 54 + 18;
+    const desc = excerpt?.body || weekTitle || "";
+    g.fillStyle = "#3E4552"; g.font = "400 24px Newsreader, Georgia, serif";
+    wrap(g, desc, W - 128, 4).forEach((ln, i) => g.fillText(ln, 64, bodyY + i * 34));
+    g.strokeStyle = "rgba(18,20,23,0.12)"; g.lineWidth = 2; g.beginPath(); g.moveTo(64, H - 88); g.lineTo(W - 64, H - 88); g.stroke();
     g.fillStyle = "#7A8291"; g.font = "500 18px 'JetBrains Mono', ui-monospace, monospace";
-    g.fillText(`${(courseTitle || "").toUpperCase()}  ·  FROM THE COURSE SPINE`, 64, H - 52);
+    g.fillText(`${(courseTitle || "").toUpperCase()}  ·  FROM THE COURSE SPINE`, 64, H - 50);
     const blob = await new Promise((res) => c.toBlob(res, "image/png"));
     const up = await uploadBlob(blob);
     return { imageUrl: up.url, width: W / 2, height: H / 2 };
@@ -202,7 +347,7 @@ async function syllabusCard({ title, type, weekNum, weekTitle, page, courseTitle
   return p;
 }
 function wrap(g, text, maxW, maxLines) {
-  const words = String(text).split(/\s+/);
+  const words = String(text).split(/\s+/).filter(Boolean);
   const lines = [];
   let cur = "";
   for (const w of words) {
@@ -224,13 +369,30 @@ export function mountRail(el, ctx = {}) {
   let activeWeek = null;      // week object
   let activePage = null;      // { documentId, page }
   let openWeek = null;        // expanded week
+  let selfEmit = false;
   let token = 0;
   let searchToken = 0;
   let searchTimer = 0;
   let refreshTimer = 0;
   let hits = null;            // { query, results } when searching
   const offs = [];
-  const weekEls = new Map();  // week.num -> { li, head, body, heat, pct, strip }
+  const weekEls = new Map();  // week.num -> { li, head, body, heat, pct, cite }
+  const readPages = new Set();
+
+  function loadReadPages(cid) {
+    readPages.clear();
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(`lt-rail-read:${cid}`) || "[]");
+      if (Array.isArray(saved)) for (const k of saved) readPages.add(String(k));
+    } catch { /* storage optional */ }
+  }
+  function markRead(docId, page) {
+    if (!docId || !page) return;
+    const key = `${docId}:${page}`;
+    if (readPages.has(key)) return;
+    readPages.add(key);
+    try { sessionStorage.setItem(`lt-rail-read:${courseId}`, JSON.stringify([...readPages].slice(-120))); } catch { /* ignore */ }
+  }
 
   el.classList.add("rail");
   el.setAttribute("data-rail", "");
@@ -268,17 +430,25 @@ export function mountRail(el, ctx = {}) {
   const weekRef = (w) => ({ topicId: w.topic?.id, topicName: w.topic?.name || w.title, weekIndex: w.index, weekNum: w.num });
 
   function emitContext(extra) {
-    bus.emit("context", { courseId, source: "rail", ...extra });
+    selfEmit = true;
+    try { bus.emit("context", { courseId, source: "rail", ...extra }); } finally { selfEmit = false; }
+  }
+  // Exactly one [data-ctx-anchor] in the rail: the context beam leaves from it.
+  function setAnchor(node) {
+    for (const n of el.querySelectorAll("[data-ctx-anchor]")) if (n !== node) n.removeAttribute("data-ctx-anchor");
+    if (node) node.setAttribute("data-ctx-anchor", "");
   }
   function setHint(text) { hint.textContent = text || L.hintIdle; }
+  const isCollapsed = () => el.hasAttribute("data-collapsed") || el.getBoundingClientRect().width < 120;
 
   // ===================== rendering =====================
   function renderAll() {
     weekEls.clear();
     titleEl.textContent = model.courseTitle || "";
+    const assessedCount = model.weeks.filter((w) => w.assessed).length;
     readyEl.replaceChildren(
       h("span", { class: `rl-dot tone-${masteryTone(model.readinessPct, { assessed: model.readinessPct != null })}` }),
-      model.readinessPct != null ? `${model.readinessPct}% ${L.ready}` : "—");
+      model.readinessPct != null ? `${model.readinessPct}% ${L.ready}` : `${assessedCount}/${model.weeks.length} assessed`);
     examEl.textContent = model.examDate ? `${L.exam} ${fmtShort(model.examDate)} · ${L.days(model.daysUntilExam ?? "?")}` : L.noExam;
     list.replaceChildren();
     stripList.replaceChildren();
@@ -307,53 +477,77 @@ export function mountRail(el, ctx = {}) {
     const lit = w.assessed ? Math.round((w.pct / 100) * n) : 0;
     for (let i = 0; i < Math.min(n, 14); i++) {
       const p = w.pages[i];
-      cells.append(h("i", { class: `${i < lit ? "on" : ""} t-${p?.type || "notes"}`, style: `--i:${i}` }));
+      const key = p?.doc ? `${p.doc.id}:${p.page}` : "";
+      const isRead = key && readPages.has(key);
+      const isActive = Boolean(activePage && p?.doc && activePage.documentId === p.doc.id && Number(activePage.page) === Number(p.page));
+      const isCited = Boolean(key && (w.cited.has(key) || w.cited.has(`${p.doc.id}:`)));
+      cells.append(h("i", {
+        class: [i < lit ? "on" : "", isRead ? "read" : "", isCited ? "cited" : "", isActive ? "cur" : "", `t-${p?.type || "notes"}`].filter(Boolean).join(" "),
+        "data-doc": p?.doc?.id || "", "data-page": p?.page || "",
+        style: `--i:${i}`
+      }));
     }
     return cells;
   }
 
+  function refreshHeat(w) {
+    const refs = weekEls.get(w.num);
+    if (!refs?.heat) return;
+    for (const cell of refs.heat.children) {
+      const doc = cell.dataset.doc, page = cell.dataset.page;
+      const key = doc && page ? `${doc}:${page}` : "";
+      cell.classList.toggle("read", Boolean(key && readPages.has(key)));
+      cell.classList.toggle("cited", Boolean(key && (w.cited.has(key) || w.cited.has(`${doc}:`))));
+      cell.classList.toggle("cur", Boolean(activePage && doc === activePage.documentId && Number(page) === Number(activePage.page)));
+    }
+  }
+
   function renderWeek(w, next) {
-    const pct = h("span", { class: "rl-pct num" }, w.assessed ? `${w.pct}` : "—");
+    const pct = h("span", { class: "rl-pct num" }, w.assessed ? `${w.pct}%` : "—");
     const heat = heatCells(w);
     const cite = h("span", { class: "rl-cite num", hidden: true }, L.cited);
+    const shareText = w.weightPct ? ` · ${w.weightPct}% exam` : "";
     const headBtn = h("button", {
       type: "button", class: "rl-week-head", role: "treeitem", "aria-expanded": "false",
       onclick: (e) => { if (e.altKey) return askAbout({ title: w.title, weekNum: w.num, weekTitle: "" }); pickWeek(w, { toggle: true }); },
-      onmouseenter: () => setHint(`W${pad(w.num)} · ${w.assessed ? `${w.pct}% ${L.ready}` : "not assessed yet"} · ${w.pages.length} ${L.pages}`),
+      onmouseenter: () => setHint(`W${pad(w.num)}${w.weightPct ? ` · ${w.weightPct}% exam` : ""} · ${w.pages.length} ${L.pages}`),
       onmouseleave: () => setHint()
     },
     h("span", { class: "rl-node", "aria-hidden": "true" }),
-    h("span", { class: "rl-wnum num" }, `W${pad(w.num)}`),
+    h("span", { class: "rl-wnum num" }, `W${pad(w.num)}`, shareText ? h("span", { class: "rl-wshare" }, shareText) : null),
     h("span", { class: "rl-wmain" }, h("span", { class: "rl-wtitle" }, w.title), heat),
     h("span", { class: "rl-wside" }, pct, cite));
     const bodyEl = h("div", { class: "rl-week-body", role: "group" });
+    const nextNodeD = next ? next.nodeD : 10;
     const li = h("li", {
       class: `rl-week tone-${w.tone}`, "data-week": w.num, role: "none",
-      style: `--tone:${TONE_HEX[w.tone]};--tone-next:${TONE_HEX[next?.tone || w.tone]}`
+      style: `--tone:${TONE_HEX[w.tone]};--tone-next:${TONE_HEX[next?.tone || w.tone]};--ribbon-w:${w.ribbonW}px;--node-d:${w.nodeD}px;--node-d-next:${nextNodeD}px`
     }, headBtn, bodyEl);
     weekEls.set(w.num, { li, head: headBtn, body: bodyEl, heat, pct, cite });
     return li;
   }
 
   function renderStripWeek(w) {
+    const stripW = Number((2.5 + w.wrel * 4.5).toFixed(1));
     const b = h("button", {
       type: "button", class: `rl-strip-week tone-${w.tone}`, "data-week": w.num,
-      "aria-label": `Week ${w.num}: ${w.title}${w.assessed ? `, ${w.pct}% ready` : ""}`, title: `W${pad(w.num)} · ${w.title}`,
-      style: `--pct:${w.assessed ? w.pct : 0};--tone:${TONE_HEX[w.tone]}`,
+      "aria-label": `Week ${w.num}: ${w.title}${w.assessed ? `, ${w.pct}% mastery` : ", unassessed"}${w.weightPct ? `, ${w.weightPct}% of exam` : ""}`,
+      title: `W${pad(w.num)} · ${w.title}${w.weightPct ? ` (${w.weightPct}% exam)` : ""}`,
+      style: `--pct:${w.assessed ? w.pct : 0};--tone:${TONE_HEX[w.tone]};--strip-w:${stripW}px`,
       onclick: () => pickWeek(w, { toggle: false })
     }, h("span", { class: "rl-strip-num num" }, pad(w.num)), h("span", { class: "rl-strip-bar" }, h("i")), h("span", { class: "rl-strip-cite" }));
-    const li = h("li", {}, b);
-    return li;
+    return h("li", {}, b);
   }
 
-  // ----- expanded week: the scrubbable sheet + page rows + next tasks -----
+  // ----- expanded week: the scrubbable paper stack + live index rows + next tasks -----
   function renderWeekBody(w) {
     const parts = [];
     const sheetPages = w.pages.filter((p) => p.doc);
-    if (sheetPages.length) parts.push(renderSheet(w, sheetPages));
-    if (w.pages.length) {
-      parts.push(h("ol", { class: "rl-pages" }, w.pages.map((p) => renderPageRow(w, p))));
-    } else parts.push(h("p", { class: "rl-empty" }, L.empty));
+    let pagesOl = null;
+    if (w.pages.length) pagesOl = h("ol", { class: "rl-pages" }, w.pages.map((p) => renderPageRow(w, p)));
+    if (sheetPages.length) parts.push(renderSheet(w, sheetPages, pagesOl));
+    if (pagesOl) parts.push(pagesOl);
+    else parts.push(h("p", { class: "rl-empty" }, L.empty));
     for (const e of w.exercises.slice(0, 6)) parts.push(renderExerciseRow(w, e));
     const tasks = w.tasks.slice(0, 3);
     if (tasks.length) {
@@ -362,23 +556,23 @@ export function mountRail(el, ctx = {}) {
         tasks.map((t) => h("button", {
           type: "button", class: `rl-task k-${t.kind}`,
           onclick: (e) => runTask(w, t, e),
-          onmouseenter: () => setHint(`${String(t.kind).toUpperCase()} · ${t.estMinutes || "?"} MIN · click to start`),
+          onmouseenter: () => setHint(`${String(t.kind).toUpperCase()} · ${t.estMinutes || "?"}′ · click to start`),
           onmouseleave: () => setHint()
-        }, glyph(t.kind), h("span", { class: "rl-task-title" }, cleanTask(t.title)), h("span", { class: "rl-task-min num" }, `${t.estMinutes || "?"}′`)))));
+        }, h("span", { class: "rl-task-led", "aria-hidden": "true" }), h("span", { class: "rl-task-title" }, cleanTask(t.title)), h("span", { class: "rl-task-min num" }, `${t.estMinutes || "?"}′`)))));
     }
     return parts;
   }
 
-  function cleanTask(t) { return String(t || "").replace(/^(Timed mock exam drill|Practice with Prof Hoo|Explain-it-back session|Review slides):\s*/i, (m) => `${m.split(":")[0]} · `); }
-
-  function renderSheet(w, pages) {
+  function renderSheet(w, pages, pagesOl) {
     let idx = Math.max(0, pages.findIndex((p) => activePage && p.doc.id === activePage.documentId && p.page === activePage.page));
     const kicker = h("span", { class: "rl-sheet-kicker num" });
     const ttl = h("span", { class: "rl-sheet-title" });
+    const termEl = h("strong", { class: "rl-sheet-term" });
+    const bodyText = document.createTextNode("");
+    const excerptEl = h("p", { class: "rl-sheet-excerpt" }, termEl, bodyText);
     const img = h("img", { class: "rl-sheet-img", alt: "", draggable: "false", hidden: true });
-    const lines = h("span", { class: "rl-sheet-lines", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"));
     const ticks = h("span", { class: "rl-sheet-ticks", "aria-hidden": "true" }, pages.map((_, i) => h("i", { style: `--i:${i}` })));
-    const paper = h("div", { class: "rl-sheet-paper" }, img, h("span", { class: "rl-sheet-text" }, kicker, ttl, lines));
+    const paper = h("div", { class: "rl-sheet-paper" }, img, h("span", { class: "rl-sheet-text" }, kicker, ttl, h("span", { class: "rl-sheet-rule", "aria-hidden": "true" }), excerptEl));
     const actions = h("span", { class: "rl-sheet-actions" },
       actBtn("open", L.open, () => openPage(w, pages[idx])),
       actBtn("pin", L.pin, () => pinPage(w, pages[idx], { from: paper })),
@@ -387,14 +581,41 @@ export function mountRail(el, ctx = {}) {
       class: "rl-sheet", tabindex: "0", role: "slider", "aria-label": `${w.title}: ${pages.length} ${L.pages}`,
       "aria-valuemin": 1, "aria-valuemax": pages.length,
       onkeydown: (e) => {
-        if (e.key === "ArrowRight") { set(idx + 1); e.preventDefault(); e.stopPropagation(); }
-        else if (e.key === "ArrowLeft") { set(idx - 1); e.preventDefault(); e.stopPropagation(); }
+        if (e.key === "ArrowRight") { set(idx + 1, { highlightRow: true }); e.preventDefault(); e.stopPropagation(); }
+        else if (e.key === "ArrowLeft") { set(idx - 1, { highlightRow: true }); e.preventDefault(); e.stopPropagation(); }
         else if (e.key === "Enter") { e.altKey ? askAbout(pageAskRef(w, pages[idx])) : openPage(w, pages[idx]); e.preventDefault(); }
       }
     }, paper, ticks, actions);
     if (pages.length < 2) sheet.classList.add("single");
+
     let imgTok = 0;
-    function set(i, quiet = false) {
+    let lecData = null;
+
+    function paintExcerpt(p) {
+      const ex = excerptFor(lecData, p, w);
+      termEl.textContent = ex.term ? `${ex.term} — ` : "";
+      bodyText.nodeValue = ex.body;
+    }
+
+    function markScrubbed(p) {
+      if (!pagesOl) return;
+      for (const r of pagesOl.children) {
+        const hit = Boolean(p && r.dataset.doc === (p.doc?.id || "") && Number(r.dataset.page) === Number(p.page));
+        r.classList.toggle("is-scrubbed", hit);
+      }
+    }
+
+    // Load real lecture markdown immediately so every scrubbed page displays genuine course text.
+    const firstDocId = pages[0]?.doc?.id;
+    if (firstDocId) {
+      lectureOf(api, courseId, firstDocId).then((lec) => {
+        if (!lec || !sheet.isConnected) return;
+        lecData = lec;
+        paintExcerpt(pages[idx]);
+      });
+    }
+
+    function set(i, { quiet = false, highlightRow = false, animate = true } = {}) {
       idx = Math.max(0, Math.min(pages.length - 1, i));
       const p = pages[idx];
       sheet.setAttribute("aria-valuenow", idx + 1);
@@ -402,30 +623,41 @@ export function mountRail(el, ctx = {}) {
       [...ticks.children].forEach((t, j) => t.classList.toggle("on", j === idx));
       kicker.textContent = `P.${p.page}/${pages.length} · ${String(p.type).toUpperCase()}`;
       ttl.textContent = p.title;
-      paper.classList.remove("flip");
-      void paper.offsetWidth;
-      paper.classList.add("flip");
+      paintExcerpt(p);
+      if (animate) {
+        paper.classList.remove("flip");
+        void paper.offsetWidth;
+        paper.classList.add("flip");
+      }
       sheet.classList.toggle("is-image", p.image);
       if (p.image) {
         const my = ++imgTok;
         pageData(api, p.doc.id, p.page).then((d) => { if (my === imgTok) { img.src = d.imageUrl; img.hidden = false; } }).catch(() => { if (my === imgTok) { img.hidden = true; sheet.classList.remove("is-image"); } });
-      } else img.hidden = true;
+      } else {
+        img.hidden = true;
+        if (p.doc?.id && p.doc.id !== firstDocId) {
+          lectureOf(api, courseId, p.doc.id).then((lec) => { if (lec && pages[idx] === p) { lecData = lec; paintExcerpt(p); } });
+        }
+      }
+      if (highlightRow) markScrubbed(p);
       if (!quiet) setHint(L.hintItem(w.num, p.page));
     }
-    // Scrub: move across the sheet to flip through the pages.
+
+    // Scrub: move across the sheet to flip through real pages.
     paper.addEventListener("pointermove", (e) => {
       if (drag) return;
       const r = paper.getBoundingClientRect();
       const i = Math.floor(((e.clientX - r.left) / r.width) * pages.length);
-      if (i !== idx) set(i);
+      if (i !== idx) set(i, { highlightRow: true });
+      else markScrubbed(pages[idx]);
     });
-    paper.addEventListener("pointerleave", () => setHint());
+    paper.addEventListener("pointerleave", () => { markScrubbed(null); setHint(); });
     attachGesture(paper, {
       click: (e) => (e.altKey ? askAbout(pageAskRef(w, pages[idx])) : openPage(w, pages[idx])),
       dragItem: () => ({ w, p: pages[idx] })
     });
-    sheet.setPage = (docId, page) => { const j = pages.findIndex((p) => p.doc.id === docId && p.page === page); if (j >= 0) set(j, true); };
-    set(idx, true);
+    sheet.setPage = (docId, page) => { const j = pages.findIndex((p) => p.doc.id === docId && p.page === page); if (j >= 0 && j !== idx) set(j, { quiet: true }); };
+    set(idx, { quiet: true, animate: false });
     return sheet;
   }
 
@@ -434,8 +666,12 @@ export function mountRail(el, ctx = {}) {
   }
 
   function renderPageRow(w, p) {
+    const key = p.doc && p.page ? `${p.doc.id}:${p.page}` : "";
+    const isRead = Boolean(key && readPages.has(key));
+    const isCited = Boolean(key && (w.cited?.has(key) || w.cited?.has(`${p.doc.id}:`)));
     const row = h("li", {
-      class: `rl-page t-${p.type}`, tabindex: "0", role: "treeitem",
+      class: [`rl-page t-${p.type}`, isRead ? "is-read" : "", isCited ? "is-cited" : ""].filter(Boolean).join(" "),
+      tabindex: "0", role: "treeitem",
       "data-doc": p.doc?.id || "", "data-page": p.page || "",
       onmouseenter: () => { setHint(L.hintItem(w.num, p.page)); weekEls.get(w.num)?.body.querySelector(".rl-sheet")?.setPage?.(p.doc?.id, p.page); },
       onmouseleave: () => setHint(),
@@ -444,10 +680,10 @@ export function mountRail(el, ctx = {}) {
         else if (e.key.toLowerCase() === "p") { pinPage(w, p, { from: row }); e.preventDefault(); }
       }
     },
-    h("span", { class: "rl-thumb", "aria-hidden": "true" }, glyph(p.type)),
+    h("span", { class: "rl-ptick", "aria-hidden": "true" }),
+    h("span", { class: "rl-pled", "aria-hidden": "true" }),
     h("span", { class: "rl-page-title" }, p.title),
-    h("span", { class: "rl-page-no num" }, p.page ? `p.${p.page}` : ""),
-    h("span", { class: "rl-page-cite", "aria-hidden": "true" }));
+    h("span", { class: "rl-page-no num" }, p.page ? `P.${p.page}` : ""));
     attachGesture(row, {
       click: (e) => (e.altKey ? askAbout(pageAskRef(w, p)) : openPage(w, p)),
       dragItem: () => ({ w, p })
@@ -461,7 +697,7 @@ export function mountRail(el, ctx = {}) {
   }
 
   function renderLibrary(docs) {
-    const w = { num: 0, index: -1, title: L.library, pages: [], moodle: [], tone: "unassessed", docs };
+    const w = { num: 0, index: -1, title: L.library, pages: [], moodle: [], tone: "unassessed", docs, cited: new Set() };
     w.pages = pagesOf(w);
     return h("li", { class: "rl-library", role: "none" },
       h("div", { class: "rl-sub num" }, L.library),
@@ -477,24 +713,30 @@ export function mountRail(el, ctx = {}) {
       refs.li.classList.toggle("is-open", isOpen);
       refs.li.classList.toggle("is-active", isActive);
       refs.head.setAttribute("aria-expanded", String(isOpen));
-      refs.head.toggleAttribute("data-ctx-anchor", isActive && !activePage);
       if (isOpen && !refs.body.childElementCount) refs.body.append(...renderWeekBody(w));
       if (!isOpen && refs.body.childElementCount) refs.body.replaceChildren();
+      refreshHeat(w);
     }
+    let stripBtn = null;
     for (const b of stripList.querySelectorAll(".rl-strip-week")) {
       const on = Number(b.dataset.week) === activeWeek?.num;
       b.classList.toggle("is-active", on);
-      b.toggleAttribute("data-ctx-anchor", on && isCollapsed());
+      if (on) stripBtn = b;
     }
-    // Page-level highlight.
+    // Page-level highlight + read LED state.
     let anchorRow = null;
     for (const r of list.querySelectorAll(".rl-page")) {
-      const on = Boolean(activePage && r.dataset.doc === activePage.documentId && Number(r.dataset.page) === Number(activePage.page));
+      const doc = r.dataset.doc, page = r.dataset.page;
+      const on = Boolean(activePage && doc === activePage.documentId && Number(page) === Number(activePage.page));
       r.classList.toggle("is-active", on);
-      r.removeAttribute("data-ctx-anchor");
+      r.classList.remove("is-scrubbed");
+      r.classList.toggle("is-read", Boolean(doc && page && readPages.has(`${doc}:${page}`)));
+      const w = weekOfDoc(doc);
+      r.classList.toggle("is-cited", Boolean(w && (w.cited.has(`${doc}:${page}`) || w.cited.has(`${doc}:`))));
       if (on && !anchorRow) anchorRow = r;
     }
-    if (anchorRow && !isCollapsed()) anchorRow.setAttribute("data-ctx-anchor", "");
+    const headRef = activeWeek ? weekEls.get(activeWeek.num)?.head : null;
+    setAnchor(isCollapsed() ? stripBtn : (anchorRow || headRef || null));
     if (activePage && openWeek) weekEls.get(openWeek.num)?.body.querySelector(".rl-sheet")?.setPage?.(activePage.documentId, activePage.page);
     if (!activeWeek) { bead.classList.remove("on"); stripBead.classList.remove("on"); return; }
     requestAnimationFrame(() => {
@@ -532,8 +774,6 @@ export function mountRail(el, ctx = {}) {
     if (delta) scroll.scrollBy({ top: delta, behavior: reduced() ? "auto" : "smooth" });
   }
 
-  const isCollapsed = () => el.hasAttribute("data-collapsed") || el.getBoundingClientRect().width < 120;
-
   function pickWeek(w, { toggle }) {
     const wasOpen = openWeek?.num === w.num;
     const wasActive = activeWeek?.num === w.num;
@@ -549,6 +789,7 @@ export function mountRail(el, ctx = {}) {
     if (w.num) activeWeek = w;
     if (w.num && openWeek?.num !== w.num) openWeek = w;
     activePage = p.doc ? { documentId: p.doc.id, page: p.page } : null;
+    if (p.doc) markRead(p.doc.id, p.page || 1);
     paintActive({ arrive: false });
     const ref = w.num ? weekRef(w) : {};
     emitContext({ ...ref, documentId: p.doc?.id, page: p.page || undefined });
@@ -588,15 +829,19 @@ export function mountRail(el, ctx = {}) {
 
   // Context from another pane (or a late mount reading bus.last).
   function onContext(d) {
-    if (!d || !model) return;
+    if (!d || !model || selfEmit) return;
     if (d.courseId && courseId && d.courseId !== courseId) return;
-    if (d.source === "rail") return;
     const w = resolveWeek(d);
     if (!w) return;
     const changed = activeWeek?.num !== w.num;
     activeWeek = w;
     openWeek = w;
-    activePage = d.documentId && d.page ? { documentId: d.documentId, page: Number(d.page) } : (changed ? null : activePage);
+    if (d.documentId && d.page) {
+      activePage = { documentId: d.documentId, page: Number(d.page) };
+      if (d.source === "reader") markRead(d.documentId, Number(d.page));
+    } else if (changed) {
+      activePage = null;
+    }
     paintActive({ arrive: true });
   }
   function resolveWeek(d) {
@@ -612,7 +857,9 @@ export function mountRail(el, ctx = {}) {
   function onOpenDoc(d) {
     if (!d?.documentId || d.source === "rail" || !model) return;
     const w = weekOfDoc(d.documentId);
-    activePage = { documentId: d.documentId, page: Number(d.page) || 1 };
+    const page = Number(d.page) || 1;
+    activePage = { documentId: d.documentId, page };
+    markRead(d.documentId, page);
     if (w) { activeWeek = w; openWeek = w; }
     paintActive({ arrive: Boolean(w) });
   }
@@ -641,6 +888,7 @@ export function mountRail(el, ctx = {}) {
       if (on) pulse(refs.li, "cite-flash");
       const sb = stripList.querySelector(`.rl-strip-week[data-week="${w.num}"]`);
       sb?.classList.toggle("is-cited", on);
+      refreshHeat(w);
     }
     for (const r of list.querySelectorAll(".rl-page")) {
       const w = weekOfDoc(r.dataset.doc);
@@ -700,14 +948,16 @@ export function mountRail(el, ctx = {}) {
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", up);
     });
-    // Suppress native text/image drag.
     node.addEventListener("dragstart", (e) => e.preventDefault());
   }
 
-  function pinInfo(w, p) {
+  async function pinInfo(w, p) {
     const base = { documentId: p.doc?.id || null, page: p.page || 1, title: p.title, source: "rail" };
     if (p.image && p.doc) return pageData(api, p.doc.id, p.page).then((d) => ({ ...base, imageUrl: d.imageUrl, width: d.width, height: d.height }));
-    return syllabusCard({ title: p.title, type: p.type, weekNum: w.num, weekTitle: w.title, page: p.page, courseTitle: model?.courseTitle, tone: w.tone }).then((c) => ({ ...base, ...c }));
+    const lec = p.doc?.id ? await lectureOf(api, courseId, p.doc.id).catch(() => null) : null;
+    const excerpt = excerptFor(lec, p, w);
+    const c = await syllabusCard({ title: p.title, type: p.type, weekNum: w.num, weekTitle: w.title, page: p.page, courseTitle: model?.courseTitle, tone: w.tone, excerpt });
+    return { ...base, ...c };
   }
 
   function ghostFor(w, p, rect) {
@@ -800,18 +1050,74 @@ export function mountRail(el, ctx = {}) {
     }
   }
 
-  // ===================== hybrid search =====================
+  // ===================== hybrid search + stem-aware client fallback =====================
   searchInput.addEventListener("input", () => {
     clearTimeout(searchTimer);
     const q = searchInput.value.trim();
-    if (q.length < 3) { if (!q) clearSearch(); return; }
-    searchTimer = setTimeout(() => runSearch(q), 380);
+    if (!q) { clearSearch(); return; }
+    if (q.length < 2) return;
+    searchTimer = setTimeout(() => runSearch(q), 280);
   });
   searchInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { clearTimeout(searchTimer); const q = searchInput.value.trim(); if (q) runSearch(q); e.preventDefault(); }
     else if (e.key === "Escape") { searchInput.value = ""; clearSearch(); searchInput.blur(); e.stopPropagation(); }
     else if (e.key === "ArrowDown") { results.querySelector(".rl-hit")?.focus(); e.preventDefault(); }
   });
+
+  // Client-side fallback over week titles, pages, tasks and full lecture markdown (handles stems like hypothesis <-> hypotheses).
+  async function localSearch(q) {
+    if (!model) return [];
+    const qTerms = norm(q).split(" ").filter((t) => t.length >= 2);
+    if (!qTerms.length) return [];
+    // Ensure lecture notes are loaded so notes text is searchable too.
+    const docIds = [...new Set(model.weeks.flatMap((w) => w.docs.map((d) => d.id)))];
+    const lecs = new Map();
+    await Promise.all(docIds.map((id) => lectureOf(api, courseId, id).then((l) => l && lecs.set(id, l))));
+
+    const scoreText = (text) => {
+      const words = norm(text).split(" ").filter(Boolean);
+      if (!words.length) return 0;
+      let score = 0;
+      for (const qt of qTerms) {
+        if (words.some((w) => w === qt)) score += 3;
+        else if (words.some((w) => w.includes(qt))) score += 2;
+        else if (words.some((w) => stemPrefix(qt, w))) score += 1.6;
+      }
+      return score;
+    };
+
+    const out = [];
+    for (const w of model.weeks) {
+      const wScore = scoreText(`${w.title} ${w.topic?.summary || ""}`);
+      let anyPage = false;
+      for (const p of w.pages) {
+        const lec = p.doc?.id ? lecs.get(p.doc.id) : null;
+        const sec = lec?.sections.get(p.page);
+        const secText = sec ? `${sec.title} ${sec.lines.join(" ")}` : "";
+        const pScore = scoreText(p.title) * 3 + scoreText(secText) * 1.5;
+        if (pScore > 0) {
+          anyPage = true;
+          const ex = excerptFor(lec, p, w);
+          out.push({
+            level: p.type === "slides" ? "slide" : p.type === "exercises" ? "exercise" : "lecture",
+            score: pScore + wScore * 0.2,
+            text: [w.title, ex.term, ex.body].filter(Boolean).join(" — "),
+            ref: { documentId: p.doc?.id || null, page: p.page || 1, title: p.title, documentTitle: w.title }
+          });
+        }
+      }
+      if (!anyPage && wScore > 0) {
+        const first = w.pages[0];
+        out.push({
+          level: "lecture",
+          score: wScore,
+          text: w.topic?.summary || w.moodle.map((m) => m.title).join(" · ") || w.title,
+          ref: { documentId: first?.doc?.id || w.docs[0]?.id || null, page: first?.page || 1, title: w.title, documentTitle: w.title }
+        });
+      }
+    }
+    return out.sort((a, b) => b.score - a.score).slice(0, 12);
+  }
 
   async function runSearch(q) {
     const my = ++searchToken;
@@ -823,6 +1129,10 @@ export function mountRail(el, ctx = {}) {
     let res = [];
     try { res = (await api(`/api/courses/${courseId}/search`, { method: "POST", body: { query: q, k: 12 } })).results || []; } catch { res = []; }
     if (my !== searchToken) return;
+    if (!res.length) {
+      res = await localSearch(q);
+      if (my !== searchToken) return;
+    }
     hits = { query: q, results: res };
     // Light the semester positions where the matches live.
     const count = new Map();
@@ -852,18 +1162,23 @@ export function mountRail(el, ctx = {}) {
       },
       onmouseenter: () => setHint(w ? L.hintItem(w.num, ref.page) : L.hintIdle), onmouseleave: () => setHint()
     },
-    h("span", { class: "rl-hit-where num" }, glyph(kind), w ? `W${pad(w.num)}` : "", ref.page ? ` · p.${ref.page}` : ""),
-    h("span", { class: "rl-hit-title" }, ref.title || ref.documentTitle || ""),
+    h("span", { class: "rl-hit-where num" }, h("span", { class: `rl-hit-led tone-${ww.tone}` }), w ? `W${pad(w.num)}` : "", ref.page ? ` · P.${ref.page}` : "", ` · ${kind.toUpperCase()}`),
+    h("span", { class: "rl-hit-title" }, highlight(ref.title || ref.documentTitle || "", hits?.query)),
     h("span", { class: "rl-hit-text" }, highlight(String(r.text || "").replace(/\s+/g, " ").slice(0, 160), hits?.query)));
     attachGesture(row, { click: (e) => (e.altKey ? askAbout(pageAskRef(ww, p)) : openPage(ww, p)), dragItem: () => ({ w: ww, p }) });
     return row;
   }
+
   function highlight(text, q) {
-    const terms = norm(q).split(" ").filter((t) => t.length > 2);
+    const terms = norm(q).split(" ").filter((t) => t.length >= 2);
     if (!terms.length) return text;
-    const re = new RegExp(`(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "ig");
-    return text.split(re).map((part, i) => (i % 2 ? h("mark", {}, part) : part));
+    return String(text).split(/([A-Za-z0-9]+)/).map((part) => {
+      if (!/^[A-Za-z0-9]+$/.test(part)) return part;
+      const low = part.toLowerCase();
+      return terms.some((t) => low.includes(t) || stemPrefix(t, low)) ? h("mark", {}, part) : part;
+    });
   }
+
   function clearSearch() {
     searchToken++;
     hits = null;
@@ -879,7 +1194,7 @@ export function mountRail(el, ctx = {}) {
   function onKey(e) {
     const t = e.target;
     const typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
-    if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && el.isConnected && !isCollapsed() && el.offsetParent) {
+    if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && el.isConnected && !el.closest("[hidden]") && !isCollapsed() && el.getBoundingClientRect().width > 0) {
       e.preventDefault();
       searchInput.focus();
       searchInput.select();
@@ -897,13 +1212,14 @@ export function mountRail(el, ctx = {}) {
   });
   document.addEventListener("keydown", onKey);
 
-  // Re-place the bead when the pane is resized / collapsed.
+  // Re-place the bead + anchor when the pane resizes or collapses.
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => model && paintActive({ scroll: false })) : null;
   ro?.observe(el);
 
   // ===================== lifecycle =====================
   async function load() {
     const my = ++token;
+    loadReadPages(courseId);
     el.classList.add("is-loading");
     list.replaceChildren(...[1, 2, 3, 4, 5].map((i) => h("li", { class: "rl-skel", style: `--i:${i}` }, h("span", { class: "rl-node" }), h("i"), h("b"))));
     try {
@@ -913,13 +1229,15 @@ export function mountRail(el, ctx = {}) {
       activeWeek = null; openWeek = null; activePage = null;
       renderAll();
       el.classList.remove("is-loading");
-      // Late mount: honour whatever context is already on the bus, else open the first unfinished week.
+      // Late mount: honour whatever context is already on the bus, else align with Week 1 (matches paper & coach).
       const last = bus.last("context");
-      if (last && (!last.courseId || last.courseId === courseId) && resolveWeek(last)) onContext({ ...last, source: last.source === "rail" ? "rail-replay" : last.source });
+      if (last && (!last.courseId || last.courseId === courseId) && resolveWeek(last)) onContext({ ...last });
       else {
-        const first = model.weeks.find((w) => w.tasks.length && w.tone !== "strong") || model.weeks.find((w) => w.tasks.length) || model.weeks[0];
-        if (first) { openWeek = first; paintActive({ scroll: true }); }
+        const first = model.weeks[0];
+        if (first) { activeWeek = first; openWeek = first; paintActive({ scroll: false }); }
       }
+      // Quietly warm lecture markdown for instant scrubbing and search fallback.
+      for (const w of model.weeks) for (const d of w.docs) lectureOf(api, courseId, d.id);
     } catch {
       if (my !== token) return;
       el.classList.remove("is-loading");
@@ -927,7 +1245,12 @@ export function mountRail(el, ctx = {}) {
     }
   }
 
-  offs.push(bus.on("context", onContext), bus.on("open-doc", onOpenDoc), bus.on("tutor:turn", onTurn));
+  offs.push(
+    bus.on("context", onContext),
+    bus.on("open-doc", onOpenDoc),
+    bus.on("tutor:turn", onTurn),
+    bus.on("desk", () => model && requestAnimationFrame(() => paintActive({ scroll: false })))
+  );
   if (courseId) load();
 
   return {
