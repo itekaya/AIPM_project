@@ -20,6 +20,7 @@
     "eval:all": "node scripts/eval-all.js",
     "eval:langsmith": "node scripts/eval-langsmith.js",
     "eval:langsmith:live": "node scripts/eval-langsmith-live.js",
+    "eval:platform:live": "node scripts/eval-platform-live.js",
     "seed:demo": "node scripts/seed-demo-course.js"
   },
   "dependencies": {

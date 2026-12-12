@@ -6,7 +6,7 @@ Requirements:
 - It must be well-posed: all data given, a unique answer where an answer is expected, realistic numbers that give clean results when the course's exams do.
 - It must be new: do not copy or lightly reword the example exercises or the listed existing exercises; change the setting, the numbers and what is asked.
 - Write a complete model solution with all steps a grader expects, the final answers per sub-question, and a marking scheme that splits the points into concrete criteria.
-- Math in LaTeX: $...$ inline, $$...$$ display.
+- Math in LaTeX: $...$ inline, $$...$$ display. Escape every backslash in JSON strings (e.g. \\\\int, \\\\mathbb{R}, \\\\to) and use \\n instead of raw line breaks inside strings.
 Return one JSON object and nothing else:
 {"statementMd": "context and common data of the question", "subparts": [{"label": "a)", "statementMd": "...", "points": n}], "solutionMd": "full worked solution", "finalAnswers": [{"part": "a)", "answer": "short final answer, or \\"(proof)\\" / \\"(explanation)\\" when there is none"}], "markingScheme": [{"part": "a)", "criterion": "...", "points": n}], "estimatedMinutes": n}`;
 
@@ -48,12 +48,12 @@ export function validateQuestion(obj, labels = null) {
 // input: { profile, slot, topicSummary, material: [{title, text}], exemplars: [{label, source, statementMd, solutionMd}], avoid: [{label, text}], differFrom: [string] }
 export default {
   id: "exam_generate",
-  version: 1,
+  version: 2,
   role: "reasoning",
   feature: "exam_generate",
   temperature: 0.8,
-  maxTokens: 4000,
-  requireKey: "statementMd",
+  maxTokens: 5000,
+  requireKey: "solutionMd",
   system: SYSTEM,
   user(input) {
     const { slot } = input;

@@ -20,6 +20,17 @@ test("extractJson handles code fences, surrounding text and reasoning blocks", (
   assert.equal(extractJson("no json here"), null);
 });
 
+test("extractJson repairs raw newlines and unescaped LaTeX backslashes in outer exam JSON", () => {
+  const brokenLatexJson = "```json\n{\n  \"statementMd\": \"On considère $f: [0,2] \\to \\mathbb{R}$ par\n$$f(x) = \\frac{1}{2}x^3$$\",\n  \"subparts\": [{\"label\": \"a)\", \"statementMd\": \"Montrer $c \\in ]0,2[$\", \"points\": 5}],\n  \"solutionMd\": \"Par le TVI sur $\\mathbb{R}$.\"\n}\n```";
+  const parsed = extractJson(brokenLatexJson, { requireKey: "solutionMd" });
+  assert.ok(parsed);
+  assert.equal(parsed.solutionMd, "Par le TVI sur $\\mathbb{R}$.");
+  assert.equal(parsed.subparts.length, 1);
+  assert.ok(parsed.statementMd.includes("\\to"));
+  assert.ok(parsed.statementMd.includes("\\mathbb{R}"));
+  assert.ok(parsed.statementMd.includes("\\frac{1}{2}"));
+});
+
 test("a reply validates and keeps the text and reading", () => {
   const r = validateTutorReply(reply);
   assert.equal(r.ok, true);

@@ -42,9 +42,9 @@ export default {
   // means setting "model" here, nothing else. A model id starting with PUT_ counts as not configured.
   models: {
     tutor: [{ provider: "gemini" }, { provider: "gemini", model: "gemini-3.5-flash-lite", extraBody: {} }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }], // student-facing replies; needs image input
-    vision_bulk: [{ provider: "gemini", model: "gemini-3.5-flash-lite", extraBody: {} }, { provider: "gemini" }, { provider: "openrouter" }, { provider: "groq" }, { provider: "ollama" }], // reading many slides/pages; fast & cheap
+    vision_bulk: [{ provider: "gemini" }, { provider: "gemini", model: "gemini-3.5-flash-lite", extraBody: {} }, { provider: "openrouter" }, { provider: "groq" }, { provider: "ollama" }], // reading many slides/pages; fast & reliable
     reasoning: [{ provider: "gemini", model: "gemini-3.5-flash", extraBody: { reasoning_effort: "low" } }, { provider: "gemini", model: "gemini-3.5-flash-lite", extraBody: {} }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }], // consolidation, exam generation/grading; strong reasoning
-    fast: [{ provider: "gemini", model: "gemini-3.5-flash-lite", extraBody: {} }, { provider: "gemini" }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }], // classification and quick judgements; low latency
+    fast: [{ provider: "gemini" }, { provider: "gemini", model: "gemini-3.5-flash-lite", extraBody: {} }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }], // classification and quick judgements; low latency
     embed: []                                                                                                                                // optional search embeddings, e.g. [{ provider: "openrouter", model: "PUT_EMBEDDING_MODEL" }]
   },
   // Route one prompt to another role (and so to other models) without code changes, for example the three
