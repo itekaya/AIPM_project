@@ -45,7 +45,10 @@ export function knowledgeRouter({ storage, llm, pool, runner, logger = console }
   r.get("/api/courses/:id/map", (req, res) => {
     if (!getCourse(db, req.params.id)) return notFound(res, "Course");
     const m = getCourseMap(db, req.params.id);
-    if (!m) return bad(res, "The course map is not built yet.", 404);
+    if (!m) {
+      if (req.query.optional === "1") return res.json({ map: { topics: [] }, ready: false });
+      return bad(res, "The course map is not built yet.", 404);
+    }
     res.json({ ...m, stats: mapStats(db, req.params.id, m.map) });
   });
 

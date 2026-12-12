@@ -882,12 +882,13 @@ export function createDiagramPopover({ triggerBtn, popoverEl, onInsertDiagram, o
 
     const previewCol = h("div", { class: "diagram-preview-col" },
       h("div", { class: "diagram-preview-stage" }, previewCanvas),
-      metricsEl,
-      errorEl,
-      submitBtn);
+      metricsEl);
+
+    const footer = h("div", { class: "diagram-footer" }, errorEl, submitBtn);
 
     const form = h("form", { class: "diagram-form", novalidate: true, onsubmit: handleInsert },
-      h("div", { class: "diagram-lab-grid" }, controlsEl, previewCol));
+      h("div", { class: "diagram-lab-grid" }, controlsEl, previewCol),
+      footer);
 
     popoverEl.replaceChildren(head, tabs, form);
     renderControls();

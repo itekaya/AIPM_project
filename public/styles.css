@@ -2175,6 +2175,7 @@ button.chip:hover {
   display: inline-flex;
   align-items: center;
   gap: 9px;
+  flex: none;
   min-width: 0;
   color: var(--ink);
   text-decoration: none;
@@ -2648,7 +2649,7 @@ body[data-persona="faculty"] .course-command-bar .course-switch {
   background-color: transparent;
   border-color: transparent;
   color: #FFFFFF;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239BA3B4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: none;
 }
 
 body[data-persona="faculty"] .course-command-bar .course-switch:hover {
@@ -2691,8 +2692,9 @@ body[data-persona="faculty"] .course-command-bar .persona-switch .seg[aria-selec
 }
 
 .cmdk-trigger {
-  flex: 0 1 310px;
-  min-width: 150px;
+  flex: 1 1 200px;
+  min-width: 140px;
+  max-width: 280px;
   height: 36px;
   padding: 0 8px 0 12px;
   border-radius: 10px;
@@ -2755,8 +2757,6 @@ body[data-persona="faculty"] .course-command-bar .persona-switch .seg[aria-selec
 }
 
 .course-switch {
-  appearance: none;
-  -webkit-appearance: none;
   font-family: var(--sans);
   font-size: 15px;
   font-weight: 640;
@@ -2764,17 +2764,14 @@ body[data-persona="faculty"] .course-command-bar .persona-switch .seg[aria-selec
   height: 34px;
   max-width: 300px;
   min-width: 0;
-  padding: 0 28px 0 10px;
+  padding: 0 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   border: 1px solid transparent;
   border-radius: 9px;
   background-color: transparent;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%234B5260' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 9px center;
-  background-size: 12px 12px;
+  background-image: none;
   color: var(--ink);
   cursor: pointer;
   transition: background-color var(--t), border-color var(--t), color var(--t);
@@ -4825,7 +4822,7 @@ body[data-persona="faculty"] .course-command-bar .persona-switch .seg[aria-selec
 
 .mm-stage {
   position: relative;
-  height: 560px;
+  height: 496px;
   background-color: var(--paper);
   background-image: radial-gradient(rgba(18, 20, 23, 0.13) 1.1px, transparent 1.1px);
   background-size: 20px 20px;
@@ -5052,12 +5049,12 @@ body[data-persona="faculty"] .course-command-bar .persona-switch .seg[aria-selec
 
 /* Atlas Side Launchpad Drawer */
 .mm-side {
-  padding: 18px;
+  padding: 18px 18px 26px;
   border-radius: 16px;
   border: 1px solid rgba(15, 23, 42, 0.08);
   background: var(--surface);
   box-shadow: var(--shadow-card);
-  max-height: 620px;
+  max-height: 544px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -7052,12 +7049,12 @@ body.mode-stylus .photo-btn-label {
 .diagram-popover,
 .diagram-popover.diagram-lab {
   position: fixed;
-  top: 64px;
+  top: 62px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 42;
   width: min(820px, calc(100vw - 24px));
-  max-height: calc(100vh - 82px);
+  max-height: min(680px, calc(100vh - 84px));
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -9571,6 +9568,12 @@ body.train-mode .rv-done .muted {
 /* ==========================================================================
    15. Responsive Perfection (1280×800 & 760×800 — Zero Overflow, Zero Clipping!)
    ========================================================================== */
+
+@media (max-width: 1240px) {
+  .command-bar .brand-sub {
+    display: none;
+  }
+}
 
 @media (max-width: 1120px) {
   .crumb-trail {

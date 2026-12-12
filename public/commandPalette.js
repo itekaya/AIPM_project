@@ -62,7 +62,7 @@ export function createCommandPalette({ go, getContext, actions = {} }) {
     if (!courseId) return [];
     if (topicCache.has(courseId)) return topicCache.get(courseId);
     if (topicInFlight.has(courseId)) return topicInFlight.get(courseId);
-    const req = api(`/api/courses/${courseId}/map`)
+    const req = api(`/api/courses/${courseId}/map?optional=1`)
       .then((m) => (Array.isArray(m?.map?.topics) ? m.map.topics : []))
       .catch(() => [])
       .then((topics) => {
