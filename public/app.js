@@ -94,6 +94,8 @@ const state = {
 let reviewMode = null;    // "Check my work", created further down
 let sourceChips = null;   // created further down; Board renders before that
 let explainMode = null;   // created further down
+let pageView = null;      // created further down
+let slidePicker = null;   // created further down
 const SEND_ICON = sendBtn.innerHTML;
 const STOP_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>';
 let toastTimer = 0;
@@ -109,8 +111,9 @@ function showMessage(text, kind = "info") {
 function syncPlaceholder() {
   if (state.examLocked) {
     promptEl.placeholder = S.examTutorOff;
-  } else if (state.mode === "explain" && explainMode?.hasSession()) {
-    return; // explainMode sets its topic-specific placeholder
+  } else if (state.mode === "explain") {
+    if (explainMode?.hasSession()) return; // explainMode sets its topic-specific placeholder
+    promptEl.placeholder = S.explainPickPlaceholder;
   } else {
     promptEl.placeholder = state.inputMode === "laptop" ? S.composerPlaceholderLaptop : S.composerPlaceholder;
   }
@@ -120,6 +123,9 @@ function updateComposer() {
   const hasPhoto = Boolean(state.pendingPhoto);
   const hasRegion = Boolean(board.selection);
   const hasInk = board.pendingInk().length > 0;
+  const hasBoardImages = board.images.length > 0;
+  const hasCheckableInk = hasRegion ? board.strokesInSelection(board.selection).length > 0 : hasInk;
+  const hasCheckableImage = hasPhoto || hasBoardImages;
   photoChip.hidden = !hasPhoto;
   regionChip.hidden = !hasRegion;
   inkChip.hidden = !hasInk;
@@ -132,8 +138,8 @@ function updateComposer() {
     sendBtn.setAttribute("aria-label", busy ? S.stopLabel : S.sendLabel);
   }
   const checkBtn = $("#check-work");
-  checkBtn.hidden = state.mode === "explain" || state.inputMode === "laptop";
-  checkBtn.disabled = state.examLocked || state.waiting || Boolean(reviewMode?.isBusy()) || !(hasRegion ? board.strokesInSelection(board.selection).length : hasInk);
+  checkBtn.hidden = state.mode === "explain" || (state.inputMode === "laptop" && !hasCheckableInk && !hasCheckableImage);
+  checkBtn.disabled = state.examLocked || state.waiting || Boolean(reviewMode?.isBusy()) || !(hasCheckableInk || hasCheckableImage);
   if (photoActionsEl) photoActionsEl.hidden = state.mode === "explain";
   photoBtn.hidden = state.mode === "explain";
   photoBtn.disabled = state.examLocked || state.waiting;
@@ -222,7 +228,8 @@ const telemetryPanel = createTelemetryPanel({
   toggleBtn: $("#metrics-toggle"),
   panelEl: $("#metrics-panel"),
   refreshBtn: $("#metrics-refresh"),
-  getConfig: () => appConfig
+  getConfig: () => appConfig,
+  getCourseId: () => pageView?.getCourseId?.() || null
 });
 if (METRICS_UI) telemetryPanel.setVisible(true);
 
@@ -297,6 +304,7 @@ const diagramPopover = diagramBtn && diagramPopoverEl
   ? createDiagramPopover({
     triggerBtn: diagramBtn,
     popoverEl: diagramPopoverEl,
+    onOpen: () => slidePicker?.close?.(),
     onInsertDiagram({ diagram, assertionsPassed, meta, title, template }) {
       const anchor = nextAnchor(null);
       state.lastItem = board.addVerifiedDiagram(diagram, { title, assertionsPassed, meta, template, anchor });
@@ -338,6 +346,10 @@ const pageVisible = () => !$("#view-page").hidden;
 
 window.addEventListener("keydown", (e) => {
   if (!pageVisible()) return;
+  if (e.key === "Escape" && slidePicker?.isOpen?.()) {
+    slidePicker.close();
+    return;
+  }
   if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "m") {
     e.preventDefault();
     telemetryPanel.toggleEnabled();
@@ -450,7 +462,7 @@ document.fonts?.load(`27px ${FONTS.hand}`).then(() => board.requestRender()).cat
 document.fonts?.ready.then(() => board.requestRender());
 
 // Page loading and autosave. History (the tutor conversation) is stored inside the page document.
-const pageView = createPageView({
+pageView = createPageView({
   board,
   getExtra: () => examPage.getExtra(),
   onMessage: (t) => showMessage(t),
@@ -475,6 +487,7 @@ const pageView = createPageView({
     autosize();
     syncPlaceholder();
     updateComposer();
+    telemetryPanel.refresh();
   }
 });
 
@@ -486,7 +499,12 @@ const slideViewer = createSlideViewer({
     if (await board.insertImage(img)) showMessage(S.slideAdded);
   }
 });
-const slidePicker = createSlidePicker({ panelEl: $("#slide-picker"), getCourseId: () => pageView.getCourseId(), viewer: slideViewer });
+slidePicker = createSlidePicker({
+  panelEl: $("#slide-picker"),
+  getCourseId: () => pageView.getCourseId(),
+  viewer: slideViewer,
+  onOpen: () => diagramPopover?.close()
+});
 sourceChips = createSourceChips({
   board,
   overlayEl: $("#overlay"),
@@ -607,8 +625,33 @@ reviewMode = createReviewMode({
   markDirty: () => pageView.markDirty()
 });
 $("#check-work").addEventListener("click", () => {
-  if (!reviewMode.available()) showMessage(S.checkWorkHint);
-  else reviewMode.run();
+  if (reviewMode.available()) {
+    reviewMode.run();
+    return;
+  }
+  if (state.pendingPhoto) {
+    if (!promptEl.value.trim()) promptEl.value = S.checkWorkPhotoPrompt;
+    send();
+    return;
+  }
+  if (board.images.length > 0) {
+    const lastImg = board.images[board.images.length - 1];
+    if (lastImg?.img?.complete && lastImg.img.naturalWidth) {
+      const c = document.createElement("canvas");
+      const scale = Math.min(1, 1024 / Math.max(lastImg.img.naturalWidth, lastImg.img.naturalHeight));
+      c.width = Math.max(1, Math.round(lastImg.img.naturalWidth * scale));
+      c.height = Math.max(1, Math.round(lastImg.img.naturalHeight * scale));
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(lastImg.img, 0, 0, c.width, c.height);
+      state.pendingPhoto = { dataUrl: c.toDataURL("image/jpeg", 0.88), file: null, name: "Canvas image" };
+    }
+    if (!promptEl.value.trim()) promptEl.value = S.checkWorkPhotoPrompt;
+    send();
+    return;
+  }
+  showMessage(S.checkWorkHint);
 });
 
 async function loadPublicConfig() {

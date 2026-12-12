@@ -3,7 +3,8 @@
 import { api } from "./api.js";
 import { errorHint } from "./errors.js";
 
-const POLL_MS = 4000;
+const ACTIVE_POLL_MS = 4000;
+const IDLE_POLL_MS = 20000;
 
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -33,17 +34,26 @@ export function renderProblems(courseId) {
   async function refresh() {
     clearTimeout(timer);
     if (!root.isConnected) return;
+    let active = false;
     try {
-      const { problems } = await api(`/api/courses/${courseId}/problems`);
+      const res = await api(`/api/courses/${courseId}/problems`);
+      const problems = Array.isArray(res?.problems) ? res.problems : [];
       const stamp = JSON.stringify(problems);
       if (stamp !== seen) {
         seen = stamp;
         draw(problems);
       }
+      if (problems.length > 0 || Number(res?.activeJobs || 0) > 0) {
+        active = true;
+      } else {
+        const jobsRes = await api(`/api/courses/${courseId}/jobs?active=1`).catch(() => ({ jobs: [] }));
+        active = Array.isArray(jobsRes?.jobs) && jobsRes.jobs.length > 0;
+      }
     } catch {
       // The server being unreachable is shown by the views themselves; keep the last banner.
     }
-    timer = setTimeout(refresh, POLL_MS);
+    if (!root.isConnected) return;
+    timer = setTimeout(refresh, active ? ACTIVE_POLL_MS : IDLE_POLL_MS);
   }
 
   function draw(problems) {

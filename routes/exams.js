@@ -21,7 +21,12 @@ export function examsRouter({ storage, runner }) {
 
   r.get("/api/courses/:id/exam-profile", (req, res) => {
     const p = repo.getProfile(db, req.params.id);
-    if (!p) return bad(res, "The exam profile is not built yet.", 404);
+    if (!p) {
+      if (req.query.optional === "1" || req.query.optional === "true") {
+        return res.json({ profile: null, ready: false });
+      }
+      return bad(res, "The exam profile is not built yet.", 404);
+    }
     res.json({ profile: p.profile, basis: p.profile.basis, updatedAt: p.updatedAt });
   });
 

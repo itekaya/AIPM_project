@@ -153,7 +153,7 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
 
   function banner(...children) {
     bannerEl.hidden = false;
-    bannerEl.replaceChildren(...children);
+    bannerEl.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
   }
 
   async function watch() {

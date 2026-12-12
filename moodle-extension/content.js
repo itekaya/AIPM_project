@@ -13,9 +13,40 @@
   const VALID_ITEM_TYPES = new Set(["slides", "exercises", "notes"]);
 
   const EXERCISES_RE =
-    /(?:^|[^a-zA-Z0-9])(?:exercises?|exercices?|série(?:s)?|serie|homework|hw\s*\d*|tp\s*\d*|td\s*\d*|problems?|probl[eè]mes?|exams?|examens?|midterms?|finals?|quiz(?:zes)?|assignments?|assign|devoirs?|worksheets?)(?:[^a-zA-Z0-9]|$)/i;
+    /(?:^|[^a-zA-Z0-9])(?:exercises?|exercices?|série(?:s)?|serie|homework|hw\s*\d*|tp\s*\d*|td\s*\d*|problem\s+(?:set|sheet|\d+)|probl[eè]me\s+\d+|exams?|examens?|midterms?|finals?|quiz(?:zes)?|assignments?|assign|devoirs?|worksheets?|reflection\s+essay)(?:[^a-zA-Z0-9]|$)/i;
   const SLIDES_RE =
-    /(?:^|[^a-zA-Z0-9])(?:slides?|cours|lectures?|pdf|ppts?|pptx|presentations?|pr[eé]sentations?|diapos?)(?:[^a-zA-Z0-9]|$)/i;
+    /(?:^|[^a-zA-Z0-9])(?:slides?|cours|lectures?|pdf|ppts?|pptx|presentations?|pr[eé]sentations?|diapos?|folder|case\s+study)(?:[^a-zA-Z0-9]|$)/i;
+
+  const EXPLICIT_ACADEMIC_UNIT_RE = /\b(?:week|semaine|module|unit|chapter|chapitre)\s*\d+\b/i;
+  const NON_ACADEMIC_SECTION_RE =
+    /^(?:general|g[eé]n[eé]ral|student\s+grades?|grades?|notes?\s+d['’]examen|administration|course\s+info(?:rmation)?|informations?\s+du\s+cours|attendance|pr[eé]sence|welcome|bienvenue|announcements?|annonces?)$/i;
+  const NON_ACADEMIC_CLASS_RE =
+    /\bmodtype_(?:forum|feedback|choice|attendance|questionnaire)\b/i;
+  const NON_ACADEMIC_URL_RE =
+    /(?:\/mod\/(?:forum|feedback|choice|attendance|questionnaire)\b|spreadsheets.*gid=)/i;
+  const NON_ACADEMIC_TITLE_EXACT_RE =
+    /^(?:announcements?|annonces?|learning\s+support\s+resources|peer\s+(?:support|feedback(?:\s+form)?)|feedback\s+form|member\s+contribution\s+form|ai\s+coaches|grading\s+sheet(?:\s*\(.*\))?|zhichen|nastaran|verter)$/i;
+  const NON_ACADEMIC_TITLE_PART_RE =
+    /\b(?:grading\s+sheet|feedback\s+form|member\s+contribution|peer\s+support|peer\s+feedback)\b/i;
+
+  function isNonAcademicSection(title) {
+    const t = collapseWhitespace(title);
+    if (!t) return false;
+    if (EXPLICIT_ACADEMIC_UNIT_RE.test(t)) return false;
+    return NON_ACADEMIC_SECTION_RE.test(t);
+  }
+
+  function isNonAcademicItem(title, url, classes) {
+    const t = collapseWhitespace(title);
+    const u = String(url || "").trim();
+    const c = String(classes || "").trim();
+    if (c && NON_ACADEMIC_CLASS_RE.test(c)) return true;
+    if (u && NON_ACADEMIC_URL_RE.test(u)) return true;
+    if (!t) return false;
+    if (NON_ACADEMIC_TITLE_EXACT_RE.test(t)) return true;
+    if (NON_ACADEMIC_TITLE_PART_RE.test(t)) return true;
+    return false;
+  }
 
   const OWL_ICON_SVG =
     '<svg class="lt-moodle-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">' +
@@ -439,10 +470,14 @@
       url || ""
     ].join(" ");
 
-    if (EXERCISES_RE.test(signal)) {
+    if (/\/mod\/(?:assign|quiz)\b/i.test(url || "") || EXERCISES_RE.test(signal)) {
       return "exercises";
     }
-    if (SLIDES_RE.test(signal) || /\.(?:pdf|pptx?)(?:[?#]|$)/i.test(url || "")) {
+    if (
+      /\/mod\/(?:folder|resource)\b/i.test(url || "") ||
+      SLIDES_RE.test(signal) ||
+      /\.(?:pdf|pptx?)(?:[?#]|$)/i.test(url || "")
+    ) {
       return "slides";
     }
     return "notes";
@@ -456,6 +491,10 @@
       return null;
     }
     const finalTitle = title || "Untitled Resource";
+    const classes = String(itemEl.className || "");
+    if (isNonAcademicItem(finalTitle, url, classes)) {
+      return null;
+    }
     const type = classifyItemType(itemEl, finalTitle, url);
     return {
       title: finalTitle,
@@ -602,6 +641,10 @@
 
     for (const sectionEl of sectionEls) {
       const rawTitle = extractSectionTitle(sectionEl);
+      if (isNonAcademicSection(rawTitle)) {
+        continue;
+      }
+
       const { weekNum: parsedNum, hasExplicitWeekAttr } = parseWeekNumber(
         sectionEl,
         rawTitle
@@ -617,13 +660,16 @@
         }
       }
 
-      // Skip section 0 ONLY if it has zero items and no data-moodle-week.
+      // Skip section 0 ONLY if it has zero items and no data-moodle-week, or if every item was filtered out as non-academic.
       if (parsedNum === 0 && items.length === 0 && !hasExplicitWeekAttr) {
+        continue;
+      }
+      if (itemEls.length > 0 && items.length === 0 && !hasExplicitWeekAttr) {
         continue;
       }
 
       let weekNum;
-      if (parsedNum !== null) {
+      if (parsedNum !== null && parsedNum >= 1 && !weeks.some((w) => w.weekNum === parsedNum)) {
         weekNum = parsedNum;
         if (weekNum >= nextFallbackWeek) {
           nextFallbackWeek = weekNum + 1;
@@ -634,7 +680,7 @@
       }
 
       const title = rawTitle || `Week ${weekNum}`;
-      const topics = extractSectionTopics(sectionEl, items);
+      const topics = extractSectionTopics(sectionEl, items).filter((t) => !isNonAcademicItem(t));
 
       weeks.push({
         weekNum,
@@ -644,11 +690,15 @@
       });
     }
 
-    // Also locate any standalone [data-moodle-item] / .activity outside sections for Ask Prof Hoo buttons.
+    // Also locate any standalone [data-moodle-item] / .activity outside non-academic sections for Ask Prof Hoo buttons.
     const seenEls = new Set(itemPairs.map((pair) => pair.el));
     const allItemEls = dedupeContainers(document.querySelectorAll(ITEM_SELECTOR));
     for (const itemEl of allItemEls) {
       if (seenEls.has(itemEl)) continue;
+      const parentSection = itemEl.closest(SECTION_SELECTOR);
+      if (parentSection && isNonAcademicSection(extractSectionTitle(parentSection))) {
+        continue;
+      }
       const item = scrapeItem(itemEl);
       if (item) {
         itemPairs.push({ el: itemEl, item });

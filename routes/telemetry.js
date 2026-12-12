@@ -27,17 +27,20 @@ export function telemetryRouter({ storage, logger = console }) {
   r.get("/api/telemetry/summary", (req, res) => {
     const since = Number(req.query.since);
     const includeInternal = req.query.includeInternal === "1" || req.query.includeInternal === "true";
+    const courseId = typeof req.query.courseId === "string" ? req.query.courseId : null;
     res.json(telemetrySummary(storage, {
       since: Number.isFinite(since) && since > 0 ? since : 0,
-      includeInternal
+      includeInternal,
+      courseId
     }));
   });
 
-  // Professor / TA Flag Queue + Hotspots + Kill Switch status
+  // Professor / TA Flag Queue + Hotspots + Kill Switch status (optionally scoped by ?courseId=<id>)
   r.get("/api/admin/flags", (req, res) => {
     const includeResolved = req.query.includeResolved !== "0" && req.query.includeResolved !== "false";
     const limit = Number(req.query.limit) || 100;
-    res.json(listAdminFlags(storage, { includeResolved, limit }));
+    const courseId = typeof req.query.courseId === "string" ? req.query.courseId : null;
+    res.json(listAdminFlags(storage, { includeResolved, limit, courseId }));
   });
 
   r.post("/api/admin/flags/:id/resolve", express.json({ limit: "4kb" }), (req, res) => {

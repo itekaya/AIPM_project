@@ -2,7 +2,7 @@
 import { api } from "./api.js";
 import { S } from "./strings.js";
 
-export function createSlidePicker({ panelEl, getCourseId, viewer }) {
+export function createSlidePicker({ panelEl, getCourseId, viewer, onOpen = null }) {
   const select = panelEl.querySelector("select");
   const grid = panelEl.querySelector(".thumbs");
   const note = panelEl.querySelector(".picker-note");
@@ -49,11 +49,21 @@ export function createSlidePicker({ panelEl, getCourseId, viewer }) {
 
   select.addEventListener("change", () => loadPages().catch((e) => (note.textContent = e.message)));
 
+  function close() {
+    panelEl.hidden = true;
+  }
+
   return {
     toggle() {
-      panelEl.hidden = !panelEl.hidden;
-      if (!panelEl.hidden) loadDocuments();
+      const willOpen = panelEl.hidden;
+      panelEl.hidden = !willOpen;
+      if (willOpen) {
+        onOpen?.();
+        loadDocuments();
+      }
     },
+    close,
+    isOpen: () => !panelEl.hidden,
     // The page changed: reload the list the next time the panel opens.
     reset() {
       loadedFor = null;

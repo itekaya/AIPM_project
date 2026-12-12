@@ -30,6 +30,7 @@ export function moodleRouter({ storage, requireCode = (req, res, next) => next()
       course: out.course,
       weeksCount: out.weeksCount,
       itemsCount: out.itemsCount,
+      documentsCount: out.documentsCount,
       studyPlan: out.studyPlan
     });
   });

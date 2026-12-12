@@ -133,11 +133,12 @@ async function start() {
       const next = all.cards.filter((c) => !c.suspended && c.dueAt).sort((a, b) => a.dueAt - b.dueAt)[0];
       if (next) nextLine = S.nextDue(next.dueAt <= Date.now() ? "soon" : `in ${formatInterval(next.dueAt - Date.now())}`);
     } catch { /* optional line */ }
-    body.replaceChildren(
+    body.replaceChildren(...[
       h("h2", {}, state.reviewed ? S.doneToday : S.nothingDue),
       state.reviewed ? h("p", {}, S.doneTodayDetail(state.reviewed)) : null,
       nextLine ? h("p", { class: "card-sub" }, nextLine) : null,
-      h("a", { class: "btn primary", href: `index.html#/c/${courseId}/practice` }, S.backToCourse));
+      h("a", { class: "btn primary", href: `index.html#/c/${courseId}/practice` }, S.backToCourse)
+    ].filter(Boolean));
   };
 
   const advance = (card, wasNew) => {

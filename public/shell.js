@@ -463,6 +463,8 @@ async function renderCourse(root, courseId, go, wantedTab) {
 
   const brandHome = h("a", { class: "brand-home-link", href: "#/", title: S.courses }, createBrandLockup({ compact: true, subtitle: null }));
 
+  const needsSetup = !(progress.turns >= 1 || progress.documents >= 1 || (progress.moodleWeeks ?? 0) >= 1 || progress.hasMap);
+
   root.replaceChildren(
     h("div", { class: "view-inner course-view" },
       h("header", { class: "view-head course-head" },
@@ -472,7 +474,7 @@ async function renderCourse(root, courseId, go, wantedTab) {
         h("a", { class: "btn small", href: "#/" }, "← ", S.courses)),
       tabBar,
       renderProblems(courseId),
-      renderSetup(courseId, { goTab: select, openWhiteboard }),
+      needsSetup ? renderSetup(courseId, { goTab: select, openWhiteboard }) : null,
       TABS.map((t) => panes[t])));
   select(active);
 }

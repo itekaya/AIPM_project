@@ -96,14 +96,16 @@ export function renderCourseMap(courseId, courseTitle = "Course") {
   function draw(map) {
     const sorted = [...map.topics].sort((a, b) => b.weight - a.weight);
     const weak = sorted.filter((t) => mastery.has(t.id) && mastery.get(t.id) < 0.6).sort((a, b) => mastery.get(a.id) - mastery.get(b.id));
-    content.replaceChildren(
+    const glossary = Array.isArray(map.glossary) ? map.glossary : [];
+    const formulas = Array.isArray(map.formulas) ? map.formulas : [];
+    content.replaceChildren(...[
       weak.length ? h("p", { class: "weak-line" }, h("strong", {}, S.weakTopics, ": "), weak.map((t) => t.name).join(", ")) : null,
       renderMindMap({ courseId, courseTitle, map, stats, mastery, titles, counts, showLecture: (docId) => showLecture(courseId, docId) }),
-      map.glossary.length ? h("details", {}, h("summary", {}, S.glossary(map.glossary.length)),
-        h("dl", {}, map.glossary.flatMap((g) => [h("dt", {}, g.term), h("dd", {}, g.definition)]))) : null,
-      map.formulas.length ? h("details", {}, h("summary", {}, S.formulas(map.formulas.length)),
-        h("ul", { class: "formulas" }, map.formulas.map((f) => h("li", {}, h("strong", {}, f.name), ": ", h("code", {}, f.latex))))) : null
-    );
+      glossary.length ? h("details", {}, h("summary", {}, S.glossary(glossary.length)),
+        h("dl", {}, glossary.flatMap((g) => [h("dt", {}, g.term), h("dd", {}, g.definition)]))) : null,
+      formulas.length ? h("details", {}, h("summary", {}, S.formulas(formulas.length)),
+        h("ul", { class: "formulas" }, formulas.map((f) => h("li", {}, h("strong", {}, f.name), ": ", h("code", {}, f.latex))))) : null
+    ].filter(Boolean));
   }
 
   root.append(h("div", { class: "panel-head" }, h("h2", {}, S.courseMap), rebuild), status, errorEl, content);

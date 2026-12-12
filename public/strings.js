@@ -81,6 +81,7 @@ export const S = {
   explainPlaceholder: (topic) => `Explain ${topic} in your own words…`,
   explainFinish: "Finish",
   explainNewTopic: "New topic",
+  explainPickPlaceholder: "Pick or type a topic above to start explaining…",
   explainNoRegion: "Circled regions are not used in Explain mode.",
   openSlide: "Open the slide",
   insertSlide: "Insert on page",
@@ -206,7 +207,8 @@ export const S = {
 
   // check my work (Phase 7)
   checkWork: "Check my work",
-  checkWorkHint: "Circle your solution, then press Check my work.",
+  checkWorkHint: "Circle your solution, attach a photo, or write a step, then press Check my work.",
+  checkWorkPhotoPrompt: "Please check my work step by step — confirm what is right and give a gentle hint on the first error without giving away the final answer.",
   checkWorkDone: (n, e) => `${n} step${n === 1 ? "" : "s"} checked: ${e} to look at again.`,
   checkWorkAllGood: "Every step I could check looks right.",
   checkWorkTooMany: (n) => `That is too many lines to check at once (the limit is ${n}). Circle a smaller part.`,

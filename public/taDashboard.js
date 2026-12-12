@@ -152,7 +152,7 @@ export function renderTaDashboard(courseId) {
   const root = h("section", { class: "ta-dashboard" });
   let loadToken = 0;
   let filterMode = "open"; // "open" | "all"
-  let courseOnly = false;
+  let scopeMode = courseId ? "course" : "all"; // "course" | "all"
   let lastData = null;
 
   function renderErrorState(err) {
@@ -177,9 +177,12 @@ export function renderTaDashboard(courseId) {
       reason: String(data?.killSwitch?.reason || ""),
       updatedAt: data?.killSwitch?.updatedAt || 0
     };
-    const flags = Array.isArray(data?.flags)
+    const rawFlags = Array.isArray(data?.flags)
       ? data.flags.map((f, idx) => ({ ...f, id: String(f?.id ?? `flag-${idx}`), resolved: Boolean(f?.resolved) }))
       : [];
+    const flags = scopeMode === "course" && courseId
+      ? rawFlags.filter((f) => !f.courseId || f.courseId === courseId)
+      : rawFlags;
     const hotspots = Array.isArray(data?.hotspots) ? data.hotspots : [];
     const summary = {
       turns: Number(data?.summary?.turns || 0),
@@ -189,10 +192,41 @@ export function renderTaDashboard(courseId) {
       avgCostChf: Number(data?.summary?.avgCostChf || 0)
     };
 
-    const hasCourseMatches = Boolean(courseId && flags.some((f) => f.courseId === courseId));
-    if (!hasCourseMatches) courseOnly = false;
-
     // --- 1. Governance Header ---
+    const scopeSwitch = courseId
+      ? h(
+          "div",
+          { class: "ta-scope-switch", role: "group", "aria-label": "Telemetry scope" },
+          h(
+            "button",
+            {
+              type: "button",
+              class: scopeMode === "course" ? "ta-scope-btn active" : "ta-scope-btn",
+              "aria-pressed": String(scopeMode === "course"),
+              onclick: () => {
+                if (scopeMode === "course") return;
+                scopeMode = "course";
+                load({ silent: true });
+              }
+            },
+            "This course"
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              class: scopeMode === "all" ? "ta-scope-btn active" : "ta-scope-btn",
+              "aria-pressed": String(scopeMode === "all"),
+              onclick: () => {
+                if (scopeMode === "all") return;
+                scopeMode = "all";
+                load({ silent: true });
+              }
+            },
+            "All courses"
+          )
+        )
+      : null;
     let refreshing = false;
     const refreshBtn = h(
       "button",
@@ -231,6 +265,7 @@ export function renderTaDashboard(courseId) {
       h(
         "div",
         { class: "ta-header-right" },
+        scopeSwitch,
         h(
           "span",
           { class: "ta-privacy-pill" },
@@ -252,7 +287,7 @@ export function renderTaDashboard(courseId) {
       type: "text",
       class: "text-input ta-ks-reason",
       maxlength: "160",
-      placeholder: "Optional reason (e.g. Midterm exam window)",
+      placeholder: "Reason (e.g. Exam period)",
       "aria-label": "Reason for toggling AI kill switch",
       value: ks.reason
     });
@@ -410,25 +445,8 @@ export function renderTaDashboard(courseId) {
         renderFlagsList();
       }
     });
-    const courseToggleBtn = hasCourseMatches
-      ? h(
-          "button",
-          {
-            type: "button",
-            class: "ta-filter-pill course-toggle",
-            onclick: () => {
-              courseOnly = !courseOnly;
-              renderFlagsList();
-            }
-          },
-          "This course"
-        )
-      : null;
-
     function scopedFlags() {
-      return courseOnly && courseId
-        ? flags.filter((f) => f.courseId === courseId)
-        : flags;
+      return flags;
     }
 
     function updateFilterPills() {
@@ -441,13 +459,6 @@ export function renderTaDashboard(courseId) {
       allFilterBtn.textContent = `All (${scoped.length})`;
       allFilterBtn.classList.toggle("active", filterMode === "all");
       allFilterBtn.setAttribute("aria-pressed", String(filterMode === "all"));
-
-      if (courseToggleBtn) {
-        const courseTotal = flags.filter((f) => f.courseId === courseId).length;
-        courseToggleBtn.textContent = `This course (${courseTotal})`;
-        courseToggleBtn.classList.toggle("active", courseOnly);
-        courseToggleBtn.setAttribute("aria-pressed", String(courseOnly));
-      }
     }
 
     function buildFlagItem(flag) {
@@ -601,7 +612,7 @@ export function renderTaDashboard(courseId) {
         "div",
         { class: "ta-panel-head" },
         h("h3", { class: "ta-panel-title" }, "Flagged Hints Queue"),
-        h("div", { class: "ta-filter-bar", role: "group", "aria-label": "Filter flags" }, openFilterBtn, allFilterBtn, courseToggleBtn)
+        h("div", { class: "ta-filter-bar", role: "group", "aria-label": "Filter flags" }, openFilterBtn, allFilterBtn)
       ),
       flagErrorEl,
       flagListWrap
@@ -688,7 +699,10 @@ export function renderTaDashboard(courseId) {
     const token = ++loadToken;
     if (!silent || !lastData) root.replaceChildren(buildSkeleton());
     try {
-      const data = await api("/api/admin/flags");
+      const qs = scopeMode === "course" && courseId
+        ? `?courseId=${encodeURIComponent(courseId)}`
+        : "";
+      const data = await api(`/api/admin/flags${qs}`);
       if (token !== loadToken) return;
       lastData = data;
       renderView(data);

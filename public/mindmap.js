@@ -236,13 +236,19 @@ export function renderMindMap(opts) {
     const g = s("g", { class: `mm-node${n.root ? " root" : ""}`, "data-id": n.id, tabindex: 0, role: "button" });
     if (n.root) {
       g.append(s("circle", { r: n.r, class: "mm-root-circle" }));
-      wrap(courseTitle, 14).forEach((line, i, all) => g.append(s("text", { class: "mm-root-text", y: (i - (all.length - 1) / 2) * 13 + 4, "text-anchor": "middle" }, line)));
+      wrap(courseTitle, 14).forEach((line, i, all) => g.append(s("text", {
+        class: "mm-root-text",
+        fill: "#FFFFFF",
+        stroke: "none",
+        y: (i - (all.length - 1) / 2) * 13 + 4,
+        "text-anchor": "middle"
+      }, line)));
       g.append(s("title", {}, `${courseTitle}: ${topics.length} topics. Click for how to read this map.`));
     } else {
       const t = n.topic;
       const level = masteryLevel(mastery.get(t.id));
       g.append(s("circle", { r: n.r, class: "mm-bubble", fill: COLORS[level], "fill-opacity": 0.2, stroke: COLORS[level] }));
-      if (n.r >= 22) g.append(s("text", { class: "mm-pct", "text-anchor": "middle", y: 4 }, pct(t.weight || 0)));
+      if (n.r >= 22) g.append(s("text", { class: "mm-pct", stroke: "none", "text-anchor": "middle", y: 4 }, pct(t.weight || 0)));
       wrap(t.name).forEach((line, i) => g.append(s("text", { class: "mm-label", "text-anchor": "middle", y: n.r + 14 + i * 13 }, line)));
       const m = mastery.get(t.id);
       g.append(s("title", {}, `${t.name}: ${pct(t.weight || 0)} of the course weight, ${m === undefined ? "not practised yet" : `mastery ${pct(m)}`}. Click for details.`));
@@ -289,14 +295,19 @@ export function renderMindMap(opts) {
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const n of nodes) {
-      minX = Math.min(minX, n.x - n.r - 30);
-      maxX = Math.max(maxX, n.x + n.r + 30);
-      minY = Math.min(minY, n.y - n.r - 30);
-      maxY = Math.max(maxY, n.y + n.r + 56);
+      minX = Math.min(minX, n.x - n.r - 36);
+      maxX = Math.max(maxX, n.x + n.r + 36);
+      minY = Math.min(minY, n.y - n.r - 32);
+      maxY = Math.max(maxY, n.y + n.r + 60);
     }
-    k = Math.min(w / (maxX - minX), hgt / (maxY - minY), 1.3);
-    tx = w / 2 - ((minX + maxX) / 2) * k;
-    ty = hgt / 2 - ((minY + maxY) / 2) * k;
+    const padTop = 58;
+    const padBottom = 26;
+    const padSide = 26;
+    const availW = Math.max(120, w - padSide * 2);
+    const availH = Math.max(120, hgt - padTop - padBottom);
+    k = Math.min(availW / (maxX - minX), availH / (maxY - minY), 1.25);
+    tx = padSide + availW / 2 - ((minX + maxX) / 2) * k;
+    ty = padTop + availH / 2 - ((minY + maxY) / 2) * k;
     applyView();
   }
   const zoomAt = (px, py, factor) => {
@@ -363,7 +374,10 @@ export function renderMindMap(opts) {
     h("button", { type: "button", class: "btn small", "aria-label": "Zoom out", onclick: () => zoomAt(stage.clientWidth / 2, stage.clientHeight / 2, 1 / 1.25) }, "−"),
     h("button", { type: "button", class: "btn small", onclick: fit }, "Fit"),
     h("button", { type: "button", class: "btn small", title: "Put the bubbles back where the map placed them", onclick: () => { layout(); placeNodes(); fit(); } }, "Re-arrange"));
-  stage.append(controls, h("p", { class: "mm-hint" }, "Scroll to zoom, drag to move, click a bubble for details"));
+  stage.append(controls);
+  const stageWrap = h("div", { class: "mm-stage-wrap" },
+    stage,
+    h("div", { class: "mm-footer" }, "Scroll to zoom, drag to move, click a bubble for details"));
 
   // ---- side panel
   const side = h("aside", { class: "mm-side" });
@@ -469,7 +483,7 @@ export function renderMindMap(opts) {
     else overview();
   }
 
-  const root = h("div", { class: "mm" }, stage, side);
+  const root = h("div", { class: "mm" }, stageWrap, side);
   // Fit once the map is on screen and has a size.
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
     if (stage.clientWidth > 0 && !root._fitted) {

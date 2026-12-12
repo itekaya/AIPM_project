@@ -250,3 +250,75 @@ test("Professor/TA Flag Queue, flag resolution, French meta, and < 1s Kill Switc
     t.close();
   }
 });
+
+test("Course-scoped telemetry/admin flags (?courseId=...) isolate unrelated courses, trim word boundaries, and exam-profile?optional=1 returns 200", async () => {
+  const longReply = "Start by identifying the two competing forces acting along the ramp and notice how gravitational acceleration splits into tangential and normal components. Remember to verify the direction of static friction relative to impending motion before writing Newton's second law along both orthogonal coordinate axes carefully.";
+  const t = await startApp({
+    fetchImpl: mockFetch(() => chatResponse({
+      student_ink_reading: "",
+      hint_level: 1,
+      turn_stage: "hint_1",
+      reply: { text: longReply, diagram: null, sources: [] }
+    }))
+  });
+
+  try {
+    const cA = createCourse(t.storage.db, { title: "Physics I" });
+    const cB = createCourse(t.storage.db, { title: "AI product management" });
+    updateMastery(t.storage.db, cA.course.id, "t1", "Inclined Planes", 0.25);
+    updateMastery(t.storage.db, cB.course.id, "t1", "AI Product Discovery", 0.42);
+
+    // One flagged turn in Course A, one unflagged turn in Course B
+    const rA = await (await fetch(`${t.base}/api/tutor`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pageId: cA.page.id, text: "How do I find normal force on a 30 degree ramp?" })
+    })).json();
+    await fetch(`${t.base}/api/telemetry/flag`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ callId: rA.callId, reason: "confusing" })
+    });
+
+    await fetch(`${t.base}/api/tutor`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pageId: cB.page.id, text: "What is a discovery decision gate?" })
+    });
+
+    // Course B admin flags & telemetry summary MUST NOT include Course A's flags, turns, or hotspots!
+    const flagsB = await (await fetch(`${t.base}/api/admin/flags?courseId=${cB.course.id}`)).json();
+    assert.equal(flagsB.courseId, cB.course.id);
+    assert.equal(flagsB.flags.length, 0);
+    assert.equal(flagsB.summary.turns, 1);
+    assert.equal(flagsB.summary.flaggedCount, 0);
+    assert.ok(flagsB.hotspots.every((h) => h.topic !== "Inclined Planes"));
+    assert.ok(flagsB.hotspots.some((h) => h.topic === "AI Product Discovery"));
+
+    // Course A admin flags & telemetry summary include Course A only and word-boundary-trimmed replyPreview
+    const flagsA = await (await fetch(`${t.base}/api/admin/flags?courseId=${cA.course.id}`)).json();
+    assert.equal(flagsA.flags.length, 1);
+    assert.equal(flagsA.summary.turns, 1);
+    assert.equal(flagsA.summary.flaggedCount, 1);
+    assert.ok(flagsA.flags[0].replyPreview.endsWith("…"));
+    assert.ok(!flagsA.flags[0].replyPreview.endsWith("coord…"), "preview must trim cleanly at a word boundary");
+
+    const sumB = await (await fetch(`${t.base}/api/telemetry/summary?courseId=${cB.course.id}`)).json();
+    assert.equal(sumB.turns, 1);
+    assert.equal(sumB.flaggedCount, 0);
+
+    const sumAll = await (await fetch(`${t.base}/api/telemetry/summary?courseId=all`)).json();
+    assert.equal(sumAll.turns, 2);
+    assert.equal(sumAll.flaggedCount, 1);
+
+    // GET /api/courses/:id/exam-profile keeps 404 default, returns 200 { profile: null, ready: false } with ?optional=1
+    const epDefault = await fetch(`${t.base}/api/courses/${cB.course.id}/exam-profile`);
+    assert.equal(epDefault.status, 404);
+
+    const epOptional = await fetch(`${t.base}/api/courses/${cB.course.id}/exam-profile?optional=1`);
+    assert.equal(epOptional.status, 200);
+    assert.deepEqual(await epOptional.json(), { profile: null, ready: false });
+  } finally {
+    t.close();
+  }
+});

@@ -43,8 +43,11 @@ const isDismissed = (courseId) => {
   }
 };
 
+const ACTIVE_POLL_MS = 4000;
+const IDLE_POLL_MS = 20000;
+
 // "Set up your course": three steps (material -> course map -> whiteboard), shown above the course tabs until the
-// student has asked the tutor once or hides it. Ticks from /api/courses/:id/progress.
+// course already has Moodle weeks, uploaded documents, a course map, or a tutor turn — or the student hides it.
 export function renderSetup(courseId, { goTab, openWhiteboard }) {
   const root = h("section", { class: "setup", hidden: true });
   if (isDismissed(courseId)) return root;
@@ -59,10 +62,22 @@ export function renderSetup(courseId, { goTab, openWhiteboard }) {
     } catch {
       return;
     }
-    if (p.turns >= 1) {
+    if (p.turns >= 1 || p.documents >= 1 || (p.moodleWeeks ?? 0) >= 1 || p.hasMap) {
       root.hidden = true;
       return;
     }
+    // Also hide if Moodle weeks / study plan already exist even when backend progress omits moodleWeeks.
+    try {
+      const sp = await api(`/api/courses/${courseId}/study-plan`);
+      if (Array.isArray(sp?.weeks) && sp.weeks.length > 0) {
+        root.hidden = true;
+        return;
+      }
+    } catch {
+      // No study plan yet; show onboarding guide.
+    }
+    if (!root.isConnected) return;
+
     const T = S.setup;
     const steps = [
       { done: p.documents >= 1, title: T.materialTitle, text: T.materialText, cta: T.materialCta, run: () => goTab("materials") },
@@ -90,7 +105,14 @@ export function renderSetup(courseId, { goTab, openWhiteboard }) {
           h("p", {}, x.text),
           x.cta && (i === current || x.done) ? h("button", { type: "button", class: `btn small${i === current ? " primary" : ""}`, onclick: x.run }, x.cta) : null,
           i === 0 && current === 0 ? h("button", { type: "button", class: "btn small link", onclick: openWhiteboard }, T.skip) : null)))));
-    timer = setTimeout(refresh, 4000);
+
+    let hasActiveJobs = Number(p.activeJobs || 0) > 0;
+    if (!hasActiveJobs) {
+      const jobsRes = await api(`/api/courses/${courseId}/jobs?active=1`).catch(() => ({ jobs: [] }));
+      hasActiveJobs = Array.isArray(jobsRes?.jobs) && jobsRes.jobs.length > 0;
+    }
+    if (!root.isConnected || root.hidden) return;
+    timer = setTimeout(refresh, hasActiveJobs ? ACTIVE_POLL_MS : IDLE_POLL_MS);
   }
   setTimeout(refresh, 0);   // after the caller has attached the section
   return root;

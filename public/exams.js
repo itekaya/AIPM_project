@@ -44,7 +44,8 @@ export function renderExamsPanel(courseId) {
     clearTimeout(timer);
     if (!root.isConnected) return;
     try {
-      const p = await api(`/api/courses/${courseId}/exam-profile`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+      const rawProfile = await api(`/api/courses/${courseId}/exam-profile?optional=1`).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+      const p = rawProfile?.profile ? rawProfile : null;
       profileLine.textContent = p ? S.profileLine(p.basis, p.profile) : S.noProfile;
       if (!topics.length) {
         topics = (await api(`/api/courses/${courseId}/map`).catch(() => ({ map: { topics: [] } }))).map.topics;

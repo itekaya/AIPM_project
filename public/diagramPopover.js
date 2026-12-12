@@ -146,7 +146,7 @@ function ensureBaseStyles() {
   left: 50%;
   transform: translateX(-50%);
   z-index: 42;
-  width: min(392px, calc(100vw - 24px));
+  width: min(432px, calc(100vw - 24px));
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -208,23 +208,22 @@ function ensureBaseStyles() {
   color: #262626;
 }
 :where(.diagram-tabs) {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
   padding: 3px;
   border-radius: 11px;
   background: rgba(38, 38, 38, 0.055);
 }
 :where(.diagram-tab) {
-  padding: 6px 4px;
+  flex: 1 0 auto;
+  padding: 6px 8px;
   border-radius: 8px;
   font-size: 11.5px;
   font-weight: 500;
   color: #52525b;
   text-align: center;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   transition: background 120ms ease, color 120ms ease;
 }
 :where(.diagram-tab:hover) {
@@ -319,7 +318,7 @@ function el(tag, className, text) {
   return node;
 }
 
-export function createDiagramPopover({ triggerBtn, popoverEl, onInsertDiagram, onError } = {}) {
+export function createDiagramPopover({ triggerBtn, popoverEl, onInsertDiagram, onError, onOpen = null } = {}) {
   ensureBaseStyles();
 
   // Keep user-edited values per preset across tab switches.
@@ -536,6 +535,7 @@ export function createDiagramPopover({ triggerBtn, popoverEl, onInsertDiagram, o
 
   function open() {
     if (!popoverEl) return;
+    onOpen?.();
     clearError();
     popoverEl.hidden = false;
     triggerBtn?.setAttribute("aria-expanded", "true");

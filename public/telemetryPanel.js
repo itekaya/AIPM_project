@@ -23,7 +23,7 @@ function el(tag, cls, text) {
   return node;
 }
 
-export function createTelemetryPanel({ toggleBtn, panelEl, refreshBtn, getConfig = () => ({}) }) {
+export function createTelemetryPanel({ toggleBtn, panelEl, refreshBtn, getConfig = () => ({}), getCourseId = () => null }) {
   const pillLabel = toggleBtn.querySelector("[data-metrics-pill]");
   const modelEl = panelEl.querySelector("[data-metrics-model]");
   const bodyEl = panelEl.querySelector("[data-metrics-body]");
@@ -47,7 +47,9 @@ export function createTelemetryPanel({ toggleBtn, panelEl, refreshBtn, getConfig
 
   function render(data, error = null) {
     const cfg = getConfig() || {};
+    const cid = getCourseId?.() || null;
     const parts = [];
+    if (cid) parts.push("Current course");
     if (cfg.modelLabel) parts.push(cfg.modelLabel);
     if (cfg.enableFreehandDiagram === false) parts.push("Freehand diagrams: OFF");
     modelEl.textContent = parts.length ? parts.join(" · ") : S.ui.metricsSub;
@@ -113,7 +115,9 @@ export function createTelemetryPanel({ toggleBtn, panelEl, refreshBtn, getConfig
   async function refresh() {
     if (!enabled) return;
     try {
-      lastData = await api("/api/telemetry/summary");
+      const cid = getCourseId?.();
+      const qs = cid ? `?courseId=${encodeURIComponent(cid)}` : "";
+      lastData = await api(`/api/telemetry/summary${qs}`);
       render(lastData);
     } catch (e) {
       render(lastData, e?.message || "Could not load telemetry.");
