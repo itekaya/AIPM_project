@@ -8334,6 +8334,10 @@ body.desk-on .exam-banner {
 .tutor-mark-overlay-hl svg,
 .tutor-mark-overlay-ink svg {
   display: block;
+  width: 100%;
+  height: 100%;
+  stroke: none;
+  stroke-width: 0;
   overflow: visible;
 }
 

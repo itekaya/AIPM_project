@@ -3125,6 +3125,8 @@ function buildAnnotationSvgLayers(item) {
           x: op.x,
           y: op.middle ? op.y : op.y + (op.size || 13) * 0.85,
           fill: op.color || R.COLORS.tutor,
+          stroke: "none",
+          "stroke-width": 0,
           "font-size": op.size || 13,
           "font-weight": op.weight || 600,
           "font-family": op.font === "ui" ? R.FONTS.ui : R.FONTS.hand,
