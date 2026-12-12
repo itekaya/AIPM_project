@@ -1,6 +1,15 @@
-// Telemetry routes: POST /api/telemetry/flag and GET /api/telemetry/summary.
+// Telemetry & Professor/TA Governance routes:
+// POST /api/telemetry/flag, GET /api/telemetry/summary,
+// GET /api/admin/flags, POST /api/admin/flags/:id/resolve, POST /api/admin/killswitch.
 import express from "express";
-import { flagTelemetry, telemetrySummary } from "../lib/telemetry.js";
+import {
+  flagTelemetry,
+  telemetrySummary,
+  listAdminFlags,
+  resolveAdminFlag,
+  setKillSwitch,
+  getKillSwitch
+} from "../lib/telemetry.js";
 
 export function telemetryRouter({ storage, logger = console }) {
   const r = express.Router();
@@ -22,6 +31,35 @@ export function telemetryRouter({ storage, logger = console }) {
       since: Number.isFinite(since) && since > 0 ? since : 0,
       includeInternal
     }));
+  });
+
+  // Professor / TA Flag Queue + Hotspots + Kill Switch status
+  r.get("/api/admin/flags", (req, res) => {
+    const includeResolved = req.query.includeResolved !== "0" && req.query.includeResolved !== "false";
+    const limit = Number(req.query.limit) || 100;
+    res.json(listAdminFlags(storage, { includeResolved, limit }));
+  });
+
+  r.post("/api/admin/flags/:id/resolve", express.json({ limit: "4kb" }), (req, res) => {
+    const resolved = req.body?.resolved !== undefined ? Boolean(req.body.resolved) : true;
+    const out = resolveAdminFlag(storage, req.params.id, { resolved }, logger);
+    if (out.notFound) return res.status(404).json({ error: "Flagged response not found." });
+    res.json(out);
+  });
+
+  r.get("/api/admin/killswitch", (req, res) => {
+    res.json(getKillSwitch(storage));
+  });
+
+  r.post("/api/admin/killswitch", express.json({ limit: "8kb" }), (req, res) => {
+    if (typeof req.body?.enabled !== "boolean") {
+      return res.status(400).json({ error: 'Field "enabled" must be a boolean.' });
+    }
+    const state = setKillSwitch(storage, {
+      enabled: req.body.enabled,
+      reason: req.body.reason || ""
+    }, logger);
+    res.json(state);
   });
 
   return r;

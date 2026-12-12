@@ -94,6 +94,9 @@ export function explainFailure(kind, status, detail, cooldownMs = 0) {
     else why = "too many requests in a short time, or this key's free quota is used up";
     return `hit a rate limit (HTTP ${status}: ${why}${said}), resting ${formatDuration(cooldownMs)}`;
   }
+  if (kind === "billing") {
+    return `has no remaining credit for this model (HTTP ${status}: the account has no credit left or needs payment details${said}), marking this (key, model) unavailable and failing over`;
+  }
   if (kind === "auth") {
     const why = {
       401: "the provider does not accept this key: it is wrong, mistyped or revoked",
@@ -205,7 +208,8 @@ export class KeyPool {
         label: `${this.providers[k.provider].label} key ${k.number}`,
         secret: k.secret,
         state: "ready",          // "ready" or "invalid" (auth failure, until restart)
-        slots: new Map(),        // model -> { availableAt, reason, detail } while rate limited
+        slots: new Map(),        // model -> { availableAt, reason, detail, permanent? } while rate limited or credit-depleted
+        invalidModels: new Set(),// models marked unavailable on this key (e.g. HTTP 402 depleted credits)
         detail: null,
         reason: null,
         usage: emptyUsage()
@@ -230,7 +234,7 @@ export class KeyPool {
   // The cooldown slot of (key, model) if it is still cooling down; expired slots are deleted.
   slot(key, model) {
     const s = key.slots.get(model);
-    if (s && this.now() >= s.availableAt) {
+    if (s && !s.permanent && this.now() >= s.availableAt) {
       key.slots.delete(model);
       return null;
     }
@@ -238,7 +242,10 @@ export class KeyPool {
   }
 
   isUsable(key, model) {
-    return Boolean(this.providers[key.provider]?.configured) && key.state !== "invalid" && !this.slot(key, model);
+    return Boolean(this.providers[key.provider]?.configured)
+      && key.state !== "invalid"
+      && !key.invalidModels.has(model)
+      && !this.slot(key, model);
   }
 
   usableKeyCount() {
@@ -264,9 +271,10 @@ export class KeyPool {
     let earliest = null;
     for (const c of this.roles[role] || []) {
       for (const k of this.keysOf(c.provider)) {
-        if (k.state === "invalid") continue;
+        if (k.state === "invalid" || k.invalidModels.has(c.model)) continue;
         const s = this.slot(k, c.model);
         if (!s) return t;
+        if (s.permanent) continue;
         if (earliest === null || s.availableAt < earliest) earliest = s.availableAt;
       }
     }
@@ -370,6 +378,10 @@ export class KeyPool {
       previous = { key, model: cand.model, reason: outcome.reason };
       if (outcome.kind === "rate") {
         key.slots.set(cand.model, { availableAt: this.now() + outcome.cooldownMs, reason: outcome.reason, detail: outcome.detail });
+      } else if (outcome.kind === "billing") {
+        // HTTP 402 (depleted prepayment credits): mark this (key, model) unavailable and immediately fail over.
+        key.invalidModels.add(cand.model);
+        key.slots.set(cand.model, { availableAt: Infinity, permanent: true, reason: outcome.reason, detail: outcome.detail });
       } else if (outcome.kind === "auth") {
         key.state = "invalid";
         key.detail = outcome.detail;
@@ -432,7 +444,7 @@ export class KeyPool {
     for (const c of candidates) for (const k of this.keysOf(c.provider)) pairs.push({ k, c });
     const waiting = pairs
       .map(({ k, c }) => ({ k, c, s: this.slot(k, c.model) }))
-      .filter((x) => x.k.state !== "invalid" && x.s)
+      .filter((x) => x.k.state !== "invalid" && !x.k.invalidModels.has(x.c.model) && x.s && !x.s.permanent)
       .sort((a, b) => a.s.availableAt - b.s.availableAt);
     const failedNow = pairs.filter(({ k, c }) => skip.has(`${k.label}|${c.model}`));
     let message;
@@ -511,7 +523,8 @@ export class KeyPool {
       else cooldownMs = (p.defaultRateLimitCooldownSeconds ?? 60) * 1000;
       return { kind: "rate", status, cooldownMs, detail, reason: explainFailure("rate", status, detail, cooldownMs) };
     }
-    if (status === 401 || status === 402 || status === 403) return { kind: "auth", status, detail, reason: explainFailure("auth", status, detail) };
+    if (status === 402) return { kind: "billing", status, detail, reason: explainFailure("billing", status, detail) };
+    if (status === 401 || status === 403) return { kind: "auth", status, detail, reason: explainFailure("auth", status, detail) };
     if (status >= 500) return { kind: "transient", status, detail: `HTTP ${status}`, reason: explainFailure("transient", status, `HTTP ${status}: ${detail}`) };
     return { kind: "request", status, detail, reason: explainFailure("request", status, detail) };
   }
@@ -574,14 +587,20 @@ export class KeyPool {
         const configured = this.providers[k.provider]?.configured;
         const model = configured ? this.config.providers[k.provider].model : null;
         const own = model ? this.slot(k, model) : null;
+        const ownBillingInvalid = Boolean(model && k.invalidModels.has(model));
         let state = k.state;
         if (!configured) state = "not configured";
         else if (k === active) state = "active";
+        else if (ownBillingInvalid) state = "invalid";
         else if (k.state === "ready" && own) state = "exhausted";
         const limited = [...k.slots.keys()]
           .map((m) => ({ model: m, s: this.slot(k, m) }))
           .filter((x) => x.s)
-          .map(({ model: m, s }) => ({ model: m, remainingSeconds: Math.max(0, Math.ceil((s.availableAt - t) / 1000)), reason: s.reason }));
+          .map(({ model: m, s }) => ({
+            model: m,
+            remainingSeconds: s.permanent ? null : Math.max(0, Math.ceil((s.availableAt - t) / 1000)),
+            reason: s.reason
+          }));
         return {
           label: k.label,
           provider: k.provider,
@@ -589,8 +608,8 @@ export class KeyPool {
           number: k.number,
           model,
           state,
-          availableAt: own ? own.availableAt : null,
-          remainingSeconds: own ? Math.max(0, Math.ceil((own.availableAt - t) / 1000)) : null,
+          availableAt: own && !own.permanent ? own.availableAt : null,
+          remainingSeconds: own && !own.permanent ? Math.max(0, Math.ceil((own.availableAt - t) / 1000)) : null,
           limited,
           usage: { ...k.usage }
         };

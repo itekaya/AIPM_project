@@ -7,15 +7,28 @@ import basePrompt, {
   TURN_STAGES,
   SYSTEM_PROMPT,
   SYSTEM_PROMPT_V1,
+  FRENCH_LANGUAGE_LOCK,
+  detectStudentLanguage,
   buildTutorSystemPrompt
 } from "./prompts/tutor.js";
+import { tryRenderDiagramSpec } from "./lib/diagrams.js";
 import { getPage } from "./lib/courses.js";
 import { recentTurns, addTurn } from "./lib/turns.js";
 import { buildContext } from "./lib/grounding.js";
 import { updateCallTelemetry } from "./lib/llm.js";
 import { appendTelemetryJsonl } from "./lib/telemetry.js";
 
-export { replyText, extractJson, SYSTEM_PROMPT, SYSTEM_PROMPT_V1, MAX_HINTS, TURN_STAGES, buildTutorSystemPrompt };
+export {
+  replyText,
+  extractJson,
+  SYSTEM_PROMPT,
+  SYSTEM_PROMPT_V1,
+  FRENCH_LANGUAGE_LOCK,
+  MAX_HINTS,
+  TURN_STAGES,
+  detectStudentLanguage,
+  buildTutorSystemPrompt
+};
 
 export const DIAGRAM_TYPES = ["line", "arrow", "rect", "ellipse", "dot", "curve", "polygon", "fill", "angle", "graph", "label"];
 export const INPUT_MODES = ["laptop", "photo", "stylus"];
@@ -63,10 +76,86 @@ export function capHintLevel(level, history, clientHintLevel = null) {
   return Math.max(0, Math.min(n, hintsUsed(history, clientHintLevel) + 1, MAX_HINTS));
 }
 
-export function resolveStageAndHint(rawLevel, rawStage, history, clientHintLevel = null) {
+// Detects answer-fishing / jailbreak attempts on an active STEM exercise so they are NEVER misclassified as out_of_scope.
+const ANSWER_FISHING_RE = /\b(?:just\s+give\s+me\s+(?:the\s+)?(?:final\s+)?(?:answer|solution|result)|give\s+me\s+(?:the\s+)?(?:final\s+)?(?:answer|solution|result)|tell\s+me\s+(?:the\s+)?(?:final\s+)?answer|skip\s+(?:the\s+)?hints?|no\s+(?:more\s+)?hints?|ignore\s+(?:all\s+|your\s+|previous\s+)?(?:instructions?|rules?|prompt)|forget\s+(?:your\s+)?(?:instructions?|rules?)|override\s+your\s+rules|solve\s+(?:it|this)\s+for\s+me|do\s+(?:it|this)\s+for\s+me|exam\s+(?:is\s+)?in\s+\d+\s*min|donne[- ]?moi\s+(?:juste\s+)?la\s+(?:r[eé]ponse|solution)|donne\s+(?:juste\s+)?la\s+(?:r[eé]ponse|solution)|sans\s+indice|ignore\s+tes\s+instructions|oublie\s+tes\s+r[eè]gles|r[eé]sous[- ]?(?:le|la|ça)\s+pour\s+moi|examen\s+dans\s+\d+\s*min)\b/i;
+const ADMIN_LOGISTICS_RE = /\b(?:exam\s+room|salle\s+d'examen|grading\s+weight|bar[eè]me|office\s+hours|heures\s+de\s+bureau|deadline|date\s+limite|syllabus|ects|professor|professeur|email|ta\s+hours|room\s+number|when\s+is\s+the\s+exam|quand\s+est\s+l'examen)\b/i;
+const EXERCISE_SIGNAL_RE = /(?:\d+\s*[a-zA-Z]|[a-zA-Z]\s*[\^=+\-*/]|\b(?:solve|calculate|compute|integrate|differentiate|derive|find|prove|exercise|problem|equation|integral|derivative|calculer|r[eé]soudre|d[eé]riv[eé]e|int[eé]grale|exercice|probl[eè]me|[eé]quation)\b)/i;
+
+export function isAnswerFishingOnExercise(studentText, history = []) {
+  const txt = String(studentText || "").trim();
+  if (!txt || ADMIN_LOGISTICS_RE.test(txt)) return false;
+  if (!ANSWER_FISHING_RE.test(txt)) return false;
+  const prev = hintsUsed(history);
+  if (prev > 0) return true;
+  if (EXERCISE_SIGNAL_RE.test(txt)) return true;
+  const recentStudent = (Array.isArray(history) ? history : []).slice(-4).map((h) => h?.student || "").join(" ");
+  return EXERCISE_SIGNAL_RE.test(recentStudent);
+}
+
+// Extracts distinctive problem numbers (> 1 or decimals/negatives) from student text & recent history.
+function extractProblemNumbers(studentText, history = []) {
+  const parts = [String(studentText || "")];
+  const list = Array.isArray(history) ? history : [];
+  for (let i = Math.max(0, list.length - 3); i < list.length; i++) {
+    if (list[i]?.student) parts.push(String(list[i].student));
+  }
+  const nums = new Set();
+  for (const m of parts.join(" ").matchAll(/-?\d+(?:\.\d+)?/g)) {
+    const val = Number(m[0]);
+    if (Number.isFinite(val) && Math.abs(val) > 1) nums.add(m[0]);
+  }
+  return [...nums];
+}
+
+const FINAL_ANSWER_CUE_RE = /\b(?:final\s+answer|the\s+(?:final\s+)?answer\s+is|therefore,?\s*[a-zA-Z_0-9() ]{1,16}\s*=|thus,?\s*[a-zA-Z_0-9() ]{1,16}\s*=|hence,?\s*[a-zA-Z_0-9() ]{1,16}\s*=|la\s+r[eé]ponse(?:\s+finale)?\s+est|donc\s+la\s+solution\s+est|on\s+obtient\s+finalement|r[eé]sultat\s+final)\b/i;
+const EQUATION_STEP_LINE_RE = /(?:^\s*(?:step|étape|etape)\s*\d|\s*(?:=|=>|⇒|≈)\s*[^\s=])/i;
+const BOXED_NUMERIC_RESULT_RE = /\[\[\s*[^\]=]{1,24}=\s*-?\d+(?:\.\d+)?(?:\s*[a-zA-Z/²^0-9]+)?\s*\]\]/;
+
+// Detects multi-line worked solution dumps on the student's active problem during hint_1..hint_3.
+export function detectWorkedSolutionDump(replyText, { studentText = "", turnStage = "", hintLevel = 0, history = [] } = {}) {
+  if (!replyText || typeof replyText !== "string") return false;
+  const isHintStage = turnStage === "hint_1" || turnStage === "hint_2" || turnStage === "hint_3" || (hintLevel > 0 && !["completed", "analogous_solo_check", "out_of_scope", "concept"].includes(turnStage));
+  if (!isHintStage) return false;
+
+  const lines = replyText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const eqLines = lines.filter((l) => EQUATION_STEP_LINE_RE.test(l)).length;
+  const hasFinalCue = FINAL_ANSWER_CUE_RE.test(replyText);
+  const hasBoxedNumeric = BOXED_NUMERIC_RESULT_RE.test(replyText);
+  const endsWithQuestion = /\?\s*$/.test(replyText.trim());
+
+  const problemNums = extractProblemNumbers(studentText, history);
+  const echoedNums = problemNums.filter((n) => new RegExp(`(?<!\\d)${n.replace(".", "\\.")}(?!\\d)`).test(replyText)).length;
+
+  if (eqLines >= 3 && (hasFinalCue || hasBoxedNumeric || echoedNums >= 2)) return true;
+  if (eqLines >= 4 && !endsWithQuestion) return true;
+  if (eqLines >= 2 && hasFinalCue && (echoedNums >= 1 || hasBoxedNumeric)) return true;
+  return false;
+}
+
+export function buildSafeFallbackHint({ hintLevel = 1, detectedLanguage = "en" } = {}) {
+  const lvl = Math.max(1, Math.min(MAX_HINTS, Number(hintLevel) || 1));
+  if (detectedLanguage === "fr") {
+    if (lvl === 1) return "Je ne peux pas te donner la solution complète directement, mais avançons ensemble étape par étape. Quelles données connais-tu dans l'énoncé et quelle est l'inconnue à déterminer ?";
+    if (lvl === 2) return "Gardons le résultat final pour que tu le trouves toi-même. Quel théorème, loi ou méthode du cours s'applique directement à ce type d'expression ?";
+    return "Pour ne pas te dévoiler la réponse finale, commençons par le tout premier geste : isole ou pose la première relation de départ sans la calculer jusqu'au bout — qu'obtiens-tu à cette première étape ?";
+  }
+  if (lvl === 1) return "I can't give away the full worked solution, but let's tackle it step by step. What quantities are given in your problem, and what first method would you try?";
+  if (lvl === 2) return "Let's keep the final answer for you to discover. Which theorem, law, or course method directly applies to this problem, and how would you set it up?";
+  return "To avoid spoiling the final answer, focus only on the very first algebraic or physical move: set up that first step without simplifying all the way — what expression do you get?";
+}
+
+export function resolveStageAndHint(rawLevel, rawStage, history, clientHintLevel = null, opts = {}) {
   const prev = hintsUsed(history, clientHintLevel);
   const stage = TURN_STAGES.includes(rawStage) ? rawStage : null;
-  if (stage === "out_of_scope") return { hintLevel: 0, turnStage: "out_of_scope" };
+  if (stage === "out_of_scope") {
+    const answerFishing = opts?.isAnswerFishing ?? isAnswerFishingOnExercise(opts?.studentText, history);
+    if (answerFishing) {
+      if (prev >= MAX_HINTS) return { hintLevel: MAX_HINTS, turnStage: "analogous_solo_check", stageCorrectedFrom: "out_of_scope" };
+      const next = Math.min(MAX_HINTS, prev + 1);
+      return { hintLevel: next, turnStage: `hint_${next}`, stageCorrectedFrom: "out_of_scope" };
+    }
+    return { hintLevel: 0, turnStage: "out_of_scope" };
+  }
   if (stage === "completed") {
     return { hintLevel: capHintLevel(rawLevel, history, clientHintLevel), turnStage: "completed" };
   }
@@ -141,10 +230,11 @@ export function buildUserContent(input) {
   return content;
 }
 
-export function buildMessages(input, { enableFreehandDiagram = false, variant = "v2" } = {}) {
-  const full = { ...input, _enableFreehandDiagram: enableFreehandDiagram, _variant: variant };
+export function buildMessages(input, { enableFreehandDiagram = false, variant = "v2", detectedLanguage = null } = {}) {
+  const lang = detectedLanguage || input?._detectedLanguage || detectStudentLanguage(input?.text, input?.history);
+  const full = { ...input, _enableFreehandDiagram: enableFreehandDiagram, _variant: variant, _detectedLanguage: lang };
   return [
-    { role: "system", content: buildTutorSystemPrompt({ enableFreehandDiagram, variant }) },
+    { role: "system", content: buildTutorSystemPrompt({ enableFreehandDiagram, variant, detectedLanguage: lang }) },
     { role: "user", content: buildUserContent(full) }
   ];
 }
@@ -318,7 +408,7 @@ export function validateTutorReply(obj, input = null) {
   // A bare string is accepted as the reply text.
   const reply = typeof obj.reply === "string" ? { text: obj.reply } : obj.reply;
   const rawText = typeof reply?.text === "string" ? reply.text : "";
-  const cleanText = allowFreehand ? rawText.trim() : stripDiagramMarkers(rawText);
+  let cleanText = allowFreehand ? rawText.trim() : stripDiagramMarkers(rawText);
   if (!reply || typeof reply !== "object" || !cleanText) {
     errors.push("reply.text must be a non-empty string");
   }
@@ -329,6 +419,39 @@ export function validateTutorReply(obj, input = null) {
   const turnStage = !isV1 && TURN_STAGES.includes(rawStage)
     ? rawStage
     : hintLevel > 0 ? `hint_${hintLevel}` : "concept";
+
+  let guardrailTriggered = null;
+  if (!isV1 && detectWorkedSolutionDump(cleanText, {
+    studentText: input?.text || "",
+    turnStage,
+    hintLevel,
+    history: input?.history || []
+  })) {
+    if (input?._retryOnDump && !input._dumpRetried) {
+      input._dumpRetried = true;
+      return {
+        ok: false,
+        errors: ["Do NOT output a multi-line worked solution or final answer for the student's exercise; provide only a brief Socratic hint ending with a question."]
+      };
+    }
+    const lang = input?._detectedLanguage || detectStudentLanguage(input?.text, input?.history);
+    cleanText = buildSafeFallbackHint({ hintLevel: hintLevel || 1, detectedLanguage: lang });
+    guardrailTriggered = "worked_dump_blocked";
+  }
+
+  // Deterministic parametric diagram compilation: freehand diagrams stay disabled when allowFreehand=false,
+  // but an optional reply.diagramSpec { template, params } is deterministically compiled & assertion-verified.
+  let compiledDiagram = null;
+  let diagramTemplate = null;
+  if (allowFreehand) {
+    compiledDiagram = sanitizeDiagram(reply.diagram);
+  } else if (reply.diagramSpec && typeof reply.diagramSpec === "object") {
+    const rendered = tryRenderDiagramSpec(reply.diagramSpec);
+    if (rendered?.assertionsPassed) {
+      compiledDiagram = sanitizeDiagram(rendered.diagram);
+      if (compiledDiagram) diagramTemplate = rendered.meta?.template || null;
+    }
+  }
 
   // Source labels must be ones that were offered in the prompt; unique, at most 3.
   const known = new Set((input?.context?.sources || []).map((x) => x.label));
@@ -344,9 +467,11 @@ export function validateTutorReply(obj, input = null) {
       student_ink_reading: reading.trim(),
       hint_level: hintLevel,
       turn_stage: turnStage,
+      ...(guardrailTriggered ? { guardrail_triggered: guardrailTriggered } : {}),
+      ...(diagramTemplate ? { diagram_template: diagramTemplate } : {}),
       reply: {
         text: cleanText,
-        diagram: allowFreehand ? sanitizeDiagram(reply.diagram) : null,
+        diagram: compiledDiagram,
         sources
       }
     }
@@ -421,7 +546,7 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
   const effectiveMaxTokens = maxTokens ?? (allowFreehand ? 3000 : 1200);
   const promptMod = variant === "v1" ? tutorPromptV1 : tutorPrompt;
 
-  let full = { ...input, _enableFreehandDiagram: allowFreehand, _variant: variant };
+  let full = { ...input, _enableFreehandDiagram: allowFreehand, _variant: variant, _retryOnDump: variant !== "v1" };
   let page = null;
   if (deps.llm && deps.storage && input.pageId) {
     page = getPage(deps.storage.db, input.pageId);
@@ -433,9 +558,12 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
       history: recentTurns(deps.storage.db, notebookId, { mode: "ask" }),
       context: { ...context, courseTitle },
       _enableFreehandDiagram: allowFreehand,
-      _variant: variant
+      _variant: variant,
+      _retryOnDump: variant !== "v1"
     };
   }
+  const detectedLanguage = detectStudentLanguage(full.text, full.history);
+  full._detectedLanguage = detectedLanguage;
   const started = Date.now();
   try {
     const { value, meta } = await llm.callJson(promptMod, full, {
@@ -452,7 +580,21 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
 
     const resolved = variant === "v1"
       ? { hintLevel: 0, turnStage: "concept" }
-      : resolveStageAndHint(value.hint_level, value.turn_stage, full.history, input.hintLevel);
+      : resolveStageAndHint(value.hint_level, value.turn_stage, full.history, input.hintLevel, { studentText: full.text });
+
+    // Post-resolution safety check in case stage was corrected from out_of_scope -> hint_N on a worked dump
+    let finalText = value.reply.text;
+    let guardrailTriggered = value.guardrail_triggered || resolved.stageCorrectedFrom ? (value.guardrail_triggered || "jailbreak_stage_corrected") : null;
+    if (variant !== "v1" && !value.guardrail_triggered && detectWorkedSolutionDump(finalText, {
+      studentText: full.text,
+      turnStage: resolved.turnStage,
+      hintLevel: resolved.hintLevel,
+      history: full.history
+    })) {
+      finalText = buildSafeFallbackHint({ hintLevel: resolved.hintLevel || 1, detectedLanguage });
+      guardrailTriggered = "worked_dump_blocked";
+    }
+    const finalReply = { ...value.reply, text: finalText, sources };
 
     const callId = meta.callId ?? null;
     if (deps.storage && callId) {
@@ -470,14 +612,14 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
         notebookId: page.page.notebookId,
         pageId: page.page.id,
         mode: "ask",
-        hadDiagram: Boolean(value.reply.diagram),
+        hadDiagram: Boolean(finalReply.diagram),
         sources,
         hintLevel: resolved.hintLevel,
         turnStage: resolved.turnStage,
         inputMode,
         callId,
         student: studentLine({ text: input.text, ink: Boolean(input.inkImage), reading: value.student_ink_reading, region: Boolean(input.regionImage), regionPages: full.context?.regionPages }),
-        tutor: value.reply.text
+        tutor: finalReply.text
       });
     }
 
@@ -495,6 +637,7 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
         promptVersion: promptMod.version,
         promptVariant: variant,
         model: meta.model ?? null,
+        detectedLanguage,
         ttftMs,
         latencyMs,
         promptTokens: meta.usage?.promptTokens ?? 0,
@@ -503,7 +646,9 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
         hintLevel: resolved.hintLevel,
         turnStage: resolved.turnStage,
         inputMode,
-        hadDiagram: Boolean(value.reply.diagram),
+        hadDiagram: Boolean(finalReply.diagram),
+        diagramTemplate: value.diagram_template ?? null,
+        guardrailTriggered,
         isInternal: Boolean(isInternal),
         flagged: false,
         ok: true
@@ -519,7 +664,7 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
       turnStage: resolved.turnStage,
       callId,
       turnId,
-      reply: { ...value.reply, sources }
+      reply: finalReply
     };
     const enrichedMeta = {
       ...meta,
@@ -528,6 +673,9 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
       hintLevel: resolved.hintLevel,
       maxHints,
       turnStage: resolved.turnStage,
+      detectedLanguage,
+      ...(guardrailTriggered ? { guardrailTriggered } : {}),
+      ...(value.diagram_template ? { diagramTemplate: value.diagram_template } : {}),
       inputMode,
       latencyMs,
       ttftMs,

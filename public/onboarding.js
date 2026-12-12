@@ -1,6 +1,7 @@
 // First-run welcome (no courses yet) and the "Set up your course" guide of a course view.
 import { api } from "./api.js";
 import { S } from "./strings.js";
+import { profHooSvg } from "./brand.js";
 
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -17,13 +18,20 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
-// Shown in place of an empty course list. onCreate opens the new-course form.
-export function renderWelcome(onCreate) {
+// Shown in place of an empty course list. onSyncMoodle launches 1-click Moodle sync; onCreate opens the new-course form.
+export function renderWelcome(onCreate, onSyncMoodle = null) {
   return h("section", { class: "welcome" },
-    h("h2", {}, S.onboarding.welcomeTitle(S.appName)),
-    h("p", { class: "welcome-pitch" }, S.onboarding.pitch),
+    h("div", { class: "welcome-hero" },
+      profHooSvg(56),
+      h("div", { class: "welcome-hero-copy" },
+        h("h2", {}, S.onboarding.welcomeTitle(S.appName)),
+        h("p", { class: "welcome-coach-line" }, "“Let's turn your EPFL Moodle weeks into a calm, exam-ready plan.”"),
+        h("p", { class: "welcome-pitch" }, S.onboarding.pitch))),
     h("ol", { class: "welcome-steps" }, S.onboarding.steps.map((s) => h("li", {}, s))),
-    h("button", { type: "button", class: "btn primary", onclick: onCreate }, S.onboarding.createFirst));
+    h("div", { class: "welcome-actions" },
+      onSyncMoodle ? h("button", { type: "button", class: "btn primary", onclick: onSyncMoodle }, "⚡ ", S.onboarding.syncFirst) : null,
+      h("button", { type: "button", class: onSyncMoodle ? "btn" : "btn primary", onclick: onCreate }, S.onboarding.createFirst),
+      h("a", { class: "btn ghost", href: "/moodle-demo.html" }, S.openMoodleDemo)));
 }
 
 const dismissedKey = (courseId) => `tutor-setup-dismissed-${courseId}`;

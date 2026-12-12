@@ -27,10 +27,14 @@ import { explainRouter } from "./routes/explain.js";
 import { reviewRouter } from "./routes/review.js";
 import { usageRouter } from "./routes/usage.js";
 import { telemetryRouter } from "./routes/telemetry.js";
+import { diagramsRouter } from "./routes/diagrams.js";
+import { moodleRouter } from "./routes/moodle.js";
+import { studyPlanRouter } from "./routes/studyPlan.js";
 import { cardsRouter } from "./routes/cards.js";
 import { debugRouter } from "./routes/debug.js";
 import { problemsRouter } from "./routes/problems.js";
 import { activityRouter } from "./routes/activity.js";
+import { getKillSwitch } from "./lib/telemetry.js";
 import { createDebugLog } from "./lib/debugLog.js";
 import { createTerminalLogger, bannerLines, colorEnabled, notice } from "./lib/pretty.js";
 import { createCardsHandler } from "./lib/cardsJob.js";
@@ -62,7 +66,7 @@ export function loadEnvFile(file = path.join(ROOT, ".env")) {
 
 // Keys and settings can also come from the process environment, which is how hosts such as
 // Render pass them. Only these names are read; values in .env take precedence.
-const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE|ENABLE_FREEHAND_LLM_DIAGRAM|DISABLE_FREE_FALLBACK|EVAL_BYPASS_RATE_LIMIT|OLLAMA_MODEL|OLLAMA_ENDPOINT|REQUEST_TIMEOUT_SECONDS)$/;
+const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE|ENABLE_FREEHAND_LLM_DIAGRAM|DISABLE_FREE_FALLBACK|EVAL_BYPASS_RATE_LIMIT|GEMINI_MODEL|OLLAMA_MODEL|OLLAMA_ENDPOINT|REQUEST_TIMEOUT_SECONDS)$/;
 
 function isLocalIp(ip) {
   const s = String(ip || "");
@@ -119,6 +123,9 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   const evalBypassRateLimit = String(env.EVAL_BYPASS_RATE_LIMIT ?? process.env.EVAL_BYPASS_RATE_LIMIT ?? "") === "1"
     || String(env.EVAL_BYPASS_RATE_LIMIT ?? process.env.EVAL_BYPASS_RATE_LIMIT ?? "").toLowerCase() === "true";
   const providersCopy = { ...(config.providers || {}) };
+  if (providersCopy.gemini && env.GEMINI_MODEL) {
+    providersCopy.gemini = { ...providersCopy.gemini, model: env.GEMINI_MODEL };
+  }
   if (providersCopy.ollama && (env.OLLAMA_MODEL || env.OLLAMA_ENDPOINT)) {
     providersCopy.ollama = {
       ...providersCopy.ollama,
@@ -195,7 +202,8 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
       disableFreeFallback: Boolean(config.disableFreeFallback),
       maxHints: config.maxHints ?? 3,
       modelLabel: primaryTutor?.label || "Unconfigured",
-      modeDefault: config.modeDefault || "laptop"
+      modeDefault: config.modeDefault || "laptop",
+      killSwitch: getKillSwitch(storage)
     });
   });
 
@@ -209,6 +217,15 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   });
 
   app.post("/api/tutor", requireCode, limitTutor, express.json({ limit: "20mb" }), async (req, res) => {
+    const ks = getKillSwitch(storage);
+    if (ks.enabled) {
+      return res.status(503).json({
+        error: "Tutor temporarily paused by course staff",
+        code: "KILL_SWITCH_ACTIVE",
+        reason: ks.reason || ""
+      });
+    }
+
     const problem = checkTurnInput(req.body);
     if (problem) return res.status(400).json({ error: problem, meta: null });
 
@@ -235,6 +252,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
         hintLevel: result.hintLevel,
         maxHints: result.maxHints,
         turnStage: result.turnStage,
+        detectedLanguage: meta.detectedLanguage ?? null,
         model: meta.model ?? null,
         latencyMs: meta.latencyMs ?? (Date.now() - started),
         ttftMs: meta.ttftMs ?? null,
@@ -250,7 +268,10 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   });
 
   // Storage API: courses, notebooks, pages (behind the access code), blobs and /files.
-  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain", "/api/review", "/api/cards", "/api/train", "/api/usage", "/api/telemetry", "/api/debug", "/api/activity"], requireCode);
+  app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain", "/api/review", "/api/cards", "/api/train", "/api/usage", "/api/telemetry", "/api/admin", "/api/diagrams", "/api/debug", "/api/activity"], requireCode);
+  app.use(moodleRouter({ storage, requireCode }));
+  app.use(diagramsRouter());
+  app.use(studyPlanRouter({ storage }));
   app.use(jobsRouter({ runner }));
   app.use(documentsRouter({ storage, runner, config, findSoffice: ingestDeps.convert?.findSoffice }));
   app.use(slidesRouter({ storage }));

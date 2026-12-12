@@ -1,6 +1,15 @@
 // Provider and server settings. Model ids that start with PUT_ mark a provider as not configured.
 export default {
   providers: {
+    gemini: {
+      label: "Gemini",
+      endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+      maxImages: 8,
+      defaultRateLimitCooldownSeconds: 60,
+      extraHeaders: {},
+      extraBody: {}
+    },
     openrouter: {
       label: "OpenRouter",
       endpoint: "https://openrouter.ai/api/v1/chat/completions",
@@ -32,11 +41,11 @@ export default {
   // default model above; a candidate may also set "extraBody" and "maxImages". Switching to paid models
   // means setting "model" here, nothing else. A model id starting with PUT_ counts as not configured.
   models: {
-    tutor: [{ provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }],         // student-facing replies; needs image input
-    vision_bulk: [{ provider: "openrouter" }, { provider: "groq" }, { provider: "ollama" }],   // reading many slides/pages; needs image input, cheap
-    reasoning: [{ provider: "openrouter" }, { provider: "groq" }, { provider: "ollama" }],     // consolidation, exam generation/grading; needs long context and strong reasoning
-    fast: [{ provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }],          // classification and quick judgements; text only, low latency
-    embed: []                                                                                  // optional search embeddings, e.g. [{ provider: "openrouter", model: "PUT_EMBEDDING_MODEL" }]
+    tutor: [{ provider: "gemini" }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }],                              // student-facing replies; needs image input
+    vision_bulk: [{ provider: "gemini" }, { provider: "openrouter" }, { provider: "groq" }, { provider: "ollama" }],                        // reading many slides/pages; needs image input, cheap
+    reasoning: [{ provider: "gemini", model: "gemini-2.5-pro" }, { provider: "gemini" }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }], // consolidation, exam generation/grading; strong reasoning
+    fast: [{ provider: "gemini" }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }],                               // classification and quick judgements; low latency
+    embed: []                                                                                                                                // optional search embeddings, e.g. [{ provider: "openrouter", model: "PUT_EMBEDDING_MODEL" }]
   },
   // Route one prompt to another role (and so to other models) without code changes, for example the three
   // independent exam solves to a cheaper model: promptRoles: { exam_solve: "fast" }. The prompt ids are in prompts/README.md.
@@ -47,6 +56,10 @@ export default {
   // Free-tier models are 0; paid models reflect published rates converted at ~0.88 CHF/USD.
   usdToChf: 0.88,
   pricingChfPer1M: {
+    "gemini/gemini-2.5-flash": { input: 0.14, output: 0.55 },
+    "gemini-2.5-flash": { input: 0.14, output: 0.55 },
+    "gemini/gemini-2.5-pro": { input: 1.15, output: 9.00 },
+    "gemini-2.5-pro": { input: 1.15, output: 9.00 },
     "groq/qwen/qwen3.8-27b": { input: 0.26, output: 0.52 },
     "qwen/qwen3.8-27b": { input: 0.26, output: 0.52 },
     "groq/meta-llama/llama-4-scout-17b-16e-instruct": { input: 0.10, output: 0.30 },

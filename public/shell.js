@@ -10,6 +10,9 @@ import { renderAttempt } from "./attempt.js";
 import { renderCardsPanel } from "./cardsPanel.js";
 import { renderWelcome, renderSetup } from "./onboarding.js";
 import { renderProblems } from "./problems.js";
+import { createBrandLockup, openMoodleSyncModal } from "./brand.js";
+import { renderStudyPlan } from "./studyPlan.js";
+import { renderTaDashboard } from "./taDashboard.js";
 
 const LAST_PAGE_KEY = "tutor-last-page";
 
@@ -158,7 +161,7 @@ export function startShell({ openPage, leavePage }) {
   };
 
   function parse() {
-    const m = location.hash.match(/^#\/(c|p|e|a)\/([\w-]+)(?:\/(\w+))?$/);
+    const m = location.hash.match(/^#\/(c|p|e|a)\/([\w-]+)(?:\/([\w-]+))?$/);
     if (m) return { name: { c: "course", p: "page", e: "exam", a: "attempt" }[m[1]], id: m[2], tab: m[3] || null };
     if (location.hash === "#/" ) return { name: "courses", id: null };
     return { name: "start", id: null };
@@ -232,9 +235,25 @@ async function renderCourses(root, go) {
   };
   const reload = () => renderCourses(root, go);
 
+  const openSync = () => {
+    openMoodleSyncModal({
+      onSynced: (res) => {
+        const cid = res?.course?.id;
+        if (cid) go(`#/c/${cid}/study-plan`);
+        else reload();
+      }
+    });
+  };
+
+  const syncBtn = h("button", {
+    type: "button",
+    class: "btn primary moodle-sync-cta",
+    onclick: openSync
+  }, "⚡ ", S.syncMoodle);
+
   const newBtn = h("button", {
     type: "button",
-    class: "btn primary",
+    class: "btn",
     onclick: () => {
       formSlot.replaceChildren(
         inlineForm({
@@ -252,7 +271,7 @@ async function renderCourses(root, go) {
         })
       );
     }
-  }, S.newCourse);
+  }, "+ ", S.newCourse);
 
   const list = h("ul", { class: "cards" });
   for (const c of courses) {
@@ -293,21 +312,34 @@ async function renderCourses(root, go) {
     list.append(card);
   }
 
+  const heroStrip = courses.length
+    ? h("div", { class: "home-moodle-banner" },
+      h("div", { class: "home-moodle-copy" },
+        h("strong", {}, "Demo Day Quick Start · EPFL Moodle Sync"),
+        h("span", {}, "Import a 6-week EPFL Analysis I & Physics I syllabus and auto-build an exam readiness plan.")),
+      h("div", { class: "home-moodle-actions" },
+        h("button", { type: "button", class: "btn small primary", onclick: openSync }, "1-Click Sync"),
+        h("a", { class: "btn small", href: "/moodle-demo.html" }, S.openMoodleDemo)))
+    : null;
+
   root.replaceChildren(
-    h("div", { class: "view-inner" },
-      h("header", { class: "view-head" }, h("h1", {}, S.appName), newBtn),
+    h("div", { class: "view-inner home-view" },
+      h("header", { class: "view-head brand-head" },
+        createBrandLockup({ subtitle: "with Prof Hoo · EPFL AI Study Companion" }),
+        h("div", { class: "head-actions" }, syncBtn, newBtn)),
       formSlot,
       errorEl,
-      courses.length ? list : renderWelcome(() => newBtn.click()))
+      heroStrip,
+      courses.length ? list : renderWelcome(() => newBtn.click(), openSync))
   );
 }
 
 
 // ---------- one course ----------
-// Four tabs in workflow order: Materials -> Course map -> Notebooks (the whiteboards) -> Practice (exams, flashcards).
-// A "Set up your course" guide sits above the tabs until the student has asked the tutor once.
+// Six tabs in workflow order: Study Plan -> Materials -> Course Map -> Whiteboard -> Practice -> TA / Prof View.
 
-const TABS = ["materials", "map", "notebooks", "practice"];
+const TABS = ["study-plan", "materials", "map", "notebooks", "practice", "ta"];
+const WIDE_TABS = new Set(["study-plan", "map", "ta"]);
 
 async function renderCourse(root, courseId, go, wantedTab) {
   root.replaceChildren(h("p", { class: "view-note" }, "…"));
@@ -327,14 +359,65 @@ async function renderCourse(root, courseId, go, wantedTab) {
   const reload = () => renderCourse(root, courseId, go, active);
   const firstPageId = tree.notebooks?.[0]?.pages?.[0]?.id ?? null;
 
-  // A new course (no map yet, nothing asked) starts on Materials; a used one on its notebooks.
-  let active = TABS.includes(wantedTab) ? wantedTab : (progress.hasMap || progress.turns > 0 ? "notebooks" : "materials");
+  async function openWhiteboard() {
+    if (firstPageId) {
+      go(`#/p/${firstPageId}`);
+      return;
+    }
+    try {
+      const created = await api(`/api/courses/${courseId}/notebooks`, { method: "POST", body: { title: "Study Notes" } });
+      if (created?.page?.id) {
+        go(`#/p/${created.page.id}`);
+        return;
+      }
+    } catch {
+      // Fallback to notebooks tab if creating a notebook fails.
+    }
+    select("notebooks");
+  }
 
-  const panes = Object.fromEntries(TABS.map((t) => [t, h("div", { class: `tab-pane${t === "map" ? " wide" : ""}`, hidden: true })]));
+  async function openExplain() {
+    try {
+      sessionStorage.setItem("lemanthink-open-mode", "explain");
+    } catch {
+      // Ignore storage errors; student can still toggle Explain in composer.
+    }
+    await openWhiteboard();
+  }
+
+  const openSync = () => {
+    openMoodleSyncModal({
+      onSynced: (res) => {
+        const cid = res?.course?.id || courseId;
+        if (cid === courseId) {
+          built.delete("study-plan");
+          select("study-plan");
+        } else {
+          go(`#/c/${cid}/study-plan`);
+        }
+      }
+    });
+  };
+
+  let active = TABS.includes(wantedTab) ? wantedTab : "study-plan";
+
+  const panes = Object.fromEntries(TABS.map((t) => [t, h("div", { class: `tab-pane${WIDE_TABS.has(t) ? " wide" : ""}`, hidden: true })]));
   const built = new Set();
   const tabButtons = {};
 
   const build = {
+    "study-plan": () => {
+      panes["study-plan"].replaceChildren(
+        h("p", { class: "tab-intro" }, S.tabIntro["study-plan"]),
+        renderStudyPlan(courseId, {
+          go,
+          selectTab: select,
+          firstPageId,
+          openWhiteboard,
+          openExplain,
+          onSyncMoodle: openSync
+        }));
+    },
     materials: () => panes.materials.append(h("p", { class: "tab-intro" }, S.tabIntro.materials), renderMaterials(courseId)),
     map: () => panes.map.append(
       h("p", { class: "tab-intro" }, S.tabIntro.map),
@@ -354,6 +437,11 @@ async function renderCourse(root, courseId, go, wantedTab) {
       panes.practice.append(
         h("div", { class: "practice-block" }, renderCardsPanel(courseId)),
         h("div", { class: "practice-block" }, renderExamsPanel(courseId)));
+    },
+    ta: () => {
+      panes.ta.replaceChildren(
+        h("p", { class: "tab-intro" }, S.tabIntro.ta),
+        renderTaDashboard(courseId));
     }
   };
 
@@ -363,7 +451,7 @@ async function renderCourse(root, courseId, go, wantedTab) {
       panes[t].hidden = t !== tab;
       tabButtons[t].setAttribute("aria-selected", String(t === tab));
     }
-    if (tab === "practice" || !built.has(tab)) {
+    if (tab === "practice" || tab === "study-plan" || tab === "ta" || !built.has(tab)) {
       built.add(tab);
       build[tab]();
     }
@@ -371,16 +459,20 @@ async function renderCourse(root, courseId, go, wantedTab) {
   }
 
   const tabBar = h("div", { class: "tabs", role: "tablist" },
-    TABS.map((t) => (tabButtons[t] = h("button", { type: "button", class: "tab", role: "tab", onclick: () => select(t) }, S.tabs[t]))));
+    TABS.map((t) => (tabButtons[t] = h("button", { type: "button", class: `tab${t === "ta" ? " tab-ta" : ""}`, role: "tab", onclick: () => select(t) }, S.tabs[t]))));
+
+  const brandHome = h("a", { class: "brand-home-link", href: "#/", title: S.courses }, createBrandLockup({ compact: true, subtitle: null }));
 
   root.replaceChildren(
     h("div", { class: "view-inner course-view" },
-      h("header", { class: "view-head" },
-        h("a", { class: "btn", href: "#/" }, "← ", S.courses),
-        h("h1", {}, tree.course.title)),
+      h("header", { class: "view-head course-head" },
+        brandHome,
+        h("span", { class: "head-sep", "aria-hidden": "true" }, "/"),
+        h("h1", {}, tree.course.title),
+        h("a", { class: "btn small", href: "#/" }, "← ", S.courses)),
       tabBar,
       renderProblems(courseId),
-      renderSetup(courseId, { goTab: select, openWhiteboard: () => firstPageId && go(`#/p/${firstPageId}`) }),
+      renderSetup(courseId, { goTab: select, openWhiteboard }),
       TABS.map((t) => panes[t])));
   select(active);
 }

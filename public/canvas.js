@@ -528,6 +528,8 @@ export class Board {
       shiftSelection(a.selection, -a.dx, -a.dy);
     } else if (a.type === "annotations") {
       this.tutorItems = this.tutorItems.filter((it) => !a.items.includes(it));
+    } else if (a.type === "tutorItem") {
+      this.tutorItems = this.tutorItems.filter((it) => it !== a.item);
     } else if (a.type === "paste") {
       this.images = this.images.filter((im) => im !== a.image);
     } else if (a.type === "transform") {
@@ -564,7 +566,7 @@ export class Board {
     this.onChange();
   }
 
-  async pasteImage(blob, { column = false, maxW: customMaxW = null, anchor = null } = {}) {
+  async pasteImage(blob, { column = false, maxW: customMaxW = null, anchor = null, dropPoint = null } = {}) {
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.src = url;
@@ -590,6 +592,9 @@ export class Board {
       x = Math.max(MARGIN, col.x + col.w - w);
       const startY = anchor ? Math.max(84, anchor.y + anchor.h + 14) : Math.max(84, this.contentBottom() ? this.contentBottom() + 18 : this.scroller.scrollTop + 84);
       y = this.findFreeY(col.x, startY, col.w, h, 14);
+    } else if (dropPoint) {
+      x = Math.max(MARGIN, Math.min(this.docWidth - w - MARGIN, Math.round(dropPoint.x - w / 2)));
+      y = Math.max(80, Math.round(dropPoint.y - h / 2));
     } else {
       y = this.findFreeY(x, this.scroller.scrollTop + 80, w, h);
     }
@@ -599,7 +604,48 @@ export class Board {
     this.ensureHeight(y + h);
     this.scrollIntoView({ x, y: y - 30, w, h: h + 30 });
     this.requestRender();
+    this.onChange();
     if (this.uploadImage) this.storeImage(item, blob);
+    return item;
+  }
+
+  // Inserts a deterministic math/physics verified diagram card cleanly onto the canvas (undoable & persisted).
+  addVerifiedDiagram(diagram, { title = "Verified Diagram", assertionsPassed = true, meta = {}, template = "", anchor = null } = {}) {
+    const seed = this.nextId * 7919;
+    const isLaptop = this.inputMode === "laptop";
+    const col = this.columnMetrics();
+    const maxWidth = isLaptop ? Math.min(620, col.w) : Math.min(580, this.docWidth - 2 * MARGIN);
+    const layout = R.layoutVerifiedDiagram(this.ctx, diagram, {
+      title,
+      assertionsPassed,
+      meta,
+      maxWidth,
+      maxHeight: 380,
+      seed
+    });
+    const content = {
+      kind: "verified_diagram",
+      title,
+      template,
+      assertionsPassed: Boolean(assertionsPassed),
+      meta,
+      diagram
+    };
+    let item;
+    if (isLaptop) {
+      const startY = anchor ? Math.max(84, anchor.y + anchor.h + 16) : Math.max(84, this.contentBottom() ? this.contentBottom() + 18 : this.scroller.scrollTop + 84);
+      const y = this.findFreeY(col.x, startY, col.w, layout.h, 16);
+      item = { id: this.nextId++, author: "tutor", kind: "diagram", x: col.x, y, w: layout.w, h: layout.h, ops: layout.ops, content };
+      this.tutorItems.push(item);
+      this.ensureHeight(y + layout.h);
+      this.scrollIntoView(item);
+    } else {
+      item = this.placeBlock([layout], anchor || this.defaultAnchor(), "diagram");
+      item.content = content;
+    }
+    this.undoStack.push({ type: "tutorItem", item });
+    this.requestRender();
+    this.onChange();
     return item;
   }
 

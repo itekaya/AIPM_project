@@ -28,7 +28,7 @@ export function createReviewMode({ board, getPageId, getText, showMessage, onBus
           margin: note ? { minX, anchor: { x: box.x + box.w, y: box.y, w: 0, h: box.h }, solution } : null
         });
       };
-      if (step.status === "ok" && step.method === "numeric") add("tick", R.COLORS.green);
+      if (step.status === "ok") add("tick", R.COLORS.green);
       else if (step.status === "error") {
         add("underline", R.COLORS.red);
         if (step.explanation) add("margin_note", R.COLORS.red, step.explanation, true);

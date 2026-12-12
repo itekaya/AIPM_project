@@ -4,22 +4,22 @@ import { compileFormula } from "./mathexpr.js";
 import { latexToPlain } from "./latex.js";
 
 export const COLORS = {
-  paper: "#ffffff",
-  dot: "rgba(24, 24, 27, 0.11)",
-  ink: "#1c1c1e",
-  tutor: "#3451d1",
-  tutorSoft: "rgba(52, 81, 209, 0.55)",
-  fillTeal: "rgba(52, 81, 209, 0.14)",
-  fillRed: "rgba(229, 72, 77, 0.18)",
-  lasso: "rgba(52, 81, 209, 0.9)",
-  hint: "rgba(24, 24, 27, 0.38)",
-  hintStrong: "rgba(24, 24, 27, 0.72)",
-  note: "#f2f2f5",
-  noteText: "#3a3a40",
+  paper: "#fcfbf8",
+  dot: "rgba(38, 38, 38, 0.11)",
+  ink: "#262626",
+  tutor: "#2d48b8",
+  tutorSoft: "rgba(45, 72, 184, 0.62)",
+  fillTeal: "rgba(45, 72, 184, 0.14)",
+  fillRed: "rgba(230, 0, 0, 0.14)",
+  lasso: "rgba(45, 72, 184, 0.9)",
+  hint: "rgba(38, 38, 38, 0.42)",
+  hintStrong: "rgba(38, 38, 38, 0.78)",
+  note: "#f3f1eb",
+  noteText: "#262626",
   classmate: "#5b4bb7",  // Explain-mode replies: a different ink so they do not look like the tutor
-  green: "#1f9d62",      // "Check my work" marks: verified step
-  red: "#dc3c42",        // wrong step
-  orange: "#e08a1e"      // unsure
+  green: "#168a57",      // "Check my work" marks: verified step
+  red: "#e60000",        // wrong step / EPFL red
+  orange: "#d97706"      // unsure
 };
 
 export const FONTS = {
@@ -58,7 +58,7 @@ export const TEXT = {
 export const DIAGRAM = { maxW: 600, maxH: 440, maxScale: 3, minBeside: 220 };
 
 // Pen colors the tutor may use in diagrams; blue is its default ink.
-const PENS = { blue: "#3451d1", red: "#d6453d", green: "#1f8a4c", orange: "#e07b00", black: "#26262b" };
+const PENS = { blue: "#2d48b8", red: "#e60000", green: "#168a57", orange: "#d97706", black: "#262626" };
 const FILLS = {
   teal: "rgba(52, 81, 209, 0.14)", blue: "rgba(52, 81, 209, 0.14)", red: "rgba(229, 72, 77, 0.18)",
   green: "rgba(31, 138, 76, 0.16)", yellow: "rgba(240, 190, 30, 0.28)", orange: "rgba(224, 123, 0, 0.18)"
@@ -340,12 +340,13 @@ export function drawResizeHandle(ctx, it) {
 }
 
 function roundRect(ctx, x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r || 0, w / 2, h / 2));
   ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
   ctx.closePath();
 }
 
@@ -558,7 +559,7 @@ function opsBounds(ctx, ops) {
   for (const op of ops) {
     if (op.pts) for (const [x, y] of op.pts) add(x, y);
     else if (op.t === "dot") { add(op.x - op.r, op.y - op.r); add(op.x + op.r, op.y + op.r); }
-    else if (op.t === "card") { add(op.x, op.y); add(op.x + op.w, op.y + op.h); }
+    else if (op.t === "card" || op.t === "highlight") { add(op.x, op.y); add(op.x + op.w, op.y + op.h); }
     else if (op.t === "text") {
       const w = segLayout(ctx, op).width;
       const top = op.middle ? op.y - op.size * 0.6 : op.y;
@@ -903,6 +904,136 @@ export function buildDiagram(ctx, spec, maxW, maxH, seed) {
   return { w: b.w, h: b.h, ops: all };
 }
 
+// Wraps a deterministic math/physics diagram in an elevated Swiss-editorial card with a
+// Math-verified pill badge and optional caption line from meta.equation / meta.summary.
+export function layoutVerifiedDiagram(ctx, spec, { title = "Verified Diagram", assertionsPassed = true, meta = {}, maxWidth = 540, maxHeight = 360, seed = 42 } = {}) {
+  const safeMaxW = Math.max(260, maxWidth);
+  const safeMaxH = Math.max(160, maxHeight);
+  const padX = 18;
+  const padTop = 13;
+  const padBottom = 16;
+  const headerH = 34;
+  const bodyGap = 12;
+
+  const safeSpec = {
+    ...spec,
+    width: Number(spec?.width) > 0 ? spec.width : 400,
+    height: Number(spec?.height) > 0 ? spec.height : 280,
+    elements: Array.isArray(spec?.elements) ? spec.elements : []
+  };
+  const d = buildDiagram(ctx, safeSpec, Math.max(180, safeMaxW - 36), safeMaxH, seed);
+  for (const op of d.ops) op.diagram = true;
+
+  const verified = assertionsPassed !== false;
+  const badgeLabel = verified ? "✓ Math-verified" : "Unverified";
+  const badgeFill = verified ? "#edf9f2" : "#fef6e7";
+  const badgeStroke = verified ? "rgba(22, 138, 87, 0.3)" : "rgba(217, 119, 6, 0.35)";
+  const badgeColor = verified ? "#168a57" : "#b45309";
+  const badgePadX = 10;
+  const badgeH = 22;
+  const badgeTextOp = { t: "text", x: 0, y: 0, text: badgeLabel, size: 11.5, color: badgeColor, weight: 600, font: "ui", middle: true };
+  const badgeW = Math.ceil(segLayout(ctx, badgeTextOp).width + badgePadX * 2);
+
+  const rawTitle = String(title || "Verified Diagram").trim() || "Verified Diagram";
+  const measureTitle = (s) => segLayout(ctx, { t: "text", x: 0, y: 0, text: s, size: 14, weight: 600, font: "ui" }).width;
+  const rawTitleW = measureTitle(rawTitle);
+
+  const w = Math.ceil(Math.min(
+    safeMaxW,
+    Math.max(d.w + padX * 2, Math.min(safeMaxW, rawTitleW + badgeW + padX * 2 + 16), Math.min(safeMaxW, 340))
+  ));
+
+  // Truncate long titles cleanly so they never collide with the pill badge.
+  const maxTitleW = Math.max(80, w - padX * 2 - badgeW - 12);
+  let displayTitle = rawTitle;
+  if (measureTitle(displayTitle) > maxTitleW) {
+    while (displayTitle.length > 4 && measureTitle(`${displayTitle}…`) > maxTitleW) {
+      displayTitle = displayTitle.slice(0, -1);
+    }
+    displayTitle = `${displayTitle.trimEnd()}…`;
+  }
+
+  const headerMidY = padTop + headerH / 2 - 2;
+  const badgeX = w - padX - badgeW;
+  const badgeY = Math.round(headerMidY - badgeH / 2);
+  const badgeBg = {
+    t: "card",
+    x: badgeX,
+    y: badgeY,
+    w: badgeW,
+    h: badgeH,
+    r: 11,
+    color: badgeFill,
+    stroke: badgeStroke
+  };
+  badgeTextOp.x = badgeX + badgePadX;
+  badgeTextOp.y = badgeY + badgeH / 2 + 0.5;
+
+  const titleOp = {
+    t: "text",
+    x: padX,
+    y: badgeY + badgeH / 2 + 0.5,
+    text: displayTitle,
+    size: 14,
+    color: "#262626",
+    weight: 600,
+    font: "ui",
+    middle: true
+  };
+
+  const dividerY = padTop + headerH;
+  const dividerOp = {
+    t: "path",
+    pts: [[padX, dividerY], [w - padX, dividerY]],
+    width: 1,
+    color: "rgba(38, 38, 38, 0.08)"
+  };
+
+  const diagramX = Math.max(padX, Math.round((w - d.w) / 2));
+  const diagramY = dividerY + bodyGap;
+  shiftOps(d.ops, diagramX, diagramY);
+
+  const eq = typeof meta?.equation === "string" ? meta.equation.trim() : "";
+  const sum = typeof meta?.summary === "string" ? meta.summary.trim() : "";
+  let captionText = "";
+  if (eq && sum) captionText = sum.includes(eq) ? sum : `${eq}  ·  ${sum}`;
+  else captionText = sum || eq;
+
+  let captionBlock = null;
+  if (captionText) {
+    captionBlock = textOps(ctx, latexToPlain(captionText), {
+      x: padX,
+      y: diagramY + d.h + 12,
+      size: 12.5,
+      lineHeight: 18,
+      color: "#52525b",
+      weight: 500,
+      maxWidth: Math.max(120, w - padX * 2),
+      font: "ui",
+      math: true
+    });
+  }
+
+  const contentBottom = captionBlock ? diagramY + d.h + 12 + captionBlock.h : diagramY + d.h;
+  const h = Math.ceil(contentBottom + padBottom);
+
+  const cardBg = {
+    t: "card",
+    x: 0,
+    y: 0,
+    w,
+    h,
+    r: 14,
+    color: "#ffffff",
+    stroke: "rgba(38, 38, 38, 0.11)",
+    shadow: true
+  };
+
+  const ops = [cardBg, titleOp, badgeBg, badgeTextOp, dividerOp, ...d.ops];
+  if (captionBlock) ops.push(...captionBlock.ops);
+  return { w, h, ops };
+}
+
 function cardAccentFor(turnStage, ink) {
   if (ink === COLORS.classmate) return COLORS.classmate;
   if (turnStage === "completed") return COLORS.green;
@@ -1116,7 +1247,12 @@ export function scheduleWriting(ctx, ops) {
       afterDiagram = true;
       continue;
     }
-    if (op.frame) {
+    if (op.t === "highlight") {
+      pause(WRITE.liftMs);
+      op.t0 = t;
+      op.t1 = t + 240;
+      t = op.t1;
+    } else if (op.frame) {
       pause(WRITE.liftMs);
       drawPath(op);
     } else if (op.t === "text" && op.write) {
@@ -1182,27 +1318,99 @@ export function buildAnnotation(ctx, { type, box, text = "", color, seed = 1 }) 
   const pen = (pts, c, width = 2.6) => ({ t: "path", pts, width, color: c, frame: true });
   if (type === "tick") {
     const c = color || COLORS.green;
-    const pts = [[0, 9], [5, 15], [16, 1]].map(([x, y]) => [x + (r() - 0.5) * 1.2, y + (r() - 0.5) * 1.2]);
-    return { x: box.x + box.w + 10, y: box.y + box.h / 2 - 8, w: 18, h: 17, ops: [pen(catmullRom(pts, 4), c, 3)] };
+    const padX = 8, padY = 4;
+    const hlW = box.w + padX * 2;
+    const hlH = box.h + padY * 2;
+    const itemH = Math.max(hlH, 24);
+    const hlY = (itemH - hlH) / 2;
+    const highlightOp = {
+      t: "highlight",
+      x: 0,
+      y: hlY,
+      w: hlW,
+      h: hlH,
+      r: 8,
+      color: "rgba(22, 138, 87, 0.13)",
+      glow: "rgba(22, 138, 87, 0.22)",
+      border: "rgba(22, 138, 87, 0.28)",
+      barColor: "#168a57"
+    };
+    const tickX = hlW + 8;
+    const tickY = itemH / 2 - 8;
+    const pts = [[0, 9], [5, 15], [16, 1]].map(([px, py]) => [
+      tickX + px + (r() - 0.5) * 1.2,
+      tickY + py + (r() - 0.5) * 1.2
+    ]);
+    return {
+      x: box.x - padX,
+      y: box.y - padY - hlY,
+      w: hlW + 28,
+      h: itemH,
+      ops: [highlightOp, pen(catmullRom(pts, 4), c, 3)]
+    };
   }
   if (type === "underline") {
     const c = color || COLORS.red;
-    const w = Math.max(24, box.w);
-    return { x: box.x, y: box.y + box.h + 2, w, h: 8, ops: [pen(wobbleLine(r, 0, 3, w, 3, 3, 5), c, 2.6)] };
+    const padX = 8, padY = 4;
+    const hlW = Math.max(36, box.w + padX * 2);
+    const hlH = box.h + padY * 2;
+    const highlightOp = {
+      t: "highlight",
+      x: 0,
+      y: 0,
+      w: hlW,
+      h: hlH,
+      r: 8,
+      color: "rgba(230, 0, 0, 0.11)",
+      glow: "rgba(230, 0, 0, 0.28)",
+      border: "rgba(230, 0, 0, 0.34)",
+      barColor: "#e60000"
+    };
+    const ulY = hlH + 2;
+    const underlinePathOp = pen(wobbleLine(r, 4, ulY, hlW - 4, ulY, 2.8, 3), c, 2.8);
+    return {
+      x: box.x - padX,
+      y: box.y - padY,
+      w: hlW,
+      h: hlH + 8,
+      ops: [highlightOp, underlinePathOp]
+    };
   }
   if (type === "circle") {
     const c = color || COLORS.orange;
+    const padX = 8, padY = 4;
+    const hlW = box.w + padX * 2;
+    const hlH = box.h + padY * 2;
+    const itemH = Math.max(hlH, 28);
+    const hlY = (itemH - hlH) / 2;
+    const highlightOp = {
+      t: "highlight",
+      x: 0,
+      y: hlY,
+      w: hlW,
+      h: hlH,
+      r: 8,
+      color: "rgba(217, 119, 6, 0.11)",
+      glow: "rgba(217, 119, 6, 0.20)",
+      border: "rgba(217, 119, 6, 0.28)",
+      barColor: "#d97706"
+    };
+    const cx = hlW + 20;
+    const cy = itemH / 2;
     const pts = [];
     const n = 26;
     const start = r() * Math.PI;
     for (let i = 0; i <= n; i++) {
       const a = start + (i / n) * Math.PI * 2.15;
       const rad = 11 + (r() - 0.5) * 1.6;
-      pts.push([13 + Math.cos(a) * rad, 13 + Math.sin(a) * rad]);
+      pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
     }
     return {
-      x: box.x + box.w + 10, y: box.y + box.h / 2 - 13, w: 26, h: 26,
-      ops: [pen(pts, c, 2), { t: "text", x: 8, y: 3, text: "?", size: 18, color: c, weight: 600, write: true }]
+      x: box.x - padX,
+      y: box.y - padY - hlY,
+      w: hlW + 36,
+      h: itemH,
+      ops: [highlightOp, pen(pts, c, 2), { t: "text", x: cx - 5, y: cy - 10, text: "?", size: 18, color: c, weight: 600, write: true }]
     };
   }
   // margin_note: handwritten text with a small arrow pointing back toward the step
@@ -1322,6 +1530,31 @@ export function drawTutorItem(ctx, item, now = performance.now()) {
         ctx.fillStyle = op.accent;
         ctx.fillRect(op.x, op.y, 4, op.h);
         ctx.restore();
+      }
+      ctx.restore();
+    } else if (op.t === "highlight") {
+      ctx.save();
+      ctx.globalAlpha = f;
+      if (op.glow) {
+        ctx.shadowColor = op.glow;
+        ctx.shadowBlur = 14;
+        ctx.shadowOffsetY = 0;
+      }
+      ctx.fillStyle = op.color;
+      roundRect(ctx, op.x, op.y, op.w, op.h, op.r ?? 8);
+      ctx.fill();
+      if (op.border) {
+        ctx.shadowColor = "transparent";
+        ctx.strokeStyle = op.border;
+        ctx.lineWidth = 1.25;
+        roundRect(ctx, op.x + 0.5, op.y + 0.5, op.w - 1, op.h - 1, op.r ?? 8);
+        ctx.stroke();
+      }
+      if (op.barColor) {
+        ctx.shadowColor = "transparent";
+        ctx.fillStyle = op.barColor;
+        roundRect(ctx, op.x, op.y + 2, 3.5, Math.max(4, op.h - 4), 2);
+        ctx.fill();
       }
       ctx.restore();
     } else if (op.t === "fill") {

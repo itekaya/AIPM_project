@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LemanThink Moodle Sync</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      width: 356px;
+      background: #f8fafc;
+      color: #18181b;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .popup-header {
+      background: linear-gradient(135deg, #e60000 0%, #c80000 100%);
+      color: #ffffff;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .popup-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .popup-logo {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.18);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .popup-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      line-height: 1.2;
+    }
+
+    .popup-subtitle {
+      margin: 2px 0 0;
+      font-size: 11px;
+      opacity: 0.9;
+      font-weight: 500;
+    }
+
+    .popup-version {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.2);
+      white-space: nowrap;
+    }
+
+    .popup-main {
+      padding: 14px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .course-card {
+      background: #ffffff;
+      border: 1px solid #e4e4e7;
+      border-radius: 11px;
+      padding: 12px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+
+    .course-card-eyebrow {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #71717a;
+      margin-bottom: 4px;
+    }
+
+    .course-card-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #111827;
+      line-height: 1.3;
+      margin: 0 0 8px;
+      word-break: break-word;
+    }
+
+    .course-card-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .pill--accent {
+      background: #fef2f2;
+      color: #b91c1c;
+      border: 1px solid #fecaca;
+    }
+
+    .pill--neutral {
+      background: #f4f4f5;
+      color: #52525b;
+      border: 1px solid #e4e4e7;
+    }
+
+    .course-card-hint {
+      margin: 6px 0 0;
+      font-size: 12px;
+      color: #52525b;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: #3f3f46;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .field-optional {
+      font-size: 11px;
+      font-weight: 400;
+      color: #71717a;
+    }
+
+    .input-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .input {
+      width: 100%;
+      height: 34px;
+      padding: 6px 10px;
+      border: 1px solid #d4d4d8;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #18181b;
+      font-size: 12.5px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .input:focus {
+      border-color: #e60000;
+      box-shadow: 0 0 0 3px rgba(230, 0, 0, 0.14);
+    }
+
+    .toggle-btn {
+      flex-shrink: 0;
+      height: 34px;
+      padding: 0 10px;
+      border: 1px solid #d4d4d8;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #52525b;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .toggle-btn:hover {
+      background: #f4f4f5;
+      color: #18181b;
+    }
+
+    .sync-btn {
+      width: 100%;
+      border: none;
+      border-radius: 9px;
+      padding: 10px 14px;
+      background: #e60000;
+      color: #ffffff;
+      font-size: 13.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(230, 0, 0, 0.28);
+      transition: background-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+    }
+
+    .sync-btn:hover:not(:disabled) {
+      background: #c80000;
+      box-shadow: 0 4px 10px rgba(200, 0, 0, 0.32);
+    }
+
+    .sync-btn:active:not(:disabled) {
+      transform: translateY(1px);
+      background: #b00000;
+    }
+
+    .sync-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+
+    .spinner {
+      display: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #ffffff;
+      animation: spin 0.7s linear infinite;
+    }
+
+    .sync-btn.is-loading .spinner {
+      display: inline-block;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    .status-banner {
+      padding: 9px 11px;
+      border-radius: 9px;
+      font-size: 12px;
+      line-height: 1.4;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .status-banner[hidden] {
+      display: none;
+    }
+
+    .status-banner--info {
+      background: #f4f4f5;
+      color: #3f3f46;
+      border: 1px solid #e4e4e7;
+    }
+
+    .status-banner--success {
+      background: #ecfdf5;
+      color: #065f46;
+      border: 1px solid #a7f3d0;
+    }
+
+    .status-banner--error {
+      background: #fef2f2;
+      color: #991b1b;
+      border: 1px solid #fecaca;
+    }
+
+    .status-link {
+      color: #c80000;
+      font-weight: 600;
+      text-decoration: none;
+      align-self: flex-start;
+    }
+
+    .status-link:hover {
+      text-decoration: underline;
+    }
+
+    .popup-footer {
+      border-top: 1px solid #e4e4e7;
+      padding-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+
+    .open-app-link {
+      color: #c80000;
+      font-weight: 600;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .open-app-link:hover {
+      text-decoration: underline;
+      color: #990000;
+    }
+
+    .refresh-btn {
+      border: none;
+      background: transparent;
+      color: #52525b;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 5px;
+    }
+
+    .refresh-btn:hover {
+      background: #e4e4e7;
+      color: #18181b;
+    }
+  </style>
+</head>
+<body>
+  <header class="popup-header">
+    <div class="popup-brand">
+      <div class="popup-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+          <path d="M5 9.5C5 5.91 8.13 3 12 3s7 2.91 7 6.5V15c0 3.31-3.13 6-7 6s-7-2.69-7-6V9.5Z" stroke="#ffffff" stroke-width="1.8"/>
+          <path d="M6.2 6.5 5 3.5l3 1.4M17.8 6.5 19 3.5l-3 1.4" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="9.25" cy="10.75" r="1.65" fill="#ffffff"/>
+          <circle cx="14.75" cy="10.75" r="1.65" fill="#ffffff"/>
+          <path d="M10.5 14.2 12 15.8l1.5-1.6" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="popup-title">LemanThink · Prof Hoo</h1>
+        <p class="popup-subtitle">EPFL Moodle Companion</p>
+      </div>
+    </div>
+    <span class="popup-version">v1.0</span>
+  </header>
+
+  <main class="popup-main">
+    <section class="course-card" aria-label="Detected Moodle course">
+      <div class="course-card-eyebrow">Active Tab Course</div>
+      <div id="courseTitle" class="course-card-title">Checking current tab…</div>
+      <div id="courseMeta" class="course-card-meta">
+        <span id="weeksPill" class="pill pill--accent" hidden>0 weeks</span>
+        <span id="itemsPill" class="pill pill--neutral" hidden>0 items</span>
+      </div>
+      <p id="courseHint" class="course-card-hint" hidden></p>
+    </section>
+
+    <form id="syncForm" class="field-group" novalidate>
+      <div class="field">
+        <label class="field-label" for="apiBaseInput">LemanThink Server URL</label>
+        <input
+          id="apiBaseInput"
+          class="input"
+          type="url"
+          placeholder="http://127.0.0.1:3000"
+          value="http://127.0.0.1:3000"
+          autocomplete="url"
+          required
+        >
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="examDateInput">
+          <span>Exam Date</span>
+          <span class="field-optional">Optional</span>
+        </label>
+        <input id="examDateInput" class="input" type="date">
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="accessCodeInput">
+          <span>Access Code</span>
+          <span class="field-optional">Optional</span>
+        </label>
+        <div class="input-row">
+          <input
+            id="accessCodeInput"
+            class="input"
+            type="password"
+            placeholder="If your server requires one"
+            autocomplete="off"
+          >
+          <button id="toggleCodeBtn" class="toggle-btn" type="button" aria-label="Show access code">
+            Show
+          </button>
+        </div>
+      </div>
+
+      <button id="syncBtn" class="sync-btn" type="submit" disabled>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="syncBtnLabel">Sync Course to LemanThink</span>
+      </button>
+    </form>
+
+    <div id="statusBanner" class="status-banner" role="status" aria-live="polite" hidden></div>
+
+    <footer class="popup-footer">
+      <a
+        id="openAppLink"
+        class="open-app-link"
+        href="http://127.0.0.1:3000"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Open LemanThink ↗
+      </a>
+      <button id="refreshBtn" class="refresh-btn" type="button">Rescan page</button>
+    </footer>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

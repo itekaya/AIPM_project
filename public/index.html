@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tutor</title>
+  <title>LemanThink — Prof Hoo AI Study Companion</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -85,6 +85,10 @@
       </div>
       <span class="dock-divider dock-stylus-only" aria-hidden="true"></span>
       <div class="dock-group" role="group">
+        <button type="button" class="icon-btn diagram-trigger" id="diagram-btn" aria-expanded="false" aria-controls="diagram-popover" data-tip="Insert verified graph or physics diagram" aria-label="Insert verified graph or physics diagram" data-s-attr="aria-label:ui.diagramTip;data-tip:ui.diagramTip">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15c2-5 4-7 6-4s4 1 6-6"/></svg>
+          <span class="diagram-trigger-label" data-s="ui.diagramBtn">Graph / Diagram</span>
+        </button>
         <button type="button" class="icon-btn" id="slides-btn" data-tip="Course slides" aria-label="Course slides" data-s-attr="aria-label:ui.courseSlides;data-tip:ui.courseSlides">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
         </button>
@@ -115,6 +119,16 @@
     </div>
 
   </header>
+
+  <aside id="diagram-popover" class="diagram-popover" aria-label="Insert verified graph or physics diagram" hidden></aside>
+
+  <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">
+    <div class="drop-overlay-card">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <strong data-s="ui.dropPhotoHint">Drop image onto canvas to attach or place</strong>
+      <span>PNG, JPG, or screenshot of handwritten math</span>
+    </div>
+  </div>
 
   <aside id="metrics-panel" class="metrics-panel" aria-label="Live Telemetry" hidden data-s-attr="aria-label:ui.metricsTitle">
     <div class="metrics-head">
@@ -174,11 +188,17 @@
         <button type="button" id="check-work" class="icon-btn check-work" data-tip="Check my work" aria-label="Check my work" disabled data-s-attr="aria-label:ui.checkWork;data-tip:ui.checkWork">
           <svg viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></svg>
         </button>
-        <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>
-        <button type="button" id="photo-btn" class="photo-btn" data-tip="Snap or upload photo of your work" aria-label="Snap or upload photo of your work" data-s-attr="aria-label:ui.snapPhoto;data-tip:ui.snapPhoto">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg>
-          <span class="photo-btn-label" data-s="ui.photoBtn">Photo</span>
-        </button>
+        <input type="file" id="photo-input" accept="image/*" hidden>
+        <div class="photo-actions" id="photo-actions">
+          <button type="button" id="webcam-btn" class="photo-btn webcam-btn" data-tip="Snap paper math with your webcam" aria-label="Snap paper math with your webcam" data-s-attr="aria-label:ui.webcamTip;data-tip:ui.webcamTip">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg>
+            <span class="photo-btn-label" data-s="ui.webcamBtn">Camera</span>
+          </button>
+          <button type="button" id="photo-btn" class="photo-btn upload-btn" data-tip="Upload photo of your work" aria-label="Upload photo of your work" data-s-attr="aria-label:ui.photoUploadTip;data-tip:ui.photoUploadTip">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+            <span class="photo-btn-label" data-s="ui.photoBtn">Photo</span>
+          </button>
+        </div>
         <textarea id="prompt" rows="1" inputmode="text" enterkeyhint="send" placeholder="Ask anything, or write on the page and press send" aria-label="Message" data-s-attr="aria-label:ui.message;placeholder:ui.messagePlaceholder"></textarea>
         <button type="submit" id="send" class="send-btn" aria-label="Send" data-s-attr="aria-label:ui.send">
           <svg viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>

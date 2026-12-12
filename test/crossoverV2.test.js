@@ -41,7 +41,9 @@ test("disableFreeFallback blocks OpenRouter :free candidates by default and hono
   const silent = { log() {}, error() {} };
   const env = { GROQ_API_KEY_1: "gsk-1", OPENROUTER_API_KEY_1: "sk-or-1" };
   const locked = new KeyPool({ env, config: defaultConfig, logger: silent });
-  assert.equal(locked.status().roles.tutor[0], "Groq (qwen/qwen3.8-27b)");
+  assert.equal(locked.status().roles.tutor[0], "Gemini (gemini-2.5-flash)");
+  assert.equal(locked.status().roles.tutor[1], "Groq (qwen/qwen3.8-27b)");
+  assert.equal(locked.status().activeKey, "Groq key 1");
   assert.ok(!locked.status().roles.tutor.some((r) => r.includes(":free")));
 
   const optIn = new KeyPool({ env: { ...env, DISABLE_FREE_FALLBACK: "false" }, config: defaultConfig, logger: silent });

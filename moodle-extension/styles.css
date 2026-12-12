@@ -1,0 +1,369 @@
+/* LemanThink — EPFL Moodle Companion
+   All rules are strictly scoped to .lt-moodle-* / #lt-moodle-banner to prevent
+   any style collision with Moodle Boost / Classic themes. */
+
+#lt-moodle-banner,
+#lt-moodle-banner *,
+.lt-moodle-ask-btn,
+.lt-moodle-ask-btn * {
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+@keyframes lt-moodle-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes lt-moodle-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Floating Sync Banner
+   --------------------------------------------------------------------------- */
+
+#lt-moodle-banner.lt-moodle-banner {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2147483000;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  background: #ffffff;
+  color: #18181b;
+  border: 1px solid rgba(24, 24, 27, 0.1);
+  border-radius: 14px;
+  box-shadow:
+    0 18px 40px -12px rgba(15, 23, 42, 0.28),
+    0 4px 12px -2px rgba(15, 23, 42, 0.12);
+  overflow: hidden;
+  line-height: 1.4;
+  font-size: 13px;
+  text-align: left;
+  animation: lt-moodle-slide-in 0.22s ease-out;
+}
+
+.lt-moodle-banner-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px;
+  background: linear-gradient(135deg, #e60000 0%, #c80000 100%);
+  color: #ffffff;
+}
+
+.lt-moodle-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.lt-moodle-brand-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lt-moodle-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.lt-moodle-close-btn {
+  appearance: none;
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  padding: 0;
+  margin: 0;
+  font-size: 17px;
+  line-height: 1;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.lt-moodle-close-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.lt-moodle-close-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+}
+
+.lt-moodle-banner-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lt-moodle-course-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #111827;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.lt-moodle-stats {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.lt-moodle-date-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+
+.lt-moodle-date-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #52525b;
+  white-space: nowrap;
+}
+
+.lt-moodle-date-input {
+  flex: 1;
+  min-width: 0;
+  max-width: 152px;
+  height: 30px;
+  padding: 4px 8px;
+  border: 1px solid #d4d4d8;
+  border-radius: 7px;
+  background: #fafafa;
+  color: #18181b;
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.lt-moodle-date-input:focus {
+  border-color: #e60000;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(230, 0, 0, 0.14);
+}
+
+.lt-moodle-sync-btn {
+  appearance: none;
+  width: 100%;
+  border: none;
+  border-radius: 9px;
+  padding: 10px 14px;
+  margin: 0;
+  background: #e60000;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(230, 0, 0, 0.28);
+  transition: background-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+  text-transform: none;
+}
+
+.lt-moodle-sync-btn:hover:not(:disabled) {
+  background: #c80000;
+  box-shadow: 0 4px 10px rgba(200, 0, 0, 0.34);
+}
+
+.lt-moodle-sync-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  background: #b00000;
+}
+
+.lt-moodle-sync-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.lt-moodle-sync-btn:focus-visible {
+  outline: 2px solid #e60000;
+  outline-offset: 2px;
+}
+
+.lt-moodle-spinner {
+  display: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  animation: lt-moodle-spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+.lt-moodle-btn-loading .lt-moodle-spinner {
+  display: inline-block;
+}
+
+.lt-moodle-status {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lt-moodle-status[hidden] {
+  display: none;
+}
+
+.lt-moodle-status--info {
+  background: #f4f4f5;
+  color: #3f3f46;
+  border: 1px solid #e4e4e7;
+}
+
+.lt-moodle-status--success {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+.lt-moodle-status--error {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+.lt-moodle-status-text {
+  font-weight: 500;
+}
+
+.lt-moodle-status-link {
+  color: #c80000;
+  font-weight: 600;
+  text-decoration: none;
+  align-self: flex-start;
+}
+
+.lt-moodle-status-link:hover {
+  text-decoration: underline;
+  color: #a30000;
+}
+
+/* ---------------------------------------------------------------------------
+   Per-Activity Inline "Ask Prof Hoo" Pill
+   --------------------------------------------------------------------------- */
+
+.lt-moodle-ask-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 0 10px;
+  padding: 4px 10px;
+  border: 1px solid rgba(230, 0, 0, 0.32);
+  border-radius: 999px;
+  background: #ffffff;
+  color: #c80000;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
+  vertical-align: middle;
+  white-space: nowrap;
+  cursor: pointer;
+  text-transform: none;
+  text-decoration: none;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.1s ease;
+}
+
+.lt-moodle-ask-btn .lt-moodle-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.lt-moodle-ask-btn:hover:not(:disabled) {
+  background: #e60000;
+  border-color: #e60000;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(230, 0, 0, 0.25);
+}
+
+.lt-moodle-ask-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  background: #c80000;
+  border-color: #c80000;
+}
+
+.lt-moodle-ask-btn:focus-visible {
+  outline: 2px solid #e60000;
+  outline-offset: 2px;
+}
+
+.lt-moodle-ask-btn:disabled,
+.lt-moodle-ask-btn--loading {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+/* ---------------------------------------------------------------------------
+   Responsive Adjustments
+   --------------------------------------------------------------------------- */
+
+@media (max-width: 520px) {
+  #lt-moodle-banner.lt-moodle-banner {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: auto;
+    max-width: none;
+  }
+
+  .lt-moodle-ask-btn {
+    margin-left: 0;
+    margin-top: 6px;
+  }
+}

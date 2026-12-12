@@ -19,6 +19,8 @@ import { createExamPage } from "./examPage.js";
 import { createExplainMode } from "./explainMode.js";
 import { createReviewMode } from "./reviewMode.js";
 import { createTelemetryPanel } from "./telemetryPanel.js";
+import { createWebcamModal } from "./webcamModal.js";
+import { createDiagramPopover } from "./diagramPopover.js";
 
 applyStrings();   // fills the static HTML from strings.js before anything reads it
 const $ = (sel) => document.querySelector(sel);
@@ -38,7 +40,12 @@ const photoChip = $("#photo-chip");
 const photoThumbEl = $("#photo-thumb");
 const photoNameEl = $("#photo-name");
 const photoInputEl = $("#photo-input");
+const photoActionsEl = $("#photo-actions");
 const photoBtn = $("#photo-btn");
+const webcamBtn = $("#webcam-btn");
+const dropOverlayEl = $("#drop-overlay");
+const diagramBtn = $("#diagram-btn");
+const diagramPopoverEl = $("#diagram-popover");
 const regionChip = $("#region-chip");
 const inkChip = $("#ink-chip");
 const toolButtons = [...document.querySelectorAll("[data-tool]")];
@@ -127,8 +134,14 @@ function updateComposer() {
   const checkBtn = $("#check-work");
   checkBtn.hidden = state.mode === "explain" || state.inputMode === "laptop";
   checkBtn.disabled = state.examLocked || state.waiting || Boolean(reviewMode?.isBusy()) || !(hasRegion ? board.strokesInSelection(board.selection).length : hasInk);
+  if (photoActionsEl) photoActionsEl.hidden = state.mode === "explain";
   photoBtn.hidden = state.mode === "explain";
   photoBtn.disabled = state.examLocked || state.waiting;
+  if (webcamBtn) {
+    webcamBtn.hidden = state.mode === "explain";
+    webcamBtn.disabled = state.examLocked || state.waiting;
+  }
+  if (diagramBtn) diagramBtn.disabled = state.examLocked;
   sendBtn.disabled = state.examLocked || (!busy && !promptEl.value.trim() && !hasPhoto && !hasRegion && !hasInk);
 }
 
@@ -272,8 +285,34 @@ function clearPhoto() {
   updateComposer();
 }
 
+const webcamModal = createWebcamModal({
+  onCapture: (file) => attachPhoto(file),
+  onFallbackUpload: () => {
+    if (!state.examLocked && !state.waiting) photoInputEl.click();
+  },
+  onError: (msg) => showMessage(msg, "error")
+});
+
+const diagramPopover = diagramBtn && diagramPopoverEl
+  ? createDiagramPopover({
+    triggerBtn: diagramBtn,
+    popoverEl: diagramPopoverEl,
+    onInsertDiagram({ diagram, assertionsPassed, meta, title, template }) {
+      const anchor = nextAnchor(null);
+      state.lastItem = board.addVerifiedDiagram(diagram, { title, assertionsPassed, meta, template, anchor });
+      pageView.markDirty();
+      updateComposer();
+      showMessage(S.diagramInsertedToast);
+    },
+    onError: (msg) => showMessage(msg, "error")
+  })
+  : null;
+
 photoBtn.addEventListener("click", () => {
   if (!state.examLocked && !state.waiting) photoInputEl.click();
+});
+webcamBtn?.addEventListener("click", () => {
+  if (!state.examLocked && !state.waiting) webcamModal.open();
 });
 photoInputEl.addEventListener("change", () => {
   const file = photoInputEl.files?.[0];
@@ -337,18 +376,43 @@ window.addEventListener("paste", (e) => {
   }
 });
 
-// Ergonomic laptop drag-and-drop onto page view attaches photo directly in Mode A.
+// Ergonomic desktop drag-and-drop directly onto the canvas (Mode A attaches to composer; Mode B places on canvas).
 const viewPageEl = $("#view-page");
+let dragDepth = 0;
+const showDropOverlay = (show) => {
+  if (dropOverlayEl) dropOverlayEl.hidden = !show;
+};
+const hasFileDrag = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+
+viewPageEl.addEventListener("dragenter", (e) => {
+  if (state.examLocked || state.mode === "explain" || !hasFileDrag(e)) return;
+  e.preventDefault();
+  dragDepth++;
+  showDropOverlay(true);
+});
 viewPageEl.addEventListener("dragover", (e) => {
-  if (state.inputMode !== "laptop" || state.mode === "explain") return;
-  if ([...(e.dataTransfer?.types || [])].includes("Files")) e.preventDefault();
+  if (state.examLocked || state.mode === "explain" || !hasFileDrag(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+});
+viewPageEl.addEventListener("dragleave", (e) => {
+  if (!hasFileDrag(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) showDropOverlay(false);
 });
 viewPageEl.addEventListener("drop", (e) => {
-  if (state.inputMode !== "laptop" || state.mode === "explain") return;
+  dragDepth = 0;
+  showDropOverlay(false);
+  if (state.examLocked || state.mode === "explain") return;
   const file = [...(e.dataTransfer?.files || [])].find((f) => f.type.startsWith("image/"));
   if (!file) return;
   e.preventDefault();
-  attachPhoto(file);
+  if (state.inputMode === "laptop") {
+    attachPhoto(file);
+  } else {
+    board.pasteImage(file, { dropPoint: board.toDoc(e) });
+    showMessage(S.imagePasted);
+  }
 });
 
 // ---------- composer ----------
@@ -394,8 +458,17 @@ const pageView = createPageView({
     state.lastItem = null;
     clearPhoto();
     slidePicker.reset();
+    diagramPopover?.close();
     examPage.open(doc, page);
-    switchMode(page?.mode === "explain" ? "explain" : "ask", { save: false });
+    let requestedMode = null;
+    try {
+      requestedMode = sessionStorage.getItem("lemanthink-open-mode");
+      if (requestedMode) sessionStorage.removeItem("lemanthink-open-mode");
+    } catch {
+      // Ignore storage failures.
+    }
+    const initialMode = requestedMode === "explain" ? "explain" : (page?.mode === "explain" ? "explain" : "ask");
+    switchMode(initialMode, { save: false });
     state.token++; // an answer still pending for the previous page is dropped
     if (state.waiting) setWaiting(false);
     promptEl.value = "";
@@ -459,6 +532,8 @@ const examPage = createExamPage({
   onExamPage(isExam) {
     $(".mode-switch").hidden = isExam;
     $("#clear").hidden = isExam;
+    if (diagramBtn) diagramBtn.hidden = isExam;
+    if (isExam) diagramPopover?.close();
   }
 });
 $("#slides-btn").addEventListener("click", () => slidePicker.toggle());

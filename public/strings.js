@@ -1,6 +1,6 @@
 // All UI text lives here so it can be reviewed and translated in one place.
 export const S = {
-  appName: "Tutor",
+  appName: "LemanThink",
 
   // labels
   course: "Course",
@@ -9,6 +9,8 @@ export const S = {
   pageN: (n) => `Page ${n}`,
   courses: "Courses",
   newCourse: "New course",
+  syncMoodle: "Sync from Moodle",
+  openMoodleDemo: "Open EPFL Moodle Demo →",
   newNotebook: "+ Notebook",
   newPage: "+ Page",
   rename: "Rename",
@@ -223,9 +225,15 @@ export const S = {
   },
   onboarding: {
     welcomeTitle: (app) => `Welcome to ${app}`,
-    pitch: "Your course, your handwriting, a tutor that knows both.",
-    steps: ["Create a course.", "Add your slides, exercises and past exams.", "Check the course map the app builds from them.", "Open the whiteboard and ask questions. Mock exams and flashcards are there when you want them."],
-    createFirst: "Create my first course"
+    pitch: "Your EPFL courses, your handwritten work, and Prof Hoo — a Socratic study companion that guides without spoiling.",
+    steps: [
+      "Sync your EPFL Moodle weeks in one click — or create a course from scratch.",
+      "Follow your personalized Exam-Readiness Study Plan and weekly mastery heatmap.",
+      "Write, snap a paper photo, or insert math-verified diagrams on the Whiteboard.",
+      "Drill weak concepts with spaced-repetition flashcards, Audio Train Mode, and mock exams."
+    ],
+    createFirst: "Create a course",
+    syncFirst: "Sync from Moodle"
   },
   setup: {
     title: "Set up your course",
@@ -242,12 +250,21 @@ export const S = {
     writeText: "Open the whiteboard: write or circle something and the tutor answers on the page, using your course.",
     writeCta: "Open the whiteboard"
   },
-  tabs: { materials: "Materials", map: "Course map", notebooks: "Notebooks", practice: "Practice" },
+  tabs: {
+    "study-plan": "Study Plan",
+    materials: "Materials",
+    map: "Course Map",
+    notebooks: "Whiteboard",
+    practice: "Practice",
+    ta: "TA / Prof View"
+  },
   tabIntro: {
-    materials: "The files the tutor, the mock exams and the flashcards are built from.",
-    map: "A mind map of the course. Bigger bubbles matter more, colours show your mastery, arrows say what to learn first. Click a bubble for its details.",
-    notebooks: "Your whiteboards. Write by hand or type, circle something, and the tutor answers on the page.",
-    practice: "On demand: flashcards to review and mock exams to take."
+    "study-plan": "Track exam readiness week by week, clear today's priority blocks, and jump straight into practice.",
+    materials: "The course slides, exercise sheets, and past exams powering Prof Hoo, mock exams, and flashcards.",
+    map: "A concept map of the course. Bigger bubbles weigh more on exams, colors show your mastery, and arrows show prerequisites.",
+    notebooks: "Your whiteboards. Write with a stylus, snap or drop a photo of paper math, insert verified graphs, and get Socratic hints.",
+    practice: "On demand: spaced-repetition flashcards, Audio Train Mode, and verified mock exams.",
+    ta: "B2B professor & TA governance console: instant AI kill switch, live latency & cost telemetry, flagged hint queue, and anonymous misconception hotspots."
   },
   practiceNeedsMap: "Flashcards and mock exams are built from the course map. Add your material first and wait for the map.",
   newExamBtn: "New mock exam…",
@@ -336,13 +353,20 @@ export const S = {
     metrics: "Live Telemetry",
     metricsTitle: "Live Telemetry",
     metricsSub: "Non-internal student turns from GET /api/telemetry/summary",
-    metricsRefresh: "Refresh"
+    metricsRefresh: "Refresh",
+    diagramTip: "Insert verified graph or physics diagram",
+    diagramBtn: "Graph / Diagram",
+    webcamTip: "Snap paper math with your webcam",
+    webcamBtn: "Camera",
+    dropPhotoHint: "Drop image onto canvas to attach or place",
+    photoUploadTip: "Upload photo of your work"
   },
 
   // Mode A / Mode B parity & Socratic tutor UI
-  composerPlaceholderLaptop: "Ask a question, paste (Ctrl+V), or snap a photo…",
+  composerPlaceholderLaptop: "Ask Prof Hoo, paste (Ctrl+V), drop an image, or snap a webcam photo…",
   photoAttachedToast: "Photo attached. Add a question or press Send.",
   photoReadFailed: "That photo could not be read. Try another image.",
+  diagramInsertedToast: "✓ Math-verified diagram inserted on your canvas.",
   flagWrongHint: "Flag wrong hint",
   flaggedForTa: "Flagged for TA review",
   flagFailed: "Could not save the flag. Please try again.",

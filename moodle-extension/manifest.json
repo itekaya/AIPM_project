@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "LemanThink — EPFL Moodle Companion",
+  "version": "1.0.0",
+  "description": "Sync EPFL Moodle courses, weekly topics, and study resources into LemanThink and ask Prof Hoo directly from any activity.",
+  "permissions": [
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://moodle.epfl.ch/*",
+    "http://127.0.0.1:3000/*",
+    "http://localhost:3000/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://moodle.epfl.ch/*",
+        "http://127.0.0.1:3000/moodle-demo.html*",
+        "http://localhost:3000/moodle-demo.html*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "styles.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "LemanThink Moodle Sync"
+  }
+}

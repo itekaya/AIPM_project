@@ -1,0 +1,2269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Analysis I &amp; Physics I — EPFL Moodle Demo Course</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap">
+  <style>
+    :root {
+      --paper: #FCFBF8;
+      --surface: #FFFFFF;
+      --surface-subtle: #F7F5F0;
+      --ink: #262626;
+      --ink-secondary: #52524E;
+      --ink-muted: #76756F;
+      --border: #E8E5DD;
+      --border-strong: #D6D1C6;
+      --epfl-red: #E60000;
+      --epfl-red-hover: #C20000;
+      --epfl-red-soft: #FDF2F2;
+      --epfl-red-ring: rgba(230, 0, 0, 0.22);
+      --emerald: #168A57;
+      --emerald-soft: #ECF9F3;
+      --emerald-border: #B7E4CF;
+      --amber: #C97A12;
+      --amber-soft: #FEF7EC;
+      --amber-border: #F5D7A8;
+      --coral: #D92D20;
+      --coral-soft: #FEF3F2;
+      --coral-border: #FECDCA;
+      --slate-soft: #F3F4F6;
+      --slate-ink: #374151;
+      --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+      --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-coach: "Caveat", "Bradley Hand", "Segoe Script", cursive;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --shadow-xs: 0 1px 2px rgba(38, 38, 38, 0.04);
+      --shadow-sm: 0 2px 8px rgba(38, 38, 38, 0.06);
+      --shadow-float: 0 10px 32px rgba(38, 38, 38, 0.14), 0 2px 6px rgba(38, 38, 38, 0.06);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: 84px;
+    }
+
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      padding-bottom: 112px;
+    }
+
+    a {
+      color: inherit;
+    }
+
+    button {
+      font: inherit;
+      cursor: pointer;
+    }
+
+    button:focus-visible,
+    a:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--epfl-red);
+      outline-offset: 2px;
+    }
+
+    /* ---------- EPFL Moodle Top Navigation ---------- */
+
+    .moodle-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: var(--surface);
+      border-top: 4px solid var(--epfl-red);
+      border-bottom: 1px solid var(--border);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .moodle-header-inner {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 11px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand-cluster {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .epfl-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      flex-shrink: 0;
+    }
+
+    .epfl-logo-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--epfl-red);
+      color: #FFFFFF;
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: 0.08em;
+      padding: 4px 8px;
+      border-radius: 4px;
+      line-height: 1.1;
+    }
+
+    .moodle-wordmark {
+      font-weight: 600;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .moodle-wordmark .dot {
+      color: var(--epfl-red);
+      margin: 0 3px;
+      font-weight: 700;
+    }
+
+    .header-divider {
+      width: 1px;
+      height: 20px;
+      background: var(--border-strong);
+      flex-shrink: 0;
+    }
+
+    .breadcrumb {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .breadcrumb ol {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .breadcrumb li {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .breadcrumb li + li::before {
+      content: "/";
+      color: var(--border-strong);
+      font-weight: 500;
+    }
+
+    .breadcrumb .crumb-current {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .sandbox-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      white-space: nowrap;
+    }
+
+    .sandbox-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--emerald);
+      flex-shrink: 0;
+    }
+
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 6px 12px;
+      transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .back-link:hover {
+      border-color: var(--ink);
+      background: var(--surface-subtle);
+    }
+
+    /* ---------- Main 2-Column Moodle Workspace ---------- */
+
+    .page-shell {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+      display: grid;
+      grid-template-columns: 264px minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    /* ---------- Left Sidebar Course Index ---------- */
+
+    .sidebar {
+      position: sticky;
+      top: 76px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .sidebar-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-xs);
+      overflow: hidden;
+    }
+
+    .sidebar-head {
+      padding: 13px 16px 11px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .sidebar-title {
+      margin: 0;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
+    }
+
+    .sidebar-code {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      background: var(--surface-subtle);
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+
+    .week-nav {
+      list-style: none;
+      margin: 0;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .week-nav a {
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      text-decoration: none;
+      color: var(--ink-secondary);
+      border-left: 3px solid transparent;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .week-nav a:hover {
+      background: var(--surface-subtle);
+      color: var(--ink);
+    }
+
+    .week-nav a.is-active {
+      background: var(--epfl-red-soft);
+      color: var(--ink);
+      border-left-color: var(--epfl-red);
+      font-weight: 600;
+    }
+
+    .week-nav-num {
+      font-family: var(--font-display);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      text-align: center;
+      background: var(--surface-subtle);
+      border-radius: 6px;
+      padding: 2px 0;
+    }
+
+    .week-nav a.is-active .week-nav-num {
+      background: #FFFFFF;
+      color: var(--epfl-red);
+    }
+
+    .week-nav-label {
+      font-size: 12.5px;
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .week-nav-count {
+      font-size: 11px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sidebar-bridge {
+      padding: 14px 16px;
+      background: linear-gradient(180deg, #FFFFFF 0%, #FAF8F3 100%);
+    }
+
+    .bridge-eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--emerald);
+      margin-bottom: 6px;
+    }
+
+    .bridge-copy {
+      margin: 0 0 10px;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      line-height: 1.45;
+    }
+
+    .bridge-stats {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .bridge-pill {
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ---------- Main Content Column ---------- */
+
+    .course-main {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    /* ---------- Hero Banner ---------- */
+
+    .hero-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      padding: 26px 28px 24px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--epfl-red) 0%, var(--epfl-red) 38%, transparent 100%);
+    }
+
+    .hero-eyebrow-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .course-code-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--epfl-red);
+      background: var(--epfl-red-soft);
+      border: 1px solid rgba(230, 0, 0, 0.16);
+      border-radius: 999px;
+      padding: 4px 11px;
+    }
+
+    .hero-meta-chips {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .hero-meta-chips span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 10px;
+    }
+
+    .hero-title {
+      margin: 0 0 8px;
+      font-family: var(--font-display);
+      font-size: clamp(24px, 3vw, 31px);
+      font-weight: 600;
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .hero-subtitle {
+      margin: 0 0 20px;
+      font-size: 14.5px;
+      color: var(--ink-secondary);
+      max-width: 68ch;
+    }
+
+    .hero-controls {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding: 16px 18px;
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    .exam-date-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 220px;
+    }
+
+    .exam-date-label-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .exam-date-group label {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-secondary);
+    }
+
+    .exam-countdown {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--amber);
+      background: var(--amber-soft);
+      border: 1px solid var(--amber-border);
+      border-radius: 999px;
+      padding: 1px 8px;
+    }
+
+    .exam-date-input {
+      appearance: none;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      min-height: 40px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .exam-date-input:hover {
+      border-color: var(--ink-muted);
+    }
+
+    .exam-date-input:focus {
+      border-color: var(--epfl-red);
+      box-shadow: 0 0 0 3px var(--epfl-red-ring);
+      outline: none;
+    }
+
+    .hero-cta-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .sync-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      background: var(--epfl-red);
+      color: #FFFFFF;
+      border: 1px solid var(--epfl-red);
+      border-radius: var(--radius-sm);
+      padding: 11px 20px;
+      min-height: 42px;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.005em;
+      box-shadow: 0 2px 6px rgba(230, 0, 0, 0.24);
+      transition: background-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .sync-btn:hover:not(:disabled) {
+      background: var(--epfl-red-hover);
+      border-color: var(--epfl-red-hover);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(230, 0, 0, 0.28);
+    }
+
+    .sync-btn:active:not(:disabled) {
+      transform: translateY(0);
+    }
+
+    .sync-btn:disabled {
+      opacity: 0.78;
+      cursor: wait;
+    }
+
+    .sync-btn.is-success {
+      background: var(--emerald);
+      border-color: var(--emerald);
+      box-shadow: 0 2px 8px rgba(22, 138, 87, 0.24);
+    }
+
+    .spinner {
+      width: 15px;
+      height: 15px;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #FFFFFF;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* ---------- Inline Sync Status Banner ---------- */
+
+    .sync-status {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 13.5px;
+    }
+
+    .sync-status[hidden] {
+      display: none;
+    }
+
+    .sync-status-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .sync-status.is-loading {
+      background: var(--surface-subtle);
+      border-color: var(--border-strong);
+      color: var(--ink);
+    }
+
+    .sync-status.is-loading .status-spinner {
+      width: 16px;
+      height: 16px;
+      border: 2px solid rgba(38, 38, 38, 0.16);
+      border-top-color: var(--epfl-red);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
+
+    .sync-status.is-success {
+      background: var(--emerald-soft);
+      border-color: var(--emerald-border);
+      color: #0F5E3B;
+      font-weight: 500;
+    }
+
+    .sync-status.is-error {
+      background: var(--coral-soft);
+      border-color: var(--coral-border);
+      color: #9A1F16;
+    }
+
+    .sync-status-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .status-action-btn {
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 6px;
+      border: 1px solid currentColor;
+      background: #FFFFFF;
+      color: inherit;
+      text-decoration: none;
+      transition: background-color 0.15s ease;
+    }
+
+    .status-action-btn:hover {
+      background: rgba(255, 255, 255, 0.72);
+    }
+
+    /* ---------- Curriculum Controls Bar ---------- */
+
+    .curriculum-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+    }
+
+    .toolbar-notice {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .toolbar-notice svg {
+      width: 16px;
+      height: 16px;
+      color: var(--ink-muted);
+      flex-shrink: 0;
+    }
+
+    .excerpt-toggle-btn {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .excerpt-toggle-btn:hover {
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
+
+    /* ---------- Week Sections ---------- */
+
+    .weeks-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .week-section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-xs);
+      overflow: hidden;
+      transition: border-color 0.15s ease;
+    }
+
+    .week-section:hover {
+      border-color: var(--border-strong);
+    }
+
+    .week-header {
+      padding: 18px 22px 15px;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, #FFFFFF 0%, #FCFBF8 100%);
+    }
+
+    .week-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
+
+    .week-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .week-num-pill {
+      font-family: var(--font-display);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 2px 9px;
+    }
+
+    .track-pill {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .track-pill.track-math {
+      color: #7C2D12;
+      background: #FFF7ED;
+      border: 1px solid #FED7AA;
+    }
+
+    .track-pill.track-physics {
+      color: #1E3A8A;
+      background: #EFF6FF;
+      border: 1px solid #BFDBFE;
+    }
+
+    .week-item-count {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .week-title {
+      margin: 0 0 11px;
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+
+    .topic-chips {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .topic-chip {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 10px;
+    }
+
+    /* ---------- Resource List ---------- */
+
+    .resource-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .resource-item {
+      padding: 16px 22px;
+      border-bottom: 1px solid var(--border);
+      transition: background-color 0.15s ease;
+    }
+
+    .resource-item:last-child {
+      border-bottom: 0;
+    }
+
+    .resource-item:target {
+      background: var(--epfl-red-soft);
+    }
+
+    .resource-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 9px;
+    }
+
+    .resource-heading {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .resource-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: var(--radius-sm);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      border: 1px solid transparent;
+    }
+
+    .resource-icon svg {
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .type-slides .resource-icon {
+      background: var(--epfl-red-soft);
+      border-color: rgba(230, 0, 0, 0.16);
+      color: var(--epfl-red);
+    }
+
+    .type-exercises .resource-icon {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: var(--amber);
+    }
+
+    .type-notes .resource-icon {
+      background: var(--emerald-soft);
+      border-color: var(--emerald-border);
+      color: var(--emerald);
+    }
+
+    .resource-title-link {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink);
+      text-decoration: none;
+      line-height: 1.3;
+    }
+
+    .resource-title-link:hover {
+      color: var(--epfl-red);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .resource-type-badge {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 8px;
+      border-radius: 6px;
+      flex-shrink: 0;
+    }
+
+    .type-slides .resource-type-badge {
+      background: var(--slate-soft);
+      color: var(--slate-ink);
+    }
+
+    .type-exercises .resource-type-badge {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
+    .type-notes .resource-type-badge {
+      background: var(--emerald-soft);
+      color: var(--emerald);
+    }
+
+    .item-excerpt {
+      margin-left: 45px;
+      padding: 10px 13px;
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--border-strong);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--ink-secondary);
+    }
+
+    body.compact-excerpts .item-excerpt {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* ---------- Footer ---------- */
+
+    .moodle-footer {
+      margin-top: 8px;
+      padding: 16px 4px 0;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    /* ---------- Floating Sticky LemanThink Companion Bar ---------- */
+
+    .companion-bar {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 10px 12px 10px 14px;
+      box-shadow: var(--shadow-float);
+      max-width: calc(100vw - 32px);
+    }
+
+    .companion-identity {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .owl-avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--paper);
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .companion-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .companion-brand {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .companion-count {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 1px 7px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .companion-voice {
+      font-family: var(--font-coach);
+      font-size: 17px;
+      line-height: 1.15;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+
+    .companion-voice.is-success {
+      color: var(--emerald);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .companion-voice.is-error {
+      color: var(--coral);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .companion-sync-btn {
+      padding: 9px 15px;
+      min-height: 38px;
+      font-size: 13px;
+    }
+
+    /* ---------- Responsive Adjustments ---------- */
+
+    @media (max-width: 960px) {
+      .page-shell {
+        grid-template-columns: 1fr;
+        padding: 18px 16px 40px;
+      }
+
+      .sidebar {
+        position: static;
+      }
+
+      .week-nav {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 6px;
+      }
+
+      .sidebar-bridge {
+        display: none;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .moodle-header-inner {
+        padding: 10px 14px;
+      }
+
+      .header-divider {
+        display: none;
+      }
+
+      .hero-card {
+        padding: 20px 18px;
+      }
+
+      .hero-controls {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .hero-cta-wrap,
+      .sync-btn {
+        width: 100%;
+      }
+
+      .resource-item {
+        padding: 14px 16px;
+      }
+
+      .item-excerpt {
+        margin-left: 0;
+        margin-top: 8px;
+      }
+
+      .companion-bar {
+        left: 12px;
+        right: 12px;
+        bottom: 12px;
+        justify-content: space-between;
+        padding: 9px 10px;
+      }
+
+      .companion-voice {
+        max-width: 150px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- EPFL Moodle Classic Header -->
+  <header class="moodle-header">
+    <div class="moodle-header-inner">
+      <div class="brand-cluster">
+        <a class="epfl-mark" href="#top" aria-label="EPFL Moodle Home">
+          <span class="epfl-logo-badge">EPFL</span>
+          <span class="moodle-wordmark">EPFL<span class="dot">·</span>Moodle</span>
+        </a>
+        <span class="header-divider" aria-hidden="true"></span>
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <ol>
+            <li><span>Home</span></li>
+            <li><span>Courses</span></li>
+            <li><span>SB</span></li>
+            <li><span>BA1</span></li>
+            <li><span class="crumb-current" aria-current="page">MATH-101-PHYS-101</span></li>
+          </ol>
+        </nav>
+      </div>
+
+      <div class="header-actions">
+        <span class="sandbox-badge" title="Synthetic curriculum page containing zero personally identifiable information">
+          <span class="sandbox-dot" aria-hidden="true"></span>
+          Demo Sandbox · Zero PII
+        </span>
+        <a class="back-link" href="/#/">← Back to LemanThink</a>
+      </div>
+    </div>
+  </header>
+
+  <div id="top" class="page-shell">
+    <!-- Left Sidebar: Weekly Jump Links & DOM Readiness -->
+    <aside class="sidebar" aria-label="Course navigation">
+      <div class="sidebar-card">
+        <div class="sidebar-head">
+          <h2 class="sidebar-title">Course Index</h2>
+          <span class="sidebar-code">BA1 · 6 Weeks</span>
+        </div>
+        <ul class="week-nav" id="week-nav">
+          <li>
+            <a href="#week-1" data-nav-week="1" class="is-active">
+              <span class="week-nav-num">W1</span>
+              <span class="week-nav-label">Limits, Continuity &amp; ε–δ Proofs</span>
+              <span class="week-nav-count">3</span>
+            </a>
+          </li>
+          <li>
+            <a href="#week-2" data-nav-week="2">
+              <span class="week-nav-num">W2</span>
+              <span class="week-nav-label">Differentiation, Taylor &amp; L'Hôpital</span>
+              <span class="week-nav-count">3</span>
+            </a>
+          </li>
+          <li>
+            <a href="#week-3" data-nav-week="3">
+              <span class="week-nav-num">W3</span>
+              <span class="week-nav-label">Integration &amp; Improper Integrals</span>
+              <span class="week-nav-count">3</span>
+            </a>
+          </li>
+          <li>
+            <a href="#week-4" data-nav-week="4">
+              <span class="week-nav-num">W4</span>
+              <span class="week-nav-label">Kinematics &amp; Reference Frames</span>
+              <span class="week-nav-count">3</span>
+            </a>
+          </li>
+          <li>
+            <a href="#week-5" data-nav-week="5">
+              <span class="week-nav-num">W5</span>
+              <span class="week-nav-label">Newton's Laws &amp; Free-Body Diagrams</span>
+              <span class="week-nav-count">3</span>
+            </a>
+          </li>
+          <li>
+            <a href="#week-6" data-nav-week="6">
+              <span class="week-nav-num">W6</span>
+              <span class="week-nav-label">Work, Energy &amp; Collisions</span>
+              <span class="week-nav-count">3</span>
+            </a>
+          </li>
+        </ul>
+      </div>
+
+      <div class="sidebar-card sidebar-bridge">
+        <div class="bridge-eyebrow">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5"/>
+          </svg>
+          LemanThink Bridge Ready
+        </div>
+        <p class="bridge-copy">
+          Semantic Moodle DOM markers active. Clicking Sync scrapes weeks, topics, and syllabus excerpts directly from this page.
+        </p>
+        <div class="bridge-stats">
+          <span class="bridge-pill" id="detected-weeks-pill">6 weeks</span>
+          <span class="bridge-pill" id="detected-items-pill">18 items</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Main Column -->
+    <main class="course-main">
+      <!-- Course Hero Banner -->
+      <section class="hero-card" aria-labelledby="course-hero-title">
+        <div class="hero-eyebrow-row">
+          <span class="course-code-pill">MATH-101 / PHYS-101 · Autumn Semester</span>
+          <div class="hero-meta-chips">
+            <span>School of Basic Sciences (SB)</span>
+            <span>6 Weeks · 18 Resources</span>
+          </div>
+        </div>
+
+        <h1 class="hero-title" id="course-hero-title" data-course-title>Analysis I &amp; Physics I — EPFL Demo Course</h1>
+        <p class="hero-subtitle">Structured 6-week curriculum — ready for 1-click sync into LemanThink (Prof Hoo)</p>
+
+        <div class="hero-controls">
+          <div class="exam-date-group">
+            <div class="exam-date-label-row">
+              <label for="sync-exam-date">Target Exam Date</label>
+              <span class="exam-countdown" id="exam-countdown">28 days away</span>
+            </div>
+            <input type="date" id="sync-exam-date" class="exam-date-input" aria-describedby="exam-countdown">
+          </div>
+
+          <div class="hero-cta-wrap">
+            <button type="button" id="sync-btn" class="sync-btn" data-sync-trigger>
+              <span class="sync-btn-label">Sync Course to LemanThink →</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="sync-status" class="sync-status" role="status" aria-live="polite" hidden></div>
+      </section>
+
+      <!-- Moodle Course Overview Bar -->
+      <div class="curriculum-toolbar">
+        <div class="toolbar-notice">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <path d="M12 16v-4"/>
+            <path d="M12 8h.01"/>
+          </svg>
+          <span><strong>Course Materials:</strong> Weekly lecture slides, problem series, and formula notes curated for BA1 self-study.</span>
+        </div>
+        <button type="button" class="excerpt-toggle-btn" id="toggle-excerpts" aria-pressed="false">Compact excerpts</button>
+      </div>
+
+      <!-- Structured 6-Week Curriculum -->
+      <div class="weeks-stack" id="weeks-container">
+
+        <!-- WEEK 1 -->
+        <section
+          id="week-1"
+          class="week-section"
+          data-moodle-week="1"
+          data-week-title="Limits, Continuity &amp; ε–δ Proofs"
+          data-topics='["Epsilon-Delta Limits","Continuity &amp; IVT","Squeeze Theorem"]'
+        >
+          <header class="week-header">
+            <div class="week-meta-row">
+              <div class="week-badges">
+                <span class="week-num-pill">Week 1</span>
+                <span class="track-pill track-math">Analysis I</span>
+              </div>
+              <span class="week-item-count">3 resources</span>
+            </div>
+            <h2 class="week-title">Limits, Continuity &amp; ε–δ Proofs</h2>
+            <div class="topic-chips" aria-label="Week 1 topics">
+              <span class="topic-chip">Epsilon-Delta Limits</span>
+              <span class="topic-chip">Continuity &amp; IVT</span>
+              <span class="topic-chip">Squeeze Theorem</span>
+            </div>
+          </header>
+
+          <ul class="resource-list">
+            <li
+              id="week-1-slides"
+              class="resource-item type-slides"
+              data-moodle-item
+              data-item-type="slides"
+              data-item-title="Lecture 1 Slides"
+              data-item-url="/moodle-demo.html#week-1-slides"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-1-slides">Lecture 1 Slides</a>
+                </div>
+                <span class="resource-type-badge">Slides</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Formal Cauchy–Weierstrass limit definition: lim_{x→a} f(x) = L iff ∀ε &gt; 0, ∃δ &gt; 0 such that 0 &lt; |x − a| &lt; δ implies |f(x) − L| &lt; ε. Covers uniqueness of limits, one-sided limits, continuity at a point (lim_{x→a} f(x) = f(a)), Intermediate Value Theorem (IVT) on closed intervals [a, b], and the Squeeze Theorem: if g(x) ≤ f(x) ≤ h(x) near a and lim g = lim h = L, then lim f = L.
+              </div>
+            </li>
+
+            <li
+              id="week-1-exercises"
+              class="resource-item type-exercises"
+              data-moodle-item
+              data-item-type="exercises"
+              data-item-title="Exercise Series 1"
+              data-item-url="/moodle-demo.html#week-1-exercises"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-1-exercises">Exercise Series 1</a>
+                </div>
+                <span class="resource-type-badge">Exercises</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Problem 1: Construct an explicit δ(ε) proof for lim_{x→2} (x² + 3x) = 10 by restricting |x − 2| &lt; 1 to bound |x + 5| &lt; 8. Problem 2: Prove lim_{x→0} x²·sin(1/x) = 0 using the Squeeze Theorem with −x² ≤ x²·sin(1/x) ≤ x². Problem 3: Show p(x) = x³ − 3x + 1 has three distinct real roots in [−2, 2] via IVT sign changes. Problem 4: Classify removable vs. jump discontinuities in piecewise rational functions.
+              </div>
+            </li>
+
+            <li
+              id="week-1-notes"
+              class="resource-item type-notes"
+              data-moodle-item
+              data-item-type="notes"
+              data-item-title="Week 1 Formula &amp; Proof Notes"
+              data-item-url="/moodle-demo.html#week-1-notes"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-1-notes">Week 1 Formula &amp; Proof Notes</a>
+                </div>
+                <span class="resource-type-badge">Notes</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Standard ε–δ proof template: factor |f(x) − L| = |x − a|·|Q(x)|, impose |x − a| &lt; 1 to establish a constant bound |Q(x)| ≤ M, then choose δ = min(1, ε/M). Benchmark limits: lim_{x→0} (sin x)/x = 1, lim_{x→0} (1 − cos x)/x² = 1/2, lim_{n→∞} (1 + 1/n)^n = e. Exam pitfall: IVT requires continuity on the entire closed interval [a, b]; verify no vertical asymptotes lie inside (a, b).
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <!-- WEEK 2 -->
+        <section
+          id="week-2"
+          class="week-section"
+          data-moodle-week="2"
+          data-week-title="Differentiation, Taylor Expansions &amp; L'Hôpital"
+          data-topics='["Chain &amp; Implicit Differentiation","Taylor Polynomials","L&#39;Hôpital&#39;s Rule"]'
+        >
+          <header class="week-header">
+            <div class="week-meta-row">
+              <div class="week-badges">
+                <span class="week-num-pill">Week 2</span>
+                <span class="track-pill track-math">Analysis I</span>
+              </div>
+              <span class="week-item-count">3 resources</span>
+            </div>
+            <h2 class="week-title">Differentiation, Taylor Expansions &amp; L'Hôpital</h2>
+            <div class="topic-chips" aria-label="Week 2 topics">
+              <span class="topic-chip">Chain &amp; Implicit Differentiation</span>
+              <span class="topic-chip">Taylor Polynomials</span>
+              <span class="topic-chip">L'Hôpital's Rule</span>
+            </div>
+          </header>
+
+          <ul class="resource-list">
+            <li
+              id="week-2-slides"
+              class="resource-item type-slides"
+              data-moodle-item
+              data-item-type="slides"
+              data-item-title="Lecture 2 Slides"
+              data-item-url="/moodle-demo.html#week-2-slides"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-2-slides">Lecture 2 Slides</a>
+                </div>
+                <span class="resource-type-badge">Slides</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Derivative definition f'(a) = lim_{h→0} (f(a+h) − f(a))/h, Chain Rule (g∘f)'(x) = g'(f(x))·f'(x), implicit differentiation for curves F(x, y) = 0, and Mean Value Theorem (MVT). L'Hôpital's Rule for 0/0 and ∞/∞ indeterminate forms. Taylor's Theorem with Peano remainder f(x) = Σ_{k=0}^n f^(k)(a)/k! · (x−a)^k + o((x−a)^n) and Lagrange error bound R_n(x) = f^(n+1)(c)/(n+1)! · (x−a)^(n+1).
+              </div>
+            </li>
+
+            <li
+              id="week-2-exercises"
+              class="resource-item type-exercises"
+              data-moodle-item
+              data-item-type="exercises"
+              data-item-title="Exercise Series 2"
+              data-item-url="/moodle-demo.html#week-2-exercises"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-2-exercises">Exercise Series 2</a>
+                </div>
+                <span class="resource-type-badge">Exercises</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Problem 1: Differentiate y = x^(sin x) via logarithmic differentiation and compute dy/dx along the folium x³ + y³ = 6xy at (3, 3). Problem 2: Derive the degree-4 Maclaurin polynomial for ln(1 + x) and bound |R_4(0.2)| using the Lagrange remainder formula. Problem 3: Evaluate lim_{x→0} (e^x − 1 − x − x²/2) / (x − sin x) using both Taylor expansions and L'Hôpital's Rule.
+              </div>
+            </li>
+
+            <li
+              id="week-2-notes"
+              class="resource-item type-notes"
+              data-moodle-item
+              data-item-type="notes"
+              data-item-title="Taylor &amp; Maclaurin Summary Sheet"
+              data-item-url="/moodle-demo.html#week-2-notes"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-2-notes">Taylor &amp; Maclaurin Summary Sheet</a>
+                </div>
+                <span class="resource-type-badge">Notes</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Core Maclaurin expansions as x → 0: e^x = 1 + x + x²/2! + x³/3! + o(x³); sin x = x − x³/6 + x⁵/120 + o(x⁵); cos x = 1 − x²/2 + x⁴/24 + o(x⁴); ln(1 + x) = x − x²/2 + x³/3 + o(x³); (1 + x)^α = 1 + αx + α(α − 1)x²/2 + o(x²). Guardrail: confirm an indeterminate 0/0 or ∞/∞ form before every application of L'Hôpital; use Taylor series to avoid messy repeated differentiation.
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <!-- WEEK 3 -->
+        <section
+          id="week-3"
+          class="week-section"
+          data-moodle-week="3"
+          data-week-title="Integration Techniques &amp; Improper Integrals"
+          data-topics='["Integration by Parts","Trigonometric Substitution","Improper Integral Convergence"]'
+        >
+          <header class="week-header">
+            <div class="week-meta-row">
+              <div class="week-badges">
+                <span class="week-num-pill">Week 3</span>
+                <span class="track-pill track-math">Analysis I</span>
+              </div>
+              <span class="week-item-count">3 resources</span>
+            </div>
+            <h2 class="week-title">Integration Techniques &amp; Improper Integrals</h2>
+            <div class="topic-chips" aria-label="Week 3 topics">
+              <span class="topic-chip">Integration by Parts</span>
+              <span class="topic-chip">Trigonometric Substitution</span>
+              <span class="topic-chip">Improper Integral Convergence</span>
+            </div>
+          </header>
+
+          <ul class="resource-list">
+            <li
+              id="week-3-slides"
+              class="resource-item type-slides"
+              data-moodle-item
+              data-item-type="slides"
+              data-item-title="Lecture 3 Slides"
+              data-item-url="/moodle-demo.html#week-3-slides"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-3-slides">Lecture 3 Slides</a>
+                </div>
+                <span class="resource-type-badge">Slides</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Fundamental Theorem of Calculus, Integration by Parts ∫ u dv = u·v − ∫ v du, substitution, and trigonometric substitutions (x = a sin θ for √(a² − x²), x = a tan θ for √(a² + x²), x = a sec θ for √(x² − a²)). Partial fraction decomposition for rational functions and Type I / Type II improper integrals defined via limits: ∫_a^∞ f(x) dx = lim_{b→∞} ∫_a^b f(x) dx.
+              </div>
+            </li>
+
+            <li
+              id="week-3-exercises"
+              class="resource-item type-exercises"
+              data-moodle-item
+              data-item-type="exercises"
+              data-item-title="Exercise Series 3"
+              data-item-url="/moodle-demo.html#week-3-exercises"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-3-exercises">Exercise Series 3</a>
+                </div>
+                <span class="resource-type-badge">Exercises</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Problem 1: Compute ∫ x²·e^(−x) dx and the cyclic integral ∫ e^x·cos(x) dx via integration by parts. Problem 2: Evaluate ∫ dx / (x²·√(x² + 4)) with the trigonometric substitution x = 2 tan θ. Problem 3: Test convergence of ∫_1^∞ (ln x)/x² dx, ∫_0^1 dx / √(x(1 − x)), and ∫_0^∞ (sin x)/x dx using comparison criteria and integration by parts.
+              </div>
+            </li>
+
+            <li
+              id="week-3-notes"
+              class="resource-item type-notes"
+              data-moodle-item
+              data-item-type="notes"
+              data-item-title="Convergence Tests Cheat Sheet"
+              data-item-url="/moodle-demo.html#week-3-notes"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-3-notes">Convergence Tests Cheat Sheet</a>
+                </div>
+                <span class="resource-type-badge">Notes</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Reference p-integrals: ∫_1^∞ dx/x^p converges iff p &gt; 1; ∫_0^1 dx/x^p converges iff p &lt; 1. Direct Comparison: for 0 ≤ f(x) ≤ g(x), convergence of ∫ g implies ∫ f converges, while divergence of ∫ f implies ∫ g diverges. Limit Comparison: if f, g &gt; 0 and lim f(x)/g(x) = L ∈ (0, ∞), both share convergence. Always split doubly improper integrals (e.g., ∫_0^∞) at an interior point such as x = 1.
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <!-- WEEK 4 -->
+        <section
+          id="week-4"
+          class="week-section"
+          data-moodle-week="4"
+          data-week-title="Kinematics, Projectile Motion &amp; Reference Frames"
+          data-topics='["2D Projectile Trajectories","Relative Velocity","Circular Acceleration"]'
+        >
+          <header class="week-header">
+            <div class="week-meta-row">
+              <div class="week-badges">
+                <span class="week-num-pill">Week 4</span>
+                <span class="track-pill track-physics">Physics I</span>
+              </div>
+              <span class="week-item-count">3 resources</span>
+            </div>
+            <h2 class="week-title">Kinematics, Projectile Motion &amp; Reference Frames</h2>
+            <div class="topic-chips" aria-label="Week 4 topics">
+              <span class="topic-chip">2D Projectile Trajectories</span>
+              <span class="topic-chip">Relative Velocity</span>
+              <span class="topic-chip">Circular Acceleration</span>
+            </div>
+          </header>
+
+          <ul class="resource-list">
+            <li
+              id="week-4-slides"
+              class="resource-item type-slides"
+              data-moodle-item
+              data-item-type="slides"
+              data-item-title="Physics Lecture 4 Slides"
+              data-item-url="/moodle-demo.html#week-4-slides"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-4-slides">Physics Lecture 4 Slides</a>
+                </div>
+                <span class="resource-type-badge">Slides</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Position r(t), velocity v(t) = dr/dt, and acceleration a(t) = d²r/dt² in Cartesian and polar (e_r, e_θ) bases. 2D projectile motion under uniform gravity: x(t) = v₀·cos(θ)·t and y(t) = y₀ + v₀·sin(θ)·t − ½g·t². Circular motion acceleration a = a_t·e_t + a_n·e_n where a_t = dv/dt and centripetal a_n = v²/R = ω²R. Galilean velocity addition: v_{P/S} = v_{P/S'} + v_{S'/S}.
+              </div>
+            </li>
+
+            <li
+              id="week-4-exercises"
+              class="resource-item type-exercises"
+              data-moodle-item
+              data-item-type="exercises"
+              data-item-title="Physics Problem Set 4"
+              data-item-url="/moodle-demo.html#week-4-exercises"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-4-exercises">Physics Problem Set 4</a>
+                </div>
+                <span class="resource-type-badge">Exercises</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Problem 1: Derive horizontal range R = (v₀²·sin 2θ)/g and parabolic trajectory y(x) for a projectile launched from cliff height h₀ onto an inclined plane of angle β. Problem 2: A boat crosses a river of width L with current speed v_r; contrast minimum crossing time against the upstream heading angle for zero drift. Problem 3: Find |a(t)| for a bead accelerating at constant α = dω/dt around a circle of radius R.
+              </div>
+            </li>
+
+            <li
+              id="week-4-notes"
+              class="resource-item type-notes"
+              data-moodle-item
+              data-item-type="notes"
+              data-item-title="Kinematics Vector Equations"
+              data-item-url="/moodle-demo.html#week-4-notes"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-4-notes">Kinematics Vector Equations</a>
+                </div>
+                <span class="resource-type-badge">Notes</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Constant-acceleration relations: v = v₀ + a·t, r = r₀ + v₀·t + ½a·t², and v² − v₀² = 2a·Δr. Rotating polar basis derivatives: de_r/dt = θ̇·e_θ and de_θ/dt = −θ̇·e_r, giving v = ṙ·e_r + rθ̇·e_θ and a = (r̈ − rθ̇²)·e_r + (rθ̈ + 2ṙθ̇)·e_θ. Problem-solving checklist: declare origin, axis orientation, and frame subscripts explicitly before writing scalar components.
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <!-- WEEK 5 -->
+        <section
+          id="week-5"
+          class="week-section"
+          data-moodle-week="5"
+          data-week-title="Newton's Laws, Inclined Planes &amp; Free-Body Diagrams"
+          data-topics='["Free-Body Diagrams","Static &amp; Kinetic Friction","Inclined Plane Equilibrium"]'
+        >
+          <header class="week-header">
+            <div class="week-meta-row">
+              <div class="week-badges">
+                <span class="week-num-pill">Week 5</span>
+                <span class="track-pill track-physics">Physics I</span>
+              </div>
+              <span class="week-item-count">3 resources</span>
+            </div>
+            <h2 class="week-title">Newton's Laws, Inclined Planes &amp; Free-Body Diagrams</h2>
+            <div class="topic-chips" aria-label="Week 5 topics">
+              <span class="topic-chip">Free-Body Diagrams</span>
+              <span class="topic-chip">Static &amp; Kinetic Friction</span>
+              <span class="topic-chip">Inclined Plane Equilibrium</span>
+            </div>
+          </header>
+
+          <ul class="resource-list">
+            <li
+              id="week-5-slides"
+              class="resource-item type-slides"
+              data-moodle-item
+              data-item-type="slides"
+              data-item-title="Physics Lecture 5 Slides"
+              data-item-url="/moodle-demo.html#week-5-slides"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-5-slides">Physics Lecture 5 Slides</a>
+                </div>
+                <span class="resource-type-badge">Slides</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Newton's three laws in inertial frames: ΣF = dp/dt = m·a and action–reaction pairs F_{AB} = −F_{BA}. Systematic Free-Body Diagram (FBD) isolation of each body. Contact forces: normal reaction N perpendicular to the surface, static friction |f_s| ≤ μ_s·N opposing impending slip, and kinetic friction f_k = μ_k·N opposing relative sliding. Ideal inextensible strings (uniform tension T) and massless pulleys.
+              </div>
+            </li>
+
+            <li
+              id="week-5-exercises"
+              class="resource-item type-exercises"
+              data-moodle-item
+              data-item-type="exercises"
+              data-item-title="Physics Problem Set 5"
+              data-item-url="/moodle-demo.html#week-5-exercises"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-5-exercises">Physics Problem Set 5</a>
+                </div>
+                <span class="resource-type-badge">Exercises</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Problem 1: Mass m rests on an incline of angle θ with friction coefficients μ_s &gt; μ_k; find the critical slip angle tan θ_c = μ_s and acceleration a = g(sin θ − μ_k cos θ) once sliding begins. Problem 2: Two coupled blocks across an inclined pulley with table friction; solve simultaneously for acceleration a and tension T. Problem 3: Banked highway curve without friction — derive design speed v = √(R·g·tan θ).
+              </div>
+            </li>
+
+            <li
+              id="week-5-notes"
+              class="resource-item type-notes"
+              data-moodle-item
+              data-item-type="notes"
+              data-item-title="FBD &amp; Friction Worked Notes"
+              data-item-url="/moodle-demo.html#week-5-notes"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-5-notes">FBD &amp; Friction Worked Notes</a>
+                </div>
+                <span class="resource-type-badge">Notes</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Inclined plane axes (x down-slope, y normal): ΣF_x = m·g·sin θ − f = m·a_x and ΣF_y = N − m·g·cos θ = 0 ⇒ N = m·g·cos θ (never assume N = mg on an incline or with angled pulls!). Common error: do not substitute f_s = μ_s·N automatically; first solve for equilibrium force f_s with a = 0 and verify |f_s| ≤ μ_s·N. Always draw separate FBDs for stacked or tethered bodies.
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <!-- WEEK 6 -->
+        <section
+          id="week-6"
+          class="week-section"
+          data-moodle-week="6"
+          data-week-title="Work, Conservation of Energy &amp; Collisions"
+          data-topics='["Work-Energy Theorem","Potential Energy Wells","Elastic &amp; Inelastic Collisions"]'
+        >
+          <header class="week-header">
+            <div class="week-meta-row">
+              <div class="week-badges">
+                <span class="week-num-pill">Week 6</span>
+                <span class="track-pill track-physics">Physics I</span>
+              </div>
+              <span class="week-item-count">3 resources</span>
+            </div>
+            <h2 class="week-title">Work, Conservation of Energy &amp; Collisions</h2>
+            <div class="topic-chips" aria-label="Week 6 topics">
+              <span class="topic-chip">Work-Energy Theorem</span>
+              <span class="topic-chip">Potential Energy Wells</span>
+              <span class="topic-chip">Elastic &amp; Inelastic Collisions</span>
+            </div>
+          </header>
+
+          <ul class="resource-list">
+            <li
+              id="week-6-slides"
+              class="resource-item type-slides"
+              data-moodle-item
+              data-item-type="slides"
+              data-item-title="Physics Lecture 6 Slides"
+              data-item-url="/moodle-demo.html#week-6-slides"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-6-slides">Physics Lecture 6 Slides</a>
+                </div>
+                <span class="resource-type-badge">Slides</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Work line integral W = ∫ F·dr, instantaneous power P = F·v, and Work–Energy Theorem W_net = ΔK = ½m·v_f² − ½m·v_i². Conservative forces F = −∇U (gravity U_g = mgy, Hooke spring U_s = ½k·x²) and mechanical energy balance Δ(K + U) = W_nc. Potential energy diagrams U(x): turning points where E = U(x), stable equilibrium at U'(x) = 0, U''(x) &gt; 0. Momentum p = mv, impulse J = ∫ F dt = Δp, and elastic vs. inelastic collisions.
+              </div>
+            </li>
+
+            <li
+              id="week-6-exercises"
+              class="resource-item type-exercises"
+              data-moodle-item
+              data-item-type="exercises"
+              data-item-title="Physics Problem Set 6"
+              data-item-url="/moodle-demo.html#week-6-exercises"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-6-exercises">Physics Problem Set 6</a>
+                </div>
+                <span class="resource-type-badge">Exercises</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Problem 1: A glider enters a frictionless vertical loop-the-loop of radius R; show minimum release height h_min = 5R/2 by combining energy conservation with the contact condition N ≥ 0 at the top. Problem 2: A block compresses a spring k after sliding distance d across a rough patch μ_k; find x_max via ΔE = −μ_k·m·g·d. Problem 3: Ballistic pendulum — conserve momentum through the inelastic impact, then conserve energy during the swing.
+              </div>
+            </li>
+
+            <li
+              id="week-6-notes"
+              class="resource-item type-notes"
+              data-moodle-item
+              data-item-type="notes"
+              data-item-title="Conservation Laws Summary"
+              data-item-url="/moodle-demo.html#week-6-notes"
+            >
+              <div class="resource-top">
+                <div class="resource-heading">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                  </span>
+                  <a class="resource-title-link" href="#week-6-notes">Conservation Laws Summary</a>
+                </div>
+                <span class="resource-type-badge">Notes</span>
+              </div>
+              <div class="item-excerpt" data-item-content>
+                Conservation audit: (1) Linear momentum Σp is conserved when external net impulse ΣF_ext·Δt = 0 (holds across rapid isolated collisions). (2) Mechanical energy K + U is conserved only when W_nc = 0 (absent friction or plastic deformation). (3) 1D elastic collisions conserve both Σp and ΣK, giving the relative velocity reversal relation v₁ − v₂ = −(v₁' − v₂'). Always split multi-stage collision-plus-motion problems into separate regimes.
+              </div>
+            </li>
+          </ul>
+        </section>
+
+      </div>
+
+      <footer class="moodle-footer">
+        <span>EPFL Moodle Demo Sandbox · MATH-101 / PHYS-101 · Zero PII Synthetic Curriculum</span>
+        <span>Built for LemanThink (Prof Hoo) · CS-500 Demo Day</span>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Sticky Bottom-Right LemanThink Companion Bar -->
+  <aside class="companion-bar" id="companion-bar" aria-label="LemanThink Course Sync Companion">
+    <div class="companion-identity">
+      <div class="owl-avatar" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#262626" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 10a7 7 0 0 1 14 0v5a5 5 0 0 1-5 5h-4a5 5 0 0 1-5-5v-5Z" fill="#FCFBF8"/>
+          <path d="M6 6 8.5 8"/>
+          <path d="M18 6 15.5 8"/>
+          <circle cx="9.5" cy="11.5" r="1.8" fill="#FFFFFF"/>
+          <circle cx="14.5" cy="11.5" r="1.8" fill="#FFFFFF"/>
+          <circle cx="9.5" cy="11.5" r="0.6" fill="#262626"/>
+          <circle cx="14.5" cy="11.5" r="0.6" fill="#262626"/>
+          <path d="M11 14.2 12 15.6 13 14.2" stroke="#E60000" stroke-width="1.8"/>
+        </svg>
+      </div>
+      <div class="companion-text">
+        <span class="companion-brand">
+          LemanThink
+          <span class="companion-count" id="companion-count">6 wks · 18 items</span>
+        </span>
+        <span class="companion-voice" id="companion-voice">Prof Hoo is ready to plan your 6 weeks!</span>
+      </div>
+    </div>
+    <button type="button" id="companion-sync-btn" class="sync-btn companion-sync-btn" data-sync-trigger>
+      <span class="sync-btn-label">Sync Course to LemanThink →</span>
+    </button>
+  </aside>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const ACCESS_STORAGE_KEY = "tutor-access-code";
+      const DEFAULT_COURSE_TITLE = "Analysis I & Physics I — EPFL Demo Course";
+      const DEFAULT_MOODLE_URL = "/moodle-demo.html";
+      const VALID_ITEM_TYPES = new Set(["slides", "exercises", "notes"]);
+
+      const examDateInput = document.getElementById("sync-exam-date");
+      const examCountdownEl = document.getElementById("exam-countdown");
+      const heroStatusEl = document.getElementById("sync-status");
+      const companionVoiceEl = document.getElementById("companion-voice");
+      const companionCountEl = document.getElementById("companion-count");
+      const detectedWeeksPill = document.getElementById("detected-weeks-pill");
+      const detectedItemsPill = document.getElementById("detected-items-pill");
+      const toggleExcerptsBtn = document.getElementById("toggle-excerpts");
+      const syncButtons = Array.from(document.querySelectorAll("[data-sync-trigger]"));
+
+      let syncing = false;
+
+      function formatLocalISODate(date) {
+        const y = date.getFullYear();
+        const m = String(date.getMonth() + 1).padStart(2, "0");
+        const d = String(date.getDate()).padStart(2, "0");
+        return `${y}-${m}-${d}`;
+      }
+
+      function defaultExamDateISO() {
+        const target = new Date();
+        target.setHours(12, 0, 0, 0);
+        target.setDate(target.getDate() + 28);
+        return formatLocalISODate(target);
+      }
+
+      function updateCountdownDisplay() {
+        if (!examDateInput || !examCountdownEl) return;
+        const val = examDateInput.value;
+        if (!val) {
+          examCountdownEl.textContent = "Select exam date";
+          return;
+        }
+        const parts = val.split("-").map(Number);
+        if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+          examCountdownEl.textContent = "Custom date";
+          return;
+        }
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const chosen = new Date(parts[0], parts[1] - 1, parts[2]);
+        chosen.setHours(0, 0, 0, 0);
+        const diffDays = Math.round((chosen.getTime() - today.getTime()) / 86400000);
+        if (diffDays > 1) {
+          examCountdownEl.textContent = `${diffDays} days away`;
+        } else if (diffDays === 1) {
+          examCountdownEl.textContent = "Tomorrow";
+        } else if (diffDays === 0) {
+          examCountdownEl.textContent = "Today";
+        } else {
+          examCountdownEl.textContent = `${Math.abs(diffDays)} days ago`;
+        }
+      }
+
+      function readStoredAccessCode() {
+        try {
+          return localStorage.getItem(ACCESS_STORAGE_KEY) || "";
+        } catch {
+          return "";
+        }
+      }
+
+      function parseTopicsAttr(raw) {
+        if (!raw) return [];
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            return parsed.map((t) => String(t).trim()).filter(Boolean);
+          }
+        } catch {
+          // Fallback to comma-separated text if an attribute is malformed.
+        }
+        return raw.split(",").map((t) => t.trim()).filter(Boolean);
+      }
+
+      function scrapeCourseFromDOM() {
+        const titleEl = document.querySelector("[data-course-title]");
+        const courseTitle = (titleEl && titleEl.textContent ? titleEl.textContent.trim() : "") || DEFAULT_COURSE_TITLE;
+        const examDate = (examDateInput && examDateInput.value) || defaultExamDateISO();
+
+        const weekEls = Array.from(document.querySelectorAll("[data-moodle-week]"));
+        const weeks = weekEls
+          .map((section, idx) => {
+            const rawNum = Number(section.getAttribute("data-moodle-week"));
+            const weekNum = Number.isFinite(rawNum) && rawNum > 0 ? rawNum : idx + 1;
+            const title = (section.getAttribute("data-week-title") || "").trim() || `Week ${weekNum}`;
+            const topics = parseTopicsAttr(section.getAttribute("data-topics"));
+
+            const itemEls = Array.from(section.querySelectorAll("[data-moodle-item]"));
+            const items = itemEls.map((li) => {
+              const rawType = (li.getAttribute("data-item-type") || "notes").trim().toLowerCase();
+              const type = VALID_ITEM_TYPES.has(rawType) ? rawType : "notes";
+              const itemTitle = (li.getAttribute("data-item-title") || "").trim() || "Course Material";
+              const url = (li.getAttribute("data-item-url") || "").trim() || DEFAULT_MOODLE_URL;
+              const contentEl = li.querySelector("[data-item-content]");
+              const contentText = (contentEl && contentEl.textContent ? contentEl.textContent : "")
+                .replace(/\s+/g, " ")
+                .trim();
+              return { title: itemTitle, type, url, contentText };
+            });
+
+            return { weekNum, title, topics, items };
+          })
+          .sort((a, b) => a.weekNum - b.weekNum);
+
+        return {
+          courseTitle,
+          moodleUrl: DEFAULT_MOODLE_URL,
+          examDate,
+          weeks
+        };
+      }
+
+      function countPayloadItems(payload) {
+        return payload.weeks.reduce((sum, w) => sum + w.items.length, 0);
+      }
+
+      function updateDetectedSummary() {
+        const payload = scrapeCourseFromDOM();
+        const wCount = payload.weeks.length;
+        const iCount = countPayloadItems(payload);
+        if (detectedWeeksPill) detectedWeeksPill.textContent = `${wCount} weeks`;
+        if (detectedItemsPill) detectedItemsPill.textContent = `${iCount} items`;
+        if (companionCountEl) companionCountEl.textContent = `${wCount} wks · ${iCount} items`;
+      }
+
+      function setButtonsState(mode, labelText) {
+        for (const btn of syncButtons) {
+          btn.disabled = mode === "loading" || mode === "success";
+          btn.classList.toggle("is-success", mode === "success");
+          btn.textContent = "";
+
+          if (mode === "loading") {
+            const spinner = document.createElement("span");
+            spinner.className = "spinner";
+            spinner.setAttribute("aria-hidden", "true");
+            btn.appendChild(spinner);
+          }
+
+          const span = document.createElement("span");
+          span.className = "sync-btn-label";
+          span.textContent = labelText;
+          btn.appendChild(span);
+        }
+      }
+
+      function setCompanionVoice(text, stateClass) {
+        if (!companionVoiceEl) return;
+        companionVoiceEl.classList.remove("is-success", "is-error");
+        if (stateClass) companionVoiceEl.classList.add(stateClass);
+        companionVoiceEl.textContent = text;
+      }
+
+      function renderStatusBanner(type, message, options = {}) {
+        if (!heroStatusEl) return;
+        heroStatusEl.hidden = false;
+        heroStatusEl.className = `sync-status is-${type}`;
+        heroStatusEl.textContent = "";
+
+        const main = document.createElement("div");
+        main.className = "sync-status-main";
+
+        if (type === "loading") {
+          const spinner = document.createElement("span");
+          spinner.className = "status-spinner";
+          spinner.setAttribute("aria-hidden", "true");
+          main.appendChild(spinner);
+        }
+
+        const msgSpan = document.createElement("span");
+        msgSpan.textContent = message;
+        main.appendChild(msgSpan);
+        heroStatusEl.appendChild(main);
+
+        if (options.retry || options.linkHref) {
+          const actions = document.createElement("div");
+          actions.className = "sync-status-actions";
+
+          if (options.linkHref && options.linkLabel) {
+            const a = document.createElement("a");
+            a.className = "status-action-btn";
+            a.href = options.linkHref;
+            a.textContent = options.linkLabel;
+            actions.appendChild(a);
+          }
+
+          if (options.retry) {
+            const retryBtn = document.createElement("button");
+            retryBtn.type = "button";
+            retryBtn.className = "status-action-btn";
+            retryBtn.textContent = "Retry Sync";
+            retryBtn.addEventListener("click", () => {
+              void syncToLemanThink();
+            });
+            actions.appendChild(retryBtn);
+          }
+
+          heroStatusEl.appendChild(actions);
+        }
+      }
+
+      async function syncToLemanThink() {
+        if (syncing) return;
+        syncing = true;
+
+        const payload = scrapeCourseFromDOM();
+        const weekCount = payload.weeks.length;
+        const itemCount = countPayloadItems(payload);
+        const accessCode = readStoredAccessCode();
+
+        const progressMsg = `Syncing ${weekCount} weeks & ${itemCount} resources to LemanThink…`;
+        setButtonsState("loading", "Syncing to LemanThink…");
+        renderStatusBanner("loading", progressMsg);
+        setCompanionVoice(progressMsg, "");
+
+        const headers = {
+          "Content-Type": "application/json",
+          ...(accessCode ? { "X-Access-Code": accessCode } : {})
+        };
+
+        try {
+          const res = await fetch("/api/moodle/import", {
+            method: "POST",
+            headers,
+            body: JSON.stringify(payload)
+          });
+
+          const data = await res.json().catch(() => null);
+
+          if (!res.ok) {
+            syncing = false;
+            setButtonsState("idle", "Sync Course to LemanThink →");
+            if (res.status === 401 || res.status === 403) {
+              const authMsg = "Access code required by LemanThink server. Open LemanThink to sign in, then retry.";
+              renderStatusBanner("error", authMsg, {
+                retry: true,
+                linkHref: "/#/",
+                linkLabel: "Open LemanThink"
+              });
+              setCompanionVoice("Access code required — sign in & retry.", "is-error");
+              return;
+            }
+            const errMsg = (data && data.error)
+              ? `Sync failed: ${String(data.error)}`
+              : `Sync failed (HTTP ${res.status}). Check that the LemanThink server is running.`;
+            renderStatusBanner("error", errMsg, { retry: true });
+            setCompanionVoice(`Sync failed (HTTP ${res.status}) — click Sync to retry.`, "is-error");
+            return;
+          }
+
+          const courseId = data && data.course && data.course.id ? String(data.course.id) : "";
+          if (!courseId) {
+            syncing = false;
+            setButtonsState("idle", "Sync Course to LemanThink →");
+            const shapeMsg = "Server responded without a course ID. Please retry.";
+            renderStatusBanner("error", shapeMsg, { retry: true });
+            setCompanionVoice("Unexpected response — please retry.", "is-error");
+            return;
+          }
+
+          const targetUrl = `/#/c/${encodeURIComponent(courseId)}/study-plan`;
+          const okMsg = `✓ Synced ${weekCount} weeks & ${itemCount} items! Opening Study Plan…`;
+
+          setButtonsState("success", "✓ Synced! Opening…");
+          renderStatusBanner("success", okMsg, {
+            linkHref: targetUrl,
+            linkLabel: "Open Study Plan →"
+          });
+          setCompanionVoice(okMsg, "is-success");
+
+          window.setTimeout(() => {
+            window.location.href = targetUrl;
+          }, 800);
+        } catch {
+          syncing = false;
+          setButtonsState("idle", "Sync Course to LemanThink →");
+          const offlineMsg = "Could not reach the local LemanThink server (/api/moodle/import). Ensure the server is running and click Retry.";
+          renderStatusBanner("error", offlineMsg, { retry: true });
+          setCompanionVoice("Local server unreachable — retry when ready.", "is-error");
+        }
+      }
+
+      function setupSidebarScrollSpy() {
+        const navLinks = Array.from(document.querySelectorAll("[data-nav-week]"));
+        const sections = Array.from(document.querySelectorAll("[data-moodle-week]"));
+        if (!navLinks.length || !sections.length) return;
+
+        function setActive(weekNum) {
+          for (const link of navLinks) {
+            const match = link.getAttribute("data-nav-week") === String(weekNum);
+            link.classList.toggle("is-active", match);
+          }
+        }
+
+        for (const link of navLinks) {
+          link.addEventListener("click", () => {
+            const w = link.getAttribute("data-nav-week");
+            if (w) setActive(w);
+          });
+        }
+
+        if ("IntersectionObserver" in window) {
+          const observer = new IntersectionObserver(
+            (entries) => {
+              const visible = entries
+                .filter((e) => e.isIntersecting)
+                .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+              if (visible.length > 0) {
+                const w = visible[0].target.getAttribute("data-moodle-week");
+                if (w) setActive(w);
+              }
+            },
+            { rootMargin: "-15% 0px -65% 0px", threshold: 0.05 }
+          );
+          for (const section of sections) observer.observe(section);
+        }
+      }
+
+      // Initialize defaults on load
+      if (examDateInput) {
+        examDateInput.value = defaultExamDateISO();
+        updateCountdownDisplay();
+        examDateInput.addEventListener("change", updateCountdownDisplay);
+        examDateInput.addEventListener("input", updateCountdownDisplay);
+      }
+
+      for (const btn of syncButtons) {
+        btn.addEventListener("click", () => {
+          void syncToLemanThink();
+        });
+      }
+
+      if (toggleExcerptsBtn) {
+        toggleExcerptsBtn.addEventListener("click", () => {
+          const compact = document.body.classList.toggle("compact-excerpts");
+          toggleExcerptsBtn.setAttribute("aria-pressed", String(compact));
+          toggleExcerptsBtn.textContent = compact ? "Expand excerpts" : "Compact excerpts";
+        });
+      }
+
+      updateDetectedSummary();
+      setupSidebarScrollSpy();
+    })();
+  </script>
+</body>
+</html>
