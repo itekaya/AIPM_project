@@ -1,8 +1,49 @@
 // Courses, notebooks and pages. Thin: validate input, call lib/courses.js, respond.
 import express from "express";
 import * as repo from "../lib/courses.js";
+import { getLanIps } from "../lib/companion.js";
 
-export function coursesRouter({ storage }) {
+function parseHostParts(rawHost) {
+  const host = String(rawHost || "").trim();
+  if (!host) return { hostname: "localhost", port: "" };
+  if (host.startsWith("[")) {
+    const end = host.indexOf("]");
+    if (end > 0) {
+      return { hostname: host.slice(0, end + 1), port: host.slice(end + 1).replace(/^:/, "") };
+    }
+  }
+  const colon = host.lastIndexOf(":");
+  if (colon > 0) {
+    return { hostname: host.slice(0, colon), port: host.slice(colon + 1) };
+  }
+  return { hostname: host, port: "" };
+}
+
+function resolveCompanionUrls(req, env = {}) {
+  const forwardedProto = String(req.get("x-forwarded-proto") || "").split(",")[0].trim().toLowerCase();
+  const proto = forwardedProto === "https" || forwardedProto === "http" ? forwardedProto : (req.protocol || "http");
+  const reqHost = String(req.get("x-forwarded-host") || req.get("host") || "").split(",")[0].trim() || "localhost:3000";
+  const { hostname, port } = parseHostParts(reqHost);
+  const isLocal = /^(?:localhost|127\.0\.0\.1|\[::1\]|::1)$/i.test(hostname);
+
+  const origin = `${proto}://${reqHost}`.replace(/\/+$/, "");
+  const publicUrl = typeof env?.PUBLIC_URL === "string" && env.PUBLIC_URL.trim()
+    ? env.PUBLIC_URL.trim().replace(/\/+$/, "")
+    : null;
+
+  const lanIps = getLanIps();
+  const lanIp = lanIps[0] || null;
+  const effectivePort = port || (req.socket?.localPort ? String(req.socket.localPort) : "");
+  const portSuffix = effectivePort && effectivePort !== "80" && effectivePort !== "443" ? `:${effectivePort}` : "";
+
+  const lan = isLocal
+    ? (lanIp ? `http://${lanIp}${portSuffix}` : null)
+    : (lanIps.includes(hostname) ? origin : null);
+  const preferred = publicUrl || (!isLocal ? origin : (lan || origin));
+  return { preferred, lan, origin };
+}
+
+export function coursesRouter({ storage, companion = null, syncHub = null, env = {} }) {
   const { db } = storage;
   const r = express.Router();
   r.use(express.json({ limit: "8mb" }));
@@ -119,7 +160,83 @@ export function coursesRouter({ storage }) {
     const out = repo.savePage(db, req.params.id, { rev, doc: checked.value, title: pageTitle });
     if (out.notFound) return notFound(res, "Page");
     if (out.conflict) return res.status(409).json({ error: "This page was changed somewhere else. Reload it to continue.", rev: out.rev });
+    if (syncHub) {
+      const sourceClientId = req.get("x-client-id") || (typeof req.body?.clientId === "string" && req.body.clientId.trim()) || null;
+      const curTitle = pageTitle !== undefined
+        ? pageTitle
+        : (db.prepare("SELECT title FROM pages WHERE id = ?").get(req.params.id)?.title ?? "");
+      syncHub.broadcast(
+        req.params.id,
+        "doc",
+        { rev: out.rev, doc: checked.value, title: curTitle, sourceClientId },
+        { excludeClientId: sourceClientId }
+      );
+    }
     res.json({ rev: out.rev });
+  });
+
+  // Real-time live sync save: validates doc, merges concurrent edits cleanly (never 409), bumps rev, and broadcasts SSE doc event.
+  r.post("/api/pages/:id/sync", (req, res) => {
+    const row = db.prepare("SELECT kind FROM pages WHERE id = ?").get(req.params.id);
+    if (!row) return notFound(res, "Page");
+    let pageTitle;
+    if (req.body?.title !== undefined) {
+      pageTitle = title(res, req.body.title, { allowEmpty: true });
+      if (pageTitle === null) return;
+    }
+    const checked = repo.validatePageDoc(req.body?.doc, storage, { kind: row.kind || "free" });
+    if (!checked.ok) return bad(res, checked.error);
+    const baseRev = Number.isInteger(req.body?.rev) ? req.body.rev : null;
+    const out = repo.syncPage(db, req.params.id, { doc: checked.value, title: pageTitle, baseRev });
+    if (out.notFound) return notFound(res, "Page");
+    const sourceClientId = (typeof req.body?.clientId === "string" && req.body.clientId.trim()) || req.get("x-client-id") || null;
+    if (syncHub) {
+      syncHub.broadcast(
+        req.params.id,
+        "doc",
+        { rev: out.rev, doc: out.doc, title: out.title, sourceClientId, merged: out.merged },
+        { excludeClientId: sourceClientId }
+      );
+    }
+    const presence = syncHub ? syncHub.presence(req.params.id) : { deviceCount: 0, ipadCount: 0, devices: [] };
+    res.json({ ok: true, rev: out.rev, doc: out.doc, merged: out.merged, presence });
+  });
+
+  // SSE stream per page for live Laptop <-> iPad presence and document updates.
+  r.get("/api/pages/:id/stream", (req, res) => {
+    const found = repo.getPage(db, req.params.id);
+    if (!found) return notFound(res, "Page");
+    if (!syncHub) return bad(res, "Live sync is not enabled.", 503);
+    const clientId = typeof req.query?.clientId === "string" ? req.query.clientId : undefined;
+    const device = typeof req.query?.device === "string" ? req.query.device : "laptop";
+    syncHub.subscribe(found.page.id, res, { clientId, device });
+  });
+
+  // Issues an ephemeral single-page companion pairing token + QR URLs for iPad handoff.
+  r.post("/api/pages/:id/companion-token", (req, res) => {
+    const found = repo.getPage(db, req.params.id);
+    if (!found) return notFound(res, "Page");
+    if (!companion) return bad(res, "Companion pairing is not enabled.", 503);
+    const issued = companion.issue({ pageId: found.page.id, courseId: found.page.courseId });
+    const urls = resolveCompanionUrls(req, env);
+    const presence = syncHub ? syncHub.presence(found.page.id) : { deviceCount: 0, ipadCount: 0, devices: [] };
+    res.json({
+      token: issued.token,
+      pageId: issued.pageId,
+      courseId: issued.courseId,
+      expiresAt: issued.expiresAt,
+      urls,
+      presence
+    });
+  });
+
+  // Revokes all active companion tokens for this page and notifies connected companion listeners.
+  r.delete("/api/pages/:id/companion-token", (req, res) => {
+    const found = repo.getPage(db, req.params.id);
+    if (!found) return notFound(res, "Page");
+    const revoked = companion ? companion.revokeForPage(found.page.id) : 0;
+    if (syncHub) syncHub.broadcast(found.page.id, "revoked", { pageId: found.page.id });
+    res.json({ ok: true, revoked });
   });
 
   r.patch("/api/pages/:id", (req, res) => {

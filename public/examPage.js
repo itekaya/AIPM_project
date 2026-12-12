@@ -1,17 +1,22 @@
-// Exam page controller: lays out a mock exam on the canvas (printed questions with handwriting zones),
-// provides full Mode A (Laptop + Photo) parity via per-question Typed Markdown/LaTeX + Photo Answer
-// Drawers persisted in localStorage (never mutating doc.exam!), enforces closed-book locks on
-// #slides-btn & #diagram-btn, runs the countdown HUD, submits answers to /api/attempts/:id/submit,
+// Exam page controller: lays out a mock exam directly on the infinite 2D canvas with generous
+// 440px+ framed, ruled answer zones below each question, supports every answer modality
+// (Apple Pencil / iPad Companion / Mouse Pen, Highlighter, draggable Rich Text canvas notes,
+// and collapsible Markdown/LaTeX Typed + Photo drawers persisted in localStorage), provides a
+// smooth Question-Jump HUD (Q1 · Q2 · Q3…) using board.panTo(), enforces closed-book locks on
+// #slides-btn & #diagram-btn, submits combined ink+notes+typed+photos to /api/attempts/:id/submit,
 // and shows graded results with links to the Exam Autopsy.
 import { api } from "./api.js";
 import { S } from "./strings.js";
 import * as R from "./render.js";
 import { h, led } from "./ui.js";
+import { bus } from "./deskBus.js";
 
 const X = 48;
+const MIN_ZONE_H = 440;
+const MAX_ZONE_H = 920;
+const MORE_SPACE = 320;
 const POLL_MS = 2000;
 const SLICE_MAX = 1200;
-const MORE_SPACE = 300;
 const MAX_TOTAL_IMAGES = 8;
 const MAX_DRAFT_PHOTOS = 5;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -32,7 +37,6 @@ function writeDrafts(attemptId, drafts) {
   try {
     localStorage.setItem(draftKey(attemptId), JSON.stringify(drafts));
   } catch {
-    // Storage quota exceeded (e.g. multiple photos): persist typed text alone so text is never lost.
     try {
       const textOnly = Object.fromEntries(
         Object.entries(drafts).map(([qId, d]) => [qId, { typedText: d?.typedText || "", photos: [] }])
@@ -54,18 +58,19 @@ function clearDrafts(attemptId) {
 
 // board, overlayEl (#overlay), bannerEl; onLock(locked): the tutor composer is off while the attempt is in progress.
 export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMessage, onLock, onExamPage }) {
-  let st = null;           // { attemptId, examId, laidOut, zones, attempt, answers }
-  let drafts = {};         // { [questionId]: { typedText: string, photos: [{ name, dataUrl }] } }
-  let openDrawers = new Set(); // questionIds expanded explicitly in Stylus mode
-  let nodes = [];          // overlay elements owned by the exam page
+  let st = null;                 // { attemptId, examId, laidOut, zones, attempt, answers }
+  let drafts = {};               // { [questionId]: { typedText: string, photos: [{ name, dataUrl }] } }
+  let openDrawers = new Set();   // questionIds with the inline Typed/Photo drawer expanded
+  let nodes = [];                // overlay elements owned by the exam page
+  let statusBadges = new Map();  // questionId -> status badge element for live non-destructive updates
   let timer = 0;
   let poll = 0;
   let confirmEmpty = false;
   let submitting = false;
-  let bodyObserver = null;
-  let lastLaptopMode = document.body.classList.contains("mode-laptop");
+  let offBoardChange = null;
+  let offBoardRemote = null;
 
-  const isLaptopMode = () => document.body.classList.contains("mode-laptop");
+  const zoneWidth = () => Math.min(Math.max(560, (board.docWidth || 960) - 2 * X), 900);
 
   function setClosedBookLocks(locked) {
     const slidesBtn = document.getElementById("slides-btn");
@@ -86,10 +91,13 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
   function reset() {
     clearInterval(timer);
     clearTimeout(poll);
-    bodyObserver?.disconnect();
-    bodyObserver = null;
+    offBoardChange?.();
+    offBoardChange = null;
+    offBoardRemote?.();
+    offBoardRemote = null;
     for (const n of nodes) n.remove();
     nodes = [];
+    statusBadges.clear();
     bannerEl.hidden = true;
     bannerEl.replaceChildren();
     board.zones = [];
@@ -104,12 +112,12 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
     onExamPage(false);
   }
 
-  const place = (el, left, top, width = null) => {
+  const place = (el, left, top, width = null, { passThrough = false } = {}) => {
     el.style.position = "absolute";
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
     if (width != null) el.style.width = `${width}px`;
-    el.style.pointerEvents = "auto";
+    el.style.pointerEvents = passThrough ? "none" : "auto";
     overlayEl.append(el);
     nodes.push(el);
     return el;
@@ -121,11 +129,20 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
     return drafts[questionId];
   }
 
+  function notesTextInZone(zone) {
+    if (typeof board.notesInBand !== "function") return "";
+    const notes = [...board.notesInBand(zone.y0, zone.y1)].sort((a, b) => (a.y - b.y) || (a.x - b.x));
+    const parts = notes.map((n) => R.extractNotePlainText(n.html)).filter(Boolean);
+    return parts.join("\n\n");
+  }
+
   function hasAnswer(zone) {
     const d = drafts[zone.questionId];
     if (d?.typedText?.trim()) return true;
     if (d?.photos?.length) return true;
-    return board.strokesInBand(zone.y0, zone.y1).length > 0;
+    if (board.strokesInBand(zone.y0, zone.y1).length > 0) return true;
+    if (notesTextInZone(zone).length > 0) return true;
+    return false;
   }
 
   function answeredCount() {
@@ -133,9 +150,38 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
     return st.zones.filter(hasAnswer).length;
   }
 
+  function syncBoardZones() {
+    if (!st) {
+      board.zones = [];
+      return;
+    }
+    const w = zoneWidth();
+    board.zones = st.zones.map((z, idx) => ({
+      questionId: z.questionId,
+      y0: z.y0,
+      y1: z.y1,
+      x: X,
+      w,
+      headerText: `Your answer — Question ${idx + 1} (write, highlight, add text, or attach photo)`
+    }));
+    board.requestRender();
+  }
+
+  function refreshLiveStatus() {
+    if (!st || st.attempt?.status !== "in_progress") return;
+    for (const z of st.zones) {
+      const badge = statusBadges.get(z.questionId);
+      if (!badge) continue;
+      const ans = hasAnswer(z);
+      badge.className = `exam-drawer-status mono${ans ? " answered" : ""}`;
+      badge.replaceChildren(led(ans ? "emerald" : "slate"), ans ? "Answered" : "No answer yet");
+    }
+    renderInProgressBanner(currentTimeText, currentUrgency);
+  }
+
   async function layout() {
     const { exam } = await api(`/api/exams/${st.examId}`);
-    const w = Math.min(board.docWidth - 2 * X, 900);
+    const w = zoneWidth();
     let y = 90;
     const head = R.layoutPrinted(board.ctx, [
       { text: exam.title, weight: 700 },
@@ -148,23 +194,38 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
     for (const q of exam.questions) {
       const lay = R.layoutQuestion(board.ctx, { label: q.slot.label, points: q.points, statementMd: q.statementMd, subparts: q.subparts }, w);
       board.addFixedItem({ kind: "question", x: X, y, w, h: lay.h, ops: lay.ops, content: { questionId: q.id, label: q.slot.label, points: q.points } });
-      y += lay.h + 12;
-      const y1 = y + clamp(q.minutes * 22, 280, 900);
+      y += lay.h + 14;
+      const zoneH = clamp(Math.max(MIN_ZONE_H, (q.minutes || 15) * 24), MIN_ZONE_H, MAX_ZONE_H);
+      const y1 = y + zoneH;
       zones.push({ questionId: q.id, y0: y, y1 });
-      y = y1 + 44;
+      y = y1 + 48;
     }
     st.zones = zones;
     st.laidOut = true;
+    syncBoardZones();
     board.ensureHeight(y + 140);
     markDirty();
   }
 
-  function scrollToZone(z) {
-    const scroller = document.getElementById("scroller");
-    if (scroller) scroller.scrollTo({ top: Math.max(0, z.y0 - 140), behavior: "smooth" });
+  // Smoothly pan the infinite 2D canvas to bring the question + its answer zone into view.
+  function panToZone(z) {
+    const qItem = board.tutorItems.find((it) => it.kind === "question" && it.content?.questionId === z.questionId);
+    const topY = qItem ? qItem.y : (z.y0 - 120);
+    const cam = board.getCamera?.() || { x: 0, y: 0, zoom: 1 };
+    const zoom = cam.zoom || 1;
+    const w = zoneWidth();
+    const viewW = (board.viewWidth || 960) / zoom;
+    const targetX = viewW > w + 96 ? Math.round(X - (viewW - w) / 2) : X - 24;
+    const targetY = Math.round(topY - 104 / zoom);
+    if (typeof board.panTo === "function") {
+      board.panTo(targetX, targetY, { smooth: true });
+    } else {
+      const scroller = document.getElementById("scroller");
+      if (scroller) scroller.scrollTo({ top: Math.max(0, topY - 120), behavior: "smooth" });
+    }
   }
 
-  // Updates the sticky exam HUD banner while in_progress (question stepper + timer + Submit button).
+  // Updates the sticky exam HUD banner while in_progress (question-jump pills + timer + Submit button).
   function renderInProgressBanner(timeLabel = null, urgency = "") {
     if (!st || st.attempt?.status !== "in_progress") return;
     const total = st.zones.length;
@@ -179,7 +240,7 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
       return h("button", {
         type: "button",
         class: `exam-q-pill${answered ? " answered" : ""}`,
-        onclick: () => scrollToZone(z),
+        onclick: () => panToZone(z),
         title: `Jump to Q${idx + 1}`
       }, `Q${idx + 1}`, answered ? " ✓" : "");
     });
@@ -198,139 +259,181 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
         }, submitLabel)));
   }
 
-  // Builds the Mode A / Mode B Answer Drawer inside a question zone.
-  function buildAnswerDrawer(z, idx, zoneWidth) {
-    const d = getDraft(z.questionId);
-    const laptop = isLaptopMode();
-    const expanded = laptop || openDrawers.has(z.questionId);
-    const answered = hasAnswer(z);
-
-    const statusBadge = h("span", { class: `exam-drawer-status mono${answered ? " answered" : ""}` },
-      led(answered ? "emerald" : "slate"), answered ? "Answered" : "No answer yet");
-
-    const fileInput = h("input", {
-      type: "file",
-      accept: "image/*",
-      hidden: true,
-      onchange: async () => {
-        const file = fileInput.files?.[0];
-        fileInput.value = "";
-        if (!file) return;
-        if (d.photos.length >= MAX_DRAFT_PHOTOS) {
-          showMessage(`At most ${MAX_DRAFT_PHOTOS} photos can be attached per question.`, "error");
-          return;
-        }
-        try {
-          const { dataUrl } = await R.renderPhotoDataUrl(file, 1400);
-          d.photos.push({ name: file.name || `Photo ${d.photos.length + 1}`, dataUrl });
-          writeDrafts(st.attemptId, drafts);
-          confirmEmpty = false;
-          drawOverlay();
-          renderInProgressBanner(currentTimeText, currentUrgency);
-        } catch {
-          showMessage(S.photoReadFailed, "error");
-        }
-      }
-    });
-
-    const addPhotoBtn = h("button", {
-      type: "button",
-      class: "btn small exam-photo-add",
-      onclick: () => fileInput.click()
-    }, "+ Attach Photo");
-
-    const moreSpaceBtn = h("button", {
-      type: "button",
-      class: "btn small ghost",
-      onclick: () => {
-        board.shiftBelow(z.y1, MORE_SPACE);
-        z.y1 += MORE_SPACE;
-        for (const later of st.zones.slice(idx + 1)) {
-          later.y0 += MORE_SPACE;
-          later.y1 += MORE_SPACE;
-        }
-        markDirty();
-        drawOverlay();
-      }
-    }, S.moreSpace);
-
-    if (!expanded) {
-      return h("div", { class: "exam-answer-drawer collapsed" },
-        h("div", { class: "exam-drawer-head" },
-          h("span", { class: "exam-drawer-label mono" }, `Q${idx + 1} ANSWER`),
-          statusBadge,
-          h("div", { class: "exam-drawer-actions" },
-            h("button", {
-              type: "button",
-              class: "btn small",
-              onclick: () => { openDrawers.add(z.questionId); drawOverlay(); }
-            }, "Type / Photo Answer"),
-            moreSpaceBtn)));
+  function expandZoneSpace(z, idx) {
+    board.shiftBelow(z.y1, MORE_SPACE);
+    z.y1 += MORE_SPACE;
+    for (const later of st.zones.slice(idx + 1)) {
+      later.y0 += MORE_SPACE;
+      later.y1 += MORE_SPACE;
     }
-
-    const textarea = h("textarea", {
-      class: "exam-typed-input",
-      rows: laptop ? "6" : "4",
-      placeholder: "Type your answer here (Markdown & LaTeX supported, e.g. $\\int_0^1 x^2\\,dx = \\frac{1}{3}$) — or attach a photo of your handwritten solution.",
-      "aria-label": `Answer for question ${idx + 1}`
-    });
-    textarea.value = d.typedText || "";
-    textarea.addEventListener("input", () => {
-      d.typedText = textarea.value;
-      writeDrafts(st.attemptId, drafts);
-      confirmEmpty = false;
-      const nowAns = hasAnswer(z);
-      statusBadge.className = `exam-drawer-status mono${nowAns ? " answered" : ""}`;
-      statusBadge.replaceChildren(led(nowAns ? "emerald" : "slate"), nowAns ? "Answered" : "No answer yet");
-      renderInProgressBanner(currentTimeText, currentUrgency);
-    });
-
-    const photoStrip = d.photos.length
-      ? h("div", { class: "exam-photo-strip" }, d.photos.map((p, pi) => h("span", { class: "exam-photo-thumb-chip" },
-        h("img", { src: p.dataUrl, alt: p.name || "Attached answer photo", class: "exam-photo-thumb" }),
-        h("span", { class: "exam-photo-name" }, (p.name || `Photo ${pi + 1}`).slice(0, 18)),
-        h("button", {
-          type: "button",
-          class: "chip-x",
-          "aria-label": "Remove photo",
-          onclick: () => {
-            d.photos.splice(pi, 1);
-            writeDrafts(st.attemptId, drafts);
-            drawOverlay();
-            renderInProgressBanner(currentTimeText, currentUrgency);
-          }
-        }, "×"))))
-      : null;
-
-    const collapseBtn = !laptop
-      ? h("button", {
-        type: "button",
-        class: "btn small ghost",
-        onclick: () => { openDrawers.delete(z.questionId); drawOverlay(); }
-      }, "Hide")
-      : null;
-
-    return h("div", { class: `exam-answer-drawer${laptop ? " mode-laptop" : ""}` },
-      h("div", { class: "exam-drawer-head" },
-        h("span", { class: "exam-drawer-label mono" }, `Q${idx + 1} ANSWER`),
-        statusBadge,
-        h("div", { class: "exam-drawer-actions" }, fileInput, addPhotoBtn, collapseBtn, moreSpaceBtn)),
-      textarea,
-      photoStrip);
+    syncBoardZones();
+    markDirty();
+    drawOverlay();
   }
 
-  // Places answer drawers, "More space", and submit controls aligned with each question zone.
+  function attachPhotoFile(z, file) {
+    const d = getDraft(z.questionId);
+    if (!file) return;
+    if (d.photos.length >= MAX_DRAFT_PHOTOS) {
+      showMessage(`At most ${MAX_DRAFT_PHOTOS} photos can be attached per question.`, "error");
+      return;
+    }
+    R.renderPhotoDataUrl(file, 1400)
+      .then(({ dataUrl }) => {
+        d.photos.push({ name: file.name || `Photo ${d.photos.length + 1}`, dataUrl });
+        writeDrafts(st.attemptId, drafts);
+        confirmEmpty = false;
+        drawOverlay();
+        renderInProgressBanner(currentTimeText, currentUrgency);
+      })
+      .catch(() => showMessage(S.photoReadFailed, "error"));
+  }
+
+  function renderPhotoStrip(d) {
+    if (!d.photos.length) return null;
+    return h("div", { class: "exam-photo-strip" }, d.photos.map((p, pi) => h("span", { class: "exam-photo-thumb-chip" },
+      h("img", { src: p.dataUrl, alt: p.name || "Attached answer photo", class: "exam-photo-thumb" }),
+      h("span", { class: "exam-photo-name" }, (p.name || `Photo ${pi + 1}`).slice(0, 18)),
+      h("button", {
+        type: "button",
+        class: "chip-x",
+        "aria-label": "Remove photo",
+        onclick: () => {
+          d.photos.splice(pi, 1);
+          writeDrafts(st.attemptId, drafts);
+          drawOverlay();
+          renderInProgressBanner(currentTimeText, currentUrgency);
+        }
+      }, "×"))));
+  }
+
+  // Places compact top-right zone action controls (keeping the full 440px ruled canvas unobstructed!),
+  // collapsible inline Typed/Photo drawers, and bottom submit button aligned with each question zone.
   function drawOverlay() {
     for (const n of nodes) n.remove();
     nodes = [];
+    statusBadges.clear();
     if (!st) return;
-    board.zones = st.zones;
-    const w = Math.min(board.docWidth - 2 * X, 900);
+    syncBoardZones();
+    const w = zoneWidth();
 
-    st.zones.forEach((z, i) => {
+    st.zones.forEach((z, idx) => {
       if (st.attempt?.status !== "in_progress") return;
-      const drawer = buildAnswerDrawer(z, i, w);
-      place(drawer, X + 8, z.y0 + 8, Math.max(260, w - 16));
+      const d = getDraft(z.questionId);
+      const answered = hasAnswer(z);
+      const expanded = openDrawers.has(z.questionId);
+
+      const statusBadge = h("span", { class: `exam-drawer-status mono${answered ? " answered" : ""}` },
+        led(answered ? "emerald" : "slate"), answered ? "Answered" : "No answer yet");
+      statusBadges.set(z.questionId, statusBadge);
+
+      const fileInput = h("input", {
+        type: "file",
+        accept: "image/*",
+        hidden: true,
+        onchange: () => {
+          const file = fileInput.files?.[0];
+          fileInput.value = "";
+          if (file) attachPhotoFile(z, file);
+        }
+      });
+
+      const addRichTextBtn = h("button", {
+        type: "button",
+        class: "btn small ghost exam-zone-text-btn",
+        title: "Add a draggable rich-text block inside this answer zone",
+        onclick: (e) => {
+          e.stopPropagation();
+          const existing = board.notesInBand?.(z.y0, z.y1) || [];
+          const ny = clamp(z.y0 + 54 + existing.length * 46, z.y0 + 48, z.y1 - 80);
+          board.addRichNote?.({ x: X + 36, y: ny, w: Math.min(460, w - 72), bg: "cream", focus: true });
+        }
+      }, "+ Text");
+
+      const addPhotoBtn = h("button", {
+        type: "button",
+        class: "btn small ghost exam-photo-add",
+        onclick: (e) => {
+          e.stopPropagation();
+          fileInput.click();
+        }
+      }, "+ Photo");
+
+      const toggleDrawerBtn = h("button", {
+        type: "button",
+        class: `btn small${expanded ? " primary" : ""}`,
+        onclick: (e) => {
+          e.stopPropagation();
+          if (expanded) openDrawers.delete(z.questionId);
+          else openDrawers.add(z.questionId);
+          drawOverlay();
+        }
+      }, expanded ? "Hide Typed" : (d.typedText?.trim() ? "Typed ✓" : "Type Answer"));
+
+      const expandBtn = h("button", {
+        type: "button",
+        class: "btn small ghost exam-zone-expand-btn",
+        title: `Expand Question ${idx + 1} answer space by +${MORE_SPACE}px`,
+        onclick: (e) => {
+          e.stopPropagation();
+          expandZoneSpace(z, idx);
+        }
+      }, "+ Expand answer space");
+
+      // Compact action bar sitting cleanly at the top-right of the 38px zone header band (pointer-events pass through empty space)
+      const controlsBar = h("div", { class: "exam-zone-controls" },
+        fileInput,
+        statusBadge,
+        addRichTextBtn,
+        addPhotoBtn,
+        toggleDrawerBtn,
+        expandBtn);
+      controlsBar.addEventListener("pointerdown", (e) => {
+        if (e.target.closest("button, input")) e.stopPropagation();
+      });
+      place(controlsBar, X + 8, z.y0 + 4, Math.max(260, w - 16), { passThrough: true });
+
+      // Collapsible inline Markdown/LaTeX Typed + Photo Answer Drawer (only overlays canvas when explicitly opened)
+      if (expanded) {
+        const textarea = h("textarea", {
+          class: "exam-typed-input",
+          rows: "5",
+          placeholder: "Type your answer here (Markdown & LaTeX supported, e.g. $\\int_0^1 x^2\\,dx = \\frac{1}{3}$) — or write directly on the ruled canvas behind this drawer.",
+          "aria-label": `Answer for question ${idx + 1}`
+        });
+        textarea.value = d.typedText || "";
+        textarea.addEventListener("input", () => {
+          d.typedText = textarea.value;
+          writeDrafts(st.attemptId, drafts);
+          confirmEmpty = false;
+          refreshLiveStatus();
+        });
+        textarea.addEventListener("keydown", (e) => e.stopPropagation());
+
+        const drawer = h("div", { class: "exam-answer-drawer" },
+          h("div", { class: "exam-drawer-head" },
+            h("span", { class: "exam-drawer-label mono" }, `Q${idx + 1} TYPED / PHOTO ANSWER`),
+            h("div", { class: "exam-drawer-actions" },
+              h("button", {
+                type: "button",
+                class: "btn small",
+                onclick: () => fileInput.click()
+              }, "+ Attach Photo"),
+              h("button", {
+                type: "button",
+                class: "btn small ghost",
+                onclick: () => { openDrawers.delete(z.questionId); drawOverlay(); }
+              }, "Hide"))),
+          textarea,
+          renderPhotoStrip(d));
+        drawer.addEventListener("pointerdown", (e) => e.stopPropagation());
+        place(drawer, X + 12, z.y0 + 44, Math.max(260, w - 24));
+      } else if (d.photos.length) {
+        // Keep attached photos visible and removable even while the typed drawer is collapsed
+        const stripWrap = h("div", { class: "exam-zone-photos-inline" }, renderPhotoStrip(d));
+        stripWrap.addEventListener("pointerdown", (e) => e.stopPropagation());
+        place(stripWrap, X + 14, Math.max(z.y0 + 46, z.y1 - 46), Math.max(220, w - 28));
+      }
     });
 
     const last = st.zones.at(-1);
@@ -344,34 +447,33 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
         class: "btn primary exam-bottom-submit",
         disabled: submitting,
         onclick: () => submit()
-      }, label), X, last.y1 + 16);
+      }, label), X, last.y1 + 20);
       board.ensureHeight(last.y1 + 140);
     }
     if (st.attempt?.status === "graded") showCards();
   }
 
-  // Slices of at most SLICE_MAX px of stylus ink height, each rendered as one PNG data URL.
+  // Captures pen strokes, highlighter strokes behind pen, rich-text notes, and user images inside the zone
+  // (sliced at SLICE_MAX px for expanded tall zones), followed by any attached draft photos.
   function answerImages(zone) {
-    const strokes = board.strokesInBand(zone.y0, zone.y1);
-    const inkUrls = [];
-    if (strokes.length) {
-      const centers = strokes.map((s) => ({ s, c: R.strokeBounds(s).y + R.strokeBounds(s).h / 2 })).sort((a, b) => a.c - b.c);
-      const slices = [];
-      let cur = [];
-      let top = 0;
-      for (const { s, c } of centers) {
-        if (cur.length && c - top > SLICE_MAX) {
-          slices.push(cur);
-          cur = [];
+    const bandUrls = [];
+    const totalH = Math.max(1, zone.y1 - zone.y0);
+    if (typeof board.renderBandToDataUrl === "function") {
+      if (totalH <= SLICE_MAX) {
+        const res = board.renderBandToDataUrl(zone.y0, zone.y1, { maxSide: 1400 });
+        if (res?.dataUrl) bandUrls.push(res.dataUrl);
+      } else {
+        for (let sy = zone.y0; sy < zone.y1; sy += SLICE_MAX) {
+          const res = board.renderBandToDataUrl(sy, Math.min(zone.y1, sy + SLICE_MAX), { maxSide: 1400 });
+          if (res?.dataUrl) bandUrls.push(res.dataUrl);
         }
-        if (!cur.length) top = c;
-        cur.push(s);
       }
-      slices.push(cur);
-      for (const sl of slices) inkUrls.push(R.renderInkCrop(sl, 1400).dataUrl);
+    } else {
+      const strokes = board.strokesInBand(zone.y0, zone.y1);
+      if (strokes.length) bandUrls.push(R.renderInkCrop(strokes, 1400).dataUrl);
     }
     const photoUrls = (drafts[zone.questionId]?.photos || []).map((p) => p.dataUrl).filter(Boolean);
-    return [...inkUrls, ...photoUrls].slice(0, MAX_TOTAL_IMAGES);
+    return [...bandUrls, ...photoUrls].slice(0, MAX_TOTAL_IMAGES);
   }
 
   async function submit() {
@@ -391,7 +493,9 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
     try {
       const payload = st.zones.map((z) => {
         const d = drafts[z.questionId];
-        const typedText = typeof d?.typedText === "string" ? d.typedText.trim() : "";
+        const drawerText = typeof d?.typedText === "string" ? d.typedText.trim() : "";
+        const canvasNotesText = notesTextInZone(z);
+        const typedText = [drawerText, canvasNotesText].filter(Boolean).join("\n\n").trim();
         const inkImages = answerImages(z);
         return {
           questionId: z.questionId,
@@ -399,7 +503,6 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
           ...(typedText ? { typedText } : {})
         };
       });
-      // Backend submission route (/api/attempts/:id/submit) stores ink/photos + typedText and runs exam_grade!
       await api(`/api/attempts/${st.attemptId}/submit`, { method: "POST", body: { answers: payload } });
       clearDrafts(st.attemptId);
       drafts = {};
@@ -458,7 +561,7 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
   }
 
   function showCards() {
-    const w = Math.min(board.docWidth - 2 * X, 900);
+    const w = zoneWidth();
     for (const z of st.zones) {
       const a = st.answers?.find((x) => x.questionId === z.questionId);
       if (!a) continue;
@@ -467,7 +570,7 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
         a.feedback ? h("p", {}, a.feedback) : null,
         a.reading ? h("details", {}, h("summary", {}, S.readAs), h("pre", {}, a.reading)) : null,
         a.criteria?.length ? h("details", {}, h("summary", {}, S.criteria), h("ul", {}, a.criteria.map((c) => h("li", {}, `${c.part} ${c.criterion}: ${c.awarded}/${c.max}${c.comment ? ` — ${c.comment}` : ""}`)))) : null);
-      place(card, X + w - 320, z.y0 + 8);
+      place(card, X + w - 320, z.y0 + 44);
     }
   }
 
@@ -500,32 +603,40 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
     async open(doc, page) {
       reset();
       if (page?.kind !== "exam" || !doc?.exam) return false;
+      // Ensure Spatial Desk surfaces (Practice/Atlas/Reader) reveal the live infinite canvas exam sheet.
+      bus.emit("surface", { name: "canvas", source: "exam" });
       onExamPage(true);
       board.locked = true;
       st = {
         attemptId: doc.exam.attemptId,
         examId: doc.exam.examId,
         laidOut: doc.exam.laidOut,
-        zones: doc.exam.zones || [],
+        zones: (doc.exam.zones || []).map((z) => ({ questionId: z.questionId, y0: z.y0, y1: z.y1 })),
         attempt: null,
         answers: []
       };
       drafts = readDrafts(st.attemptId);
+      // Pre-open any drawer that already has saved typed text so students never miss prior typed drafts.
+      for (const [qId, d] of Object.entries(drafts)) {
+        if (d?.typedText?.trim()) openDrawers.add(qId);
+      }
       currentTimeText = null;
       currentUrgency = "";
 
-      // Watch input mode switches (Laptop + Photo <-> Stylus Canvas) during the exam
-      lastLaptopMode = isLaptopMode();
-      if (typeof MutationObserver === "function") {
-        bodyObserver = new MutationObserver(() => {
-          const next = isLaptopMode();
-          if (next !== lastLaptopMode) {
-            lastLaptopMode = next;
-            if (st?.attempt?.status === "in_progress") drawOverlay();
+      // Keep Q1..QN answer badges updated live as students write ink or rich-text notes on the canvas (or via iPad SSE!).
+      offBoardChange = board.addChangeListener?.(() => refreshLiveStatus()) || null;
+      offBoardRemote = board.addRemoteListener?.((remoteDoc) => {
+        if (!st) return;
+        if (Array.isArray(remoteDoc?.exam?.zones) && remoteDoc.exam.zones.length) {
+          const prevKey = JSON.stringify(st.zones);
+          const nextZones = remoteDoc.exam.zones.map((z) => ({ questionId: z.questionId, y0: z.y0, y1: z.y1 }));
+          if (JSON.stringify(nextZones) !== prevKey) {
+            st.zones = nextZones;
+            drawOverlay();
           }
-        });
-        bodyObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
-      }
+        }
+        refreshLiveStatus();
+      }) || null;
 
       try {
         const data = await api(`/api/attempts/${st.attemptId}`);
@@ -551,7 +662,16 @@ export function createExamPage({ board, overlayEl, bannerEl, markDirty, showMess
     leave: reset,
     // Extra top-level keys saved with the page document — strictly matches validatePageDoc schema!
     getExtra() {
-      return st ? { exam: { attemptId: st.attemptId, examId: st.examId, laidOut: st.laidOut, zones: st.zones } } : {};
+      return st
+        ? {
+          exam: {
+            attemptId: st.attemptId,
+            examId: st.examId,
+            laidOut: st.laidOut,
+            zones: st.zones.map((z) => ({ questionId: z.questionId, y0: z.y0, y1: z.y1 }))
+          }
+        }
+        : {};
     }
   };
 }

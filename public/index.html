@@ -104,9 +104,46 @@
       <span id="save-status" class="save-status" role="status" aria-live="polite"></span>
     </nav>
     <nav class="dock" aria-label="Tools" data-s-attr="aria-label:ui.tools">
-      <div class="dock-group dock-stylus-only" role="group">
-        <button type="button" class="icon-btn" data-tool="pen" data-tip="Pen (P)" aria-label="Pen" data-s-attr="aria-label:ui.pen;data-tip:ui.penTip">
-          <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+      <div class="dock-group dock-canvas-tools" role="group">
+        <div class="tool-slot" data-tool-slot="pen">
+          <button type="button" class="icon-btn has-swatch" data-tool="pen" data-tip="Pen (P)" aria-label="Pen" aria-expanded="false" aria-controls="pen-popover" data-s-attr="aria-label:ui.pen;data-tip:ui.penTip">
+            <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+            <span class="tool-color-dot" id="pen-color-dot" style="--swatch:#262626" aria-hidden="true"></span>
+          </button>
+          <div id="pen-popover" class="tool-popover" role="group" aria-label="Ink color &amp; weight" hidden data-s-attr="aria-label:ui.penColors">
+            <div class="tool-swatch-row">
+              <button type="button" class="color-dot is-active" data-pen-color="#262626" style="--swatch:#262626" aria-label="Obsidian ink" aria-pressed="true"></button>
+              <button type="button" class="color-dot" data-pen-color="#E60000" style="--swatch:#E60000" aria-label="EPFL Crimson" aria-pressed="false"></button>
+              <button type="button" class="color-dot" data-pen-color="#2B4CB8" style="--swatch:#2B4CB8" aria-label="Cobalt blue" aria-pressed="false"></button>
+              <button type="button" class="color-dot" data-pen-color="#168A57" style="--swatch:#168A57" aria-label="Alpine emerald" aria-pressed="false"></button>
+            </div>
+            <span class="tool-pop-sep" aria-hidden="true"></span>
+            <div class="tool-weight-row">
+              <button type="button" class="weight-dot" data-pen-width="1.8" aria-label="Fine stroke" aria-pressed="false"><span style="--w:4px"></span></button>
+              <button type="button" class="weight-dot is-active" data-pen-width="2.8" aria-label="Medium stroke" aria-pressed="true"><span style="--w:7px"></span></button>
+              <button type="button" class="weight-dot" data-pen-width="4.8" aria-label="Bold stroke" aria-pressed="false"><span style="--w:11px"></span></button>
+            </div>
+          </div>
+        </div>
+        <div class="tool-slot" data-tool-slot="highlighter">
+          <button type="button" class="icon-btn has-swatch" data-tool="highlighter" data-tip="Highlighter (H)" aria-label="Highlighter" aria-expanded="false" aria-controls="hl-popover" data-s-attr="aria-label:ui.highlighter;data-tip:ui.highlighterTip">
+            <svg viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+            <span class="tool-color-dot is-hl" id="hl-color-dot" style="--swatch:#FFE066" aria-hidden="true"></span>
+          </button>
+          <div id="hl-popover" class="tool-popover" role="group" aria-label="Highlighter color" hidden data-s-attr="aria-label:ui.highlighterColors">
+            <div class="tool-swatch-row">
+              <button type="button" class="color-dot is-hl is-active" data-hl-color="#FFE066" style="--swatch:#FFE066" aria-label="Yellow highlighter" aria-pressed="true"></button>
+              <button type="button" class="color-dot is-hl" data-hl-color="#FFB8B4" style="--swatch:#FFB8B4" aria-label="Blush highlighter" aria-pressed="false"></button>
+              <button type="button" class="color-dot is-hl" data-hl-color="#A7F3D0" style="--swatch:#A7F3D0" aria-label="Mint highlighter" aria-pressed="false"></button>
+              <button type="button" class="color-dot is-hl" data-hl-color="#BFDBFE" style="--swatch:#BFDBFE" aria-label="Sky highlighter" aria-pressed="false"></button>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" data-tool="text" data-tip="Rich text note (T)" aria-label="Text note" data-s-attr="aria-label:ui.textTool;data-tip:ui.textToolTip">
+          <svg viewBox="0 0 24 24"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
+        </button>
+        <button type="button" class="icon-btn" data-tool="hand" data-tip="Hand / Pan (Space or V)" aria-label="Hand / Pan" data-s-attr="aria-label:ui.hand;data-tip:ui.handTip">
+          <svg viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.8-5.9-2.2L3.3 17a2 2 0 0 1 2.8-2.8L8 16"/></svg>
         </button>
         <button type="button" class="icon-btn" data-tool="move" data-tip="Move images (M)" aria-label="Move" data-s-attr="aria-label:ui.move;data-tip:ui.moveTip">
           <svg viewBox="0 0 24 24"><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="M12 2v20"/></svg>
@@ -118,17 +155,20 @@
           <svg viewBox="0 0 24 24"><path d="M7 22a5 5 0 0 1-2-4"/><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/><circle cx="5" cy="16" r="2"/></svg>
         </button>
       </div>
-      <span class="dock-divider dock-stylus-only" aria-hidden="true"></span>
+      <span class="dock-divider" aria-hidden="true"></span>
       <div class="dock-group" role="group">
+        <button type="button" class="icon-btn" id="undo" data-tip="Undo (Ctrl+Z)" aria-label="Undo" data-s-attr="aria-label:ui.undo;data-tip:ui.undoTip">
+          <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="redo" data-tip="Redo (Ctrl+Shift+Z)" aria-label="Redo" data-s-attr="aria-label:ui.redo;data-tip:ui.redoTip">
+          <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+        </button>
         <button type="button" class="icon-btn diagram-trigger" id="diagram-btn" aria-expanded="false" aria-controls="diagram-popover" data-tip="Insert verified graph or physics diagram" aria-label="Insert verified graph or physics diagram" data-s-attr="aria-label:ui.diagramTip;data-tip:ui.diagramTip">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15c2-5 4-7 6-4s4 1 6-6"/></svg>
           <span class="diagram-trigger-label" data-s="ui.diagramBtn">Graph / Diagram</span>
         </button>
         <button type="button" class="icon-btn" id="slides-btn" data-tip="Course slides" aria-label="Course slides" data-s-attr="aria-label:ui.courseSlides;data-tip:ui.courseSlides">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
-        </button>
-        <button type="button" class="icon-btn" id="undo" data-tip="Undo (Ctrl+Z)" aria-label="Undo" data-s-attr="aria-label:ui.undo;data-tip:ui.undoTip">
-          <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
         </button>
         <button type="button" class="icon-btn" id="clear" data-tip="Clear page" aria-label="Clear page" data-s-attr="aria-label:ui.clearTip;data-tip:ui.clearTip">
           <svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
@@ -137,6 +177,16 @@
     </nav>
 
     <div class="topbar-right">
+      <button type="button" class="companion-btn" id="companion-btn" data-tip="Pair iPad via QR code" aria-label="Pair iPad via QR code" data-s-attr="aria-label:ui.ipadQrTip;data-tip:ui.ipadQrTip">
+        <svg class="companion-qr-ico" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1"/>
+          <rect x="14" y="3" width="7" height="7" rx="1"/>
+          <rect x="3" y="14" width="7" height="7" rx="1"/>
+          <path d="M14 14h3v3h-3zM20 14v3h-3M14 20h3M20 20h.01"/>
+        </svg>
+        <span class="companion-btn-dot" id="companion-live-dot" aria-hidden="true" hidden></span>
+        <span class="companion-btn-label" id="companion-btn-label" data-s="ui.ipadQr">iPad QR</span>
+      </button>
       <button type="button" class="icon-btn wb-palette-btn" id="wb-palette-btn" data-tip="Command palette (Ctrl+K)" aria-label="Command palette" data-s-attr="aria-label:lt.palette.open">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       </button>
@@ -153,6 +203,72 @@
     </div>
 
   </header>
+
+  <nav id="desk-canvases" class="desk-canvases" role="tablist" aria-label="Course canvases" hidden data-s-attr="aria-label:lt.desk.canvases"></nav>
+
+  <!-- Minimalist floating Apple-Pencil Canvas-Only Pill (visible strictly in ?canvasOnly=1 mode) -->
+  <nav id="canvas-only-pill" class="canvas-only-pill" aria-label="Apple Pencil tools" hidden data-s-attr="aria-label:ui.canvasOnlyBar">
+    <div class="co-group" role="group">
+      <button type="button" class="co-tool-btn" data-co-tool="pen" aria-label="Pen" aria-pressed="true" data-s-attr="aria-label:ui.pen">
+        <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+      </button>
+      <div class="co-swatches" data-co-swatches="pen" role="group" aria-label="Ink color &amp; weight" data-s-attr="aria-label:ui.penColors">
+        <button type="button" class="color-dot is-active" data-pen-color="#262626" style="--swatch:#262626" aria-label="Obsidian ink" aria-pressed="true"></button>
+        <button type="button" class="color-dot" data-pen-color="#E60000" style="--swatch:#E60000" aria-label="EPFL Crimson" aria-pressed="false"></button>
+        <button type="button" class="color-dot" data-pen-color="#2B4CB8" style="--swatch:#2B4CB8" aria-label="Cobalt blue" aria-pressed="false"></button>
+        <button type="button" class="color-dot" data-pen-color="#168A57" style="--swatch:#168A57" aria-label="Alpine emerald" aria-pressed="false"></button>
+      </div>
+    </div>
+    <span class="co-sep" aria-hidden="true"></span>
+    <div class="co-group" role="group">
+      <button type="button" class="co-tool-btn" data-co-tool="highlighter" aria-label="Highlighter" aria-pressed="false" data-s-attr="aria-label:ui.highlighter">
+        <svg viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+      </button>
+      <div class="co-swatches" data-co-swatches="highlighter" role="group" aria-label="Highlighter color" data-s-attr="aria-label:ui.highlighterColors">
+        <button type="button" class="color-dot is-hl is-active" data-hl-color="#FFE066" style="--swatch:#FFE066" aria-label="Yellow highlighter" aria-pressed="true"></button>
+        <button type="button" class="color-dot is-hl" data-hl-color="#FFB8B4" style="--swatch:#FFB8B4" aria-label="Blush highlighter" aria-pressed="false"></button>
+        <button type="button" class="color-dot is-hl" data-hl-color="#A7F3D0" style="--swatch:#A7F3D0" aria-label="Mint highlighter" aria-pressed="false"></button>
+        <button type="button" class="color-dot is-hl" data-hl-color="#BFDBFE" style="--swatch:#BFDBFE" aria-label="Sky highlighter" aria-pressed="false"></button>
+      </div>
+    </div>
+    <span class="co-sep" aria-hidden="true"></span>
+    <div class="co-group" role="group">
+      <button type="button" class="co-tool-btn" data-co-tool="text" aria-label="Text note" aria-pressed="false" data-s-attr="aria-label:ui.textTool">
+        <svg viewBox="0 0 24 24"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
+      </button>
+      <button type="button" class="co-tool-btn" data-co-tool="eraser" aria-label="Eraser" aria-pressed="false" data-s-attr="aria-label:ui.eraser">
+        <svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3a2.4 2.4 0 0 1 0-3.4l9.6-9.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+      </button>
+      <button type="button" class="co-tool-btn" data-co-tool="hand" aria-label="Hand / Pan" aria-pressed="false" data-s-attr="aria-label:ui.hand">
+        <svg viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.8-5.9-2.2L3.3 17a2 2 0 0 1 2.8-2.8L8 16"/></svg>
+      </button>
+    </div>
+    <span class="co-sep" aria-hidden="true"></span>
+    <div class="co-group" role="group">
+      <button type="button" class="co-tool-btn" id="co-undo" aria-label="Undo" data-s-attr="aria-label:ui.undo">
+        <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      </button>
+      <button type="button" class="co-tool-btn" id="co-redo" aria-label="Redo" data-s-attr="aria-label:ui.redo">
+        <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+      </button>
+      <button type="button" class="co-zoom-btn mono" id="co-zoom-reset" aria-label="Reset view (100%)" data-s-attr="aria-label:ui.zoomReset">100%</button>
+    </div>
+    <span class="co-sep" aria-hidden="true"></span>
+    <span class="co-sync-badge" id="co-sync-badge" role="status" aria-live="polite">
+      <span class="co-sync-dot" aria-hidden="true"></span>
+      <span class="co-sync-label" data-s="ui.syncedWithLaptop">Synced with Laptop</span>
+    </span>
+    <button type="button" class="co-exit-btn" id="co-exit-btn" hidden data-s="ui.exitCanvasOnly">Exit Canvas-Only</button>
+  </nav>
+
+  <!-- Compact bottom-right Zoom Pill -->
+  <div id="zoom-pill" class="zoom-pill" role="group" aria-label="Canvas zoom" data-s-attr="aria-label:ui.zoomControls">
+    <button type="button" class="zoom-btn" id="zoom-out" aria-label="Zoom out" data-tip="Zoom out" data-s-attr="aria-label:ui.zoomOut;data-tip:ui.zoomOut">−</button>
+    <button type="button" class="zoom-readout mono" id="zoom-reset" aria-label="Reset view (100%)" data-tip="Reset view (100%)" data-s-attr="aria-label:ui.zoomReset;data-tip:ui.zoomReset">100%</button>
+    <button type="button" class="zoom-btn" id="zoom-in" aria-label="Zoom in" data-tip="Zoom in" data-s-attr="aria-label:ui.zoomIn;data-tip:ui.zoomIn">+</button>
+    <span class="zoom-sep" aria-hidden="true"></span>
+    <button type="button" class="zoom-btn zoom-fit" id="zoom-fit" aria-label="Fit" data-tip="Fit" data-s="ui.zoomFit" data-s-attr="aria-label:ui.zoomFit;data-tip:ui.zoomFit">Fit</button>
+  </div>
 
   <aside id="diagram-popover" class="diagram-popover" aria-label="Insert verified graph or physics diagram" hidden></aside>
 

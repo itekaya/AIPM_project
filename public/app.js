@@ -9,7 +9,8 @@ import { explainError } from "./errors.js";
 import { accessHeaders, ensureAccess, onAccessDenied } from "./access.js";
 import { FONTS, renderPhotoDataUrl } from "./render.js";
 import { S, applyStrings } from "./strings.js";
-import { api, uploadBlob } from "./api.js";
+import { api, uploadBlob, getCompanionToken, companionHeaders } from "./api.js";
+import { openCompanionModal, closeCompanionModal, updateCompanionPresence } from "./companionModal.js";
 import { startShell, rememberPage } from "./shell.js";
 import { createPageView } from "./pageController.js";
 import { createSourceChips } from "./sourceChips.js";
@@ -35,6 +36,13 @@ const METRICS_UI = urlParams.get("metrics") === "1";
 const INTERNAL_RUN = urlParams.get("internal") === "1";
 const INPUT_MODE_KEY = "tutor-input-mode";
 
+function isCanvasOnlyUrl() {
+  if (new URLSearchParams(location.search).get("canvasOnly") === "1") return true;
+  const hashQuery = location.hash.split("?")[1] || "";
+  return new URLSearchParams(hashQuery).get("canvasOnly") === "1";
+}
+let canvasOnly = isCanvasOnlyUrl();
+
 const toastEl = $("#toast");
 const composer = $("#composer");
 const promptEl = $("#prompt");
@@ -53,6 +61,29 @@ const diagramPopoverEl = $("#diagram-popover");
 const regionChip = $("#region-chip");
 const inkChip = $("#ink-chip");
 const toolButtons = [...document.querySelectorAll("[data-tool]")];
+const coToolButtons = [...document.querySelectorAll("[data-co-tool]")];
+const penColorButtons = [...document.querySelectorAll("[data-pen-color]")];
+const penWidthButtons = [...document.querySelectorAll("[data-pen-width]")];
+const hlColorButtons = [...document.querySelectorAll("[data-hl-color]")];
+const penColorDotEl = $("#pen-color-dot");
+const hlColorDotEl = $("#hl-color-dot");
+const penPopoverEl = $("#pen-popover");
+const hlPopoverEl = $("#hl-popover");
+const undoBtn = $("#undo");
+const redoBtn = $("#redo");
+const coUndoBtn = $("#co-undo");
+const coRedoBtn = $("#co-redo");
+const zoomOutBtn = $("#zoom-out");
+const zoomInBtn = $("#zoom-in");
+const zoomResetBtn = $("#zoom-reset");
+const zoomFitBtn = $("#zoom-fit");
+const coZoomResetBtn = $("#co-zoom-reset");
+const canvasOnlyPillEl = $("#canvas-only-pill");
+const coSyncBadgeEl = $("#co-sync-badge");
+const coExitBtn = $("#co-exit-btn");
+const companionBtn = $("#companion-btn");
+const companionLiveDot = $("#companion-live-dot");
+const companionBtnLabel = $("#companion-btn-label");
 const inputModeButtons = [...document.querySelectorAll("[data-input-mode]")];
 
 // Public runtime config loaded from GET /api/config (safe defaults until loaded).
@@ -85,7 +116,12 @@ const storedModePref = readStoredInputMode();
 // lastItem: the most recent block on the page. The conversation itself lives in the database (per notebook).
 const state = {
   mode: "ask",
-  inputMode: urlModeOverride || storedModePref || "laptop",
+  inputMode: canvasOnly ? "stylus" : (urlModeOverride || storedModePref || "laptop"),
+  tool: "pen",
+  penColor: "#262626",
+  penWidth: 2.8,
+  highlighterColor: "#FFE066",
+  presence: { deviceCount: 0, ipadCount: 0 },
   pendingPhoto: null,   // { dataUrl, file, name }
   examLocked: false,
   lastItem: null,
@@ -328,6 +364,24 @@ function onSelectionChange(selection) {
   updateComposer();
 }
 
+function syncZoomUi(cam) {
+  const c = cam || board?.getCamera?.();
+  const scale = Number(c?.scale ?? c?.zoom ?? 1);
+  const pct = Number.isFinite(scale) && scale > 0 ? Math.round(scale * 100) : 100;
+  const label = `${pct}%`;
+  if (zoomResetBtn) zoomResetBtn.textContent = label;
+  if (coZoomResetBtn) coZoomResetBtn.textContent = label;
+}
+
+function syncUndoRedo() {
+  const canUndo = typeof board?.canUndo === "function" ? Boolean(board.canUndo()) : true;
+  const canRedo = typeof board?.canRedo === "function" ? Boolean(board.canRedo()) : false;
+  if (undoBtn) undoBtn.disabled = !canUndo;
+  if (coUndoBtn) coUndoBtn.disabled = !canUndo;
+  if (redoBtn) redoBtn.disabled = !canRedo;
+  if (coRedoBtn) coRedoBtn.disabled = !canRedo;
+}
+
 const board = new Board({
   scroller: $("#scroller"),
   sizer: $("#sizer"),
@@ -336,9 +390,12 @@ const board = new Board({
   onMessage: (t) => showMessage(t),
   uploadImage: uploadBlob,
   onRender: () => sourceChips?.sync(),
+  onCameraChange: (cam) => syncZoomUi(cam),
+  onHistoryChange: () => syncUndoRedo(),
   onChange() {
     updateComposer();
-    pageView.markDirty();
+    syncUndoRedo();
+    pageView?.markDirty();
   }
 });
 
@@ -351,11 +408,13 @@ const desk = createDesk({
   onOpenDocFallback: (d) => slidePicker?.show({ documentId: d.documentId, page: d.page || 1, title: d.title })
 });
 
-// In Spatial Desk mode, the living context watermark + Caveat starter notes replace the generic mode headline.
+// In Spatial Desk mode (or distraction-free Canvas-Only mode), hide the generic desktop empty headline.
 const rawBoardRender = board.render.bind(board);
 board.render = function () {
   const realEmpty = Board.prototype.isEmpty.call(board);
-  if (document.body.classList.contains("desk-on")) board.isEmpty = () => false;
+  if (document.body.classList.contains("desk-on") || document.body.classList.contains("canvas-only")) {
+    board.isEmpty = () => false;
+  }
   try { rawBoardRender(); } finally { delete board.isEmpty; }
   desk.setPaperEmpty?.(realEmpty && !board.waitingAt);
 };
@@ -373,7 +432,14 @@ const shaOf = (url) => String(url || "").split("?")[0].split("/").pop();
 function flyGhost(fromRect, item, url) {
   if (!fromRect || !item || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   const cr = $("#board").getBoundingClientRect();
-  const to = { x: cr.left + item.x, y: cr.top + item.y - $("#scroller").scrollTop, w: item.w, h: item.h };
+  const cam = board.getCamera?.() || { x: 0, y: 0, zoom: 1 };
+  const zoom = Number(cam.zoom) || 1;
+  const to = {
+    x: cr.left + (item.x - (Number(cam.x) || 0)) * zoom,
+    y: cr.top + (item.y - (Number(cam.y) || 0)) * zoom,
+    w: item.w * zoom,
+    h: item.h * zoom
+  };
   const ghost = h("img", { class: "desk-ghost", src: url, alt: "" });
   Object.assign(ghost.style, { left: `${to.x}px`, top: `${to.y}px`, width: `${to.w}px`, height: `${to.h}px` });
   document.body.append(ghost);
@@ -398,9 +464,9 @@ bus.on("pin", async (d) => {
   if (!item) return;
   if (Number.isFinite(d.clientX) && Number.isFinite(d.clientY)) {
     const p = board.toDoc({ clientX: d.clientX, clientY: d.clientY });
-    item.x = Math.max(8, Math.min(board.docWidth - item.w - 8, p.x - item.w / 2));
-    item.y = Math.max(8, p.y - item.h / 2);
-    board.ensureHeight(item.y + item.h);
+    item.x = p.x - item.w / 2;
+    item.y = p.y - item.h / 2;
+    board.ensureHeight?.(item.y + item.h);
     board.requestRender();
   }
   pageView.markDirty();
@@ -640,48 +706,277 @@ photoInputEl.addEventListener("change", () => {
 });
 $("#photo-remove").addEventListener("click", clearPhoto);
 
-// ---------- tools ----------
+// ---------- tools, pen/highlighter popovers, zoom pill, iPad companion & ?canvasOnly=1 ----------
 
-function selectTool(tool) {
-  board.setTool(tool);
-  for (const b of toolButtons) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
+function closeToolPopovers() {
+  if (penPopoverEl) penPopoverEl.hidden = true;
+  if (hlPopoverEl) hlPopoverEl.hidden = true;
+  document.querySelector('[data-tool="pen"]')?.setAttribute("aria-expanded", "false");
+  document.querySelector('[data-tool="highlighter"]')?.setAttribute("aria-expanded", "false");
 }
 
-for (const b of toolButtons) b.addEventListener("click", () => selectTool(b.dataset.tool));
-$("#undo").addEventListener("click", () => board.undo());
+function toggleToolPopover(which) {
+  const pop = which === "highlighter" ? hlPopoverEl : penPopoverEl;
+  const other = which === "highlighter" ? penPopoverEl : hlPopoverEl;
+  const trigger = document.querySelector(`[data-tool="${which}"]`);
+  const otherTrigger = document.querySelector(`[data-tool="${which === "highlighter" ? "pen" : "highlighter"}"]`);
+  if (!pop) return;
+  const nextOpen = pop.hidden;
+  if (other) other.hidden = true;
+  otherTrigger?.setAttribute("aria-expanded", "false");
+  pop.hidden = !nextOpen;
+  trigger?.setAttribute("aria-expanded", String(nextOpen));
+}
+
+function selectTool(tool) {
+  state.tool = tool;
+  board.setTool?.(tool);
+  for (const b of toolButtons) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
+  for (const b of coToolButtons) b.setAttribute("aria-pressed", String(b.dataset.coTool === tool));
+}
+
+function setPenColor(hex) {
+  if (!hex) return;
+  state.penColor = hex;
+  board.setPenColor?.(hex);
+  if (penColorDotEl) penColorDotEl.style.setProperty("--swatch", hex);
+  for (const b of penColorButtons) {
+    const active = b.dataset.penColor?.toLowerCase() === hex.toLowerCase();
+    b.classList.toggle("is-active", active);
+    b.setAttribute("aria-pressed", String(active));
+  }
+  selectTool("pen");
+}
+
+function setPenWidth(px) {
+  const width = Number(px);
+  if (!Number.isFinite(width) || width <= 0) return;
+  state.penWidth = width;
+  board.setPenWidth?.(width);
+  for (const b of penWidthButtons) {
+    const active = Number(b.dataset.penWidth) === width;
+    b.classList.toggle("is-active", active);
+    b.setAttribute("aria-pressed", String(active));
+  }
+  selectTool("pen");
+}
+
+function setHighlighterColor(hex) {
+  if (!hex) return;
+  state.highlighterColor = hex;
+  board.setHighlighterColor?.(hex);
+  if (hlColorDotEl) hlColorDotEl.style.setProperty("--swatch", hex);
+  for (const b of hlColorButtons) {
+    const active = b.dataset.hlColor?.toLowerCase() === hex.toLowerCase();
+    b.classList.toggle("is-active", active);
+    b.setAttribute("aria-pressed", String(active));
+  }
+  selectTool("highlighter");
+}
+
+for (const b of toolButtons) {
+  b.addEventListener("click", (e) => {
+    const t = b.dataset.tool;
+    const hitSwatch = Boolean(e.target.closest(".tool-color-dot"));
+    if (t === "pen" || t === "highlighter") {
+      if (hitSwatch || state.tool === t) {
+        selectTool(t);
+        toggleToolPopover(t);
+      } else {
+        closeToolPopovers();
+        selectTool(t);
+      }
+      return;
+    }
+    closeToolPopovers();
+    selectTool(t);
+  });
+}
+
+for (const b of coToolButtons) {
+  b.addEventListener("click", () => selectTool(b.dataset.coTool));
+}
+for (const b of penColorButtons) {
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setPenColor(b.dataset.penColor);
+  });
+}
+for (const b of penWidthButtons) {
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setPenWidth(b.dataset.penWidth);
+  });
+}
+for (const b of hlColorButtons) {
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setHighlighterColor(b.dataset.hlColor);
+  });
+}
+
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest?.(".tool-slot")) closeToolPopovers();
+});
+
+const doUndo = () => { board.undo?.(); syncUndoRedo(); };
+const doRedo = () => { board.redo?.(); syncUndoRedo(); };
+undoBtn?.addEventListener("click", doUndo);
+redoBtn?.addEventListener("click", doRedo);
+coUndoBtn?.addEventListener("click", doUndo);
+coRedoBtn?.addEventListener("click", doRedo);
 $("#clear").addEventListener("click", clearAll);
 $("#region-remove").addEventListener("click", () => board.dropSelection());
+
+zoomOutBtn?.addEventListener("click", () => { board.zoomBy?.(0.8); syncZoomUi(); });
+zoomInBtn?.addEventListener("click", () => { board.zoomBy?.(1.25); syncZoomUi(); });
+zoomResetBtn?.addEventListener("click", () => { board.resetView?.(); syncZoomUi(); });
+zoomFitBtn?.addEventListener("click", () => { board.fitContent?.(); syncZoomUi(); });
+coZoomResetBtn?.addEventListener("click", () => { board.resetView?.(); syncZoomUi(); });
+coZoomResetBtn?.addEventListener("dblclick", () => { board.fitContent?.(); syncZoomUi(); });
+
+function updatePresenceUi(presence) {
+  const deviceCount = Math.max(0, Number(presence?.deviceCount) || 0);
+  const ipadCount = Math.max(0, Number(presence?.ipadCount) || 0);
+  state.presence = { deviceCount, ipadCount };
+  const live = ipadCount > 0;
+  if (companionBtn) companionBtn.classList.toggle("is-live", live);
+  if (companionLiveDot) companionLiveDot.hidden = !live;
+  if (companionBtnLabel) companionBtnLabel.textContent = live ? S.ui.ipadLive : S.ui.ipadQr;
+  if (coSyncBadgeEl) coSyncBadgeEl.classList.toggle("is-live", deviceCount >= 2 || Boolean(getCompanionToken()));
+  bus.emit("companion:presence", state.presence);
+  updateCompanionPresence(state.presence);
+}
+
+companionBtn?.addEventListener("click", () => {
+  const pid = pageView?.getPageId?.();
+  if (!pid) return;
+  closeToolPopovers();
+  diagramPopover?.close?.();
+  slidePicker?.close?.();
+  const title = $("#crumb-title")?.textContent?.trim() || S.lt.desk.studyNotes;
+  openCompanionModal({
+    pageId: pid,
+    pageTitle: title,
+    presence: state.presence,
+    onPresence: updatePresenceUi
+  });
+});
+
+function applyCanvasOnlyMode(active, { remountDesk = false } = {}) {
+  canvasOnly = Boolean(active);
+  document.body.classList.toggle("canvas-only", canvasOnly);
+  if (canvasOnlyPillEl) canvasOnlyPillEl.hidden = !canvasOnly;
+  if (coExitBtn) {
+    const isDesktopLike = !getCompanionToken() || Boolean(window.matchMedia?.("(pointer: fine)").matches);
+    coExitBtn.hidden = !canvasOnly || !isDesktopLike;
+  }
+  if (canvasOnly) {
+    closeToolPopovers();
+    closeCompanionModal();
+    diagramPopover?.close?.();
+    slidePicker?.close?.();
+    telemetryPanel?.setVisible?.(false);
+    setInputMode("stylus");
+    desk.unmount();
+    requestAnimationFrame(() => board.resize());
+  } else if (remountDesk && pageView?.getPageId?.() && pageView?.getCourseId?.()) {
+    desk.prime({ canvasOnly: false });
+    desk.mount({
+      courseId: pageView.getCourseId(),
+      courseTitle: $("#crumb-course")?.textContent || "",
+      pageId: pageView.getPageId(),
+      canvasOnly: false
+    });
+    requestAnimationFrame(() => board.resize());
+  }
+}
+
+coExitBtn?.addEventListener("click", () => {
+  try {
+    const u = new URL(location.href);
+    u.searchParams.delete("canvasOnly");
+    const [hPath, hQuery = ""] = (u.hash || "").split("?");
+    if (hQuery) {
+      const hp = new URLSearchParams(hQuery);
+      hp.delete("canvasOnly");
+      const rest = hp.toString();
+      u.hash = rest ? `${hPath}?${rest}` : hPath;
+    }
+    const qs = u.searchParams.toString();
+    history.replaceState(null, "", `${u.pathname}${qs ? `?${qs}` : ""}${u.hash}`);
+  } catch {
+    // Ignore URL mutation errors.
+  }
+  applyCanvasOnlyMode(false, { remountDesk: true });
+});
+
+window.addEventListener("hashchange", () => {
+  const next = isCanvasOnlyUrl();
+  if (next !== canvasOnly) applyCanvasOnlyMode(next, { remountDesk: !next });
+});
+
+setPenColor(state.penColor);
+setPenWidth(state.penWidth);
+setHighlighterColor(state.highlighterColor);
 selectTool("pen");
+syncUndoRedo();
+syncZoomUi();
+applyCanvasOnlyMode(canvasOnly);
 
 const pageVisible = () => !viewPageEl.hidden;
 
+// Block Cmd/Ctrl+K command palette while in distraction-free Canvas-Only mode.
 window.addEventListener("keydown", (e) => {
-  // Alt+M (metrics HUD) works on every screen, not only the whiteboard.
-  if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === "KeyM" || e.key.toLowerCase() === "m")) {
+  if (canvasOnly && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+}, true);
+
+window.addEventListener("keydown", (e) => {
+  // Alt+M (metrics HUD) works on every non-canvas-only screen.
+  if (!canvasOnly && e.altKey && !e.ctrlKey && !e.metaKey && (e.code === "KeyM" || e.key.toLowerCase() === "m")) {
     e.preventDefault();
     telemetryPanel.toggleEnabled();
     return;
   }
   if (!pageVisible()) return;
-  if (e.key === "Escape" && slidePicker?.isOpen?.()) {
-    slidePicker.close();
-    return;
+  if (e.key === "Escape") {
+    if ((penPopoverEl && !penPopoverEl.hidden) || (hlPopoverEl && !hlPopoverEl.hidden)) {
+      closeToolPopovers();
+      return;
+    }
+    if (slidePicker?.isOpen?.()) {
+      slidePicker.close();
+      return;
+    }
   }
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target?.isContentEditable) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || e.target?.isContentEditable) return;
   if (!e.ctrlKey && !e.metaKey && !e.altKey && slidePicker?.handleKey?.(e)) {
     e.preventDefault();
     return;
   }
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && !e.shiftKey && e.key.toLowerCase() === "z") {
+  const key = e.key.toLowerCase();
+  if (mod && !e.shiftKey && key === "z") {
     e.preventDefault();
-    board.undo();
-  } else if (mod && e.key === "Enter") {
+    doUndo();
+  } else if (mod && ((e.shiftKey && key === "z") || (!e.shiftKey && key === "y"))) {
+    e.preventDefault();
+    doRedo();
+  } else if (mod && e.key === "Enter" && !canvasOnly) {
     e.preventDefault();
     send();
-  } else if (!mod && !e.altKey && state.inputMode === "stylus") {
-    const tool = { p: "pen", m: "move", e: "eraser", s: "select" }[e.key.toLowerCase()];
-    if (tool) selectTool(tool);
+  } else if (!mod && !e.altKey) {
+    const onCanvasSurface = canvasOnly || !document.body.dataset.deskSurface || document.body.dataset.deskSurface === "canvas";
+    if (!onCanvasSurface) return;
+    // Spacebar temporary pan is handled directly by Board (canvas.js); V selects persistent Hand tool.
+    const tool = { p: "pen", h: "highlighter", t: "text", v: "hand", m: "move", e: "eraser", s: "select" }[key];
+    if (tool) {
+      closeToolPopovers();
+      selectTool(tool);
+    }
   }
 });
 
@@ -781,13 +1076,28 @@ pageView = createPageView({
   board,
   getExtra: () => examPage.getExtra(),
   onMessage: (t) => showMessage(t),
+  onPresence: (p) => updatePresenceUi(p),
+  isCanvasOnly: canvasOnly && Boolean(getCompanionToken()) ? true : null,
   onPageLoaded(doc, page) {
     state.lastItem = null;
+    closeToolPopovers();
+    closeCompanionModal();
     clearPhoto();
     slidePicker.reset();
     diagramPopover?.close();
     examPage.open(doc, page);
-    desk.mount({ courseId: pageView.getCourseId(), courseTitle: page?.courseTitle || "", pageId: page?.id || pageView.getPageId() });
+    desk.mount({
+      courseId: pageView.getCourseId(),
+      courseTitle: page?.courseTitle || "",
+      pageId: page?.id || pageView.getPageId(),
+      canvasOnly
+    });
+    if (canvasOnly) {
+      setInputMode("stylus");
+      requestAnimationFrame(() => board.resize());
+    }
+    syncUndoRedo();
+    syncZoomUi();
     // In the desk, "back" leaves for Home: #/c/<id> would land right back on this desk.
     const backEl = $("#crumb-back");
     if (backEl) {
@@ -1067,7 +1377,7 @@ async function loadPublicConfig() {
     const cfg = await res.json();
     if (cfg && typeof cfg === "object") {
       Object.assign(appConfig, cfg);
-      if (!urlModeOverride && !storedModePref && cfg.modeDefault) {
+      if (!canvasOnly && !urlModeOverride && !storedModePref && cfg.modeDefault) {
         const def = parseModeParam(cfg.modeDefault);
         if (def) setInputMode(def);
       }
@@ -1080,30 +1390,45 @@ async function loadPublicConfig() {
 
 loadPublicConfig();
 
-ensureAccess().then(() => {
+const accessReady = getCompanionToken() ? Promise.resolve() : ensureAccess();
+accessReady.then(() => {
   keyPanel.poll();
   telemetryPanel.refresh();
   // The page is saved (with its exam state) before the exam page controller lets go of it.
-  const shell = startShell({ openPage: (id) => { desk.prime(); return pageView.open(id); }, leavePage: async () => { await pageView.leave(); examPage.leave(); } });
-  shellRef = shell;
-  createCommandPalette({
-    go: shell.go,
-    getContext: () => {
-      const ctx = shell.getContext();
-      return ctx.view === "page" ? { ...ctx, courseId: pageView.getCourseId() } : ctx;
+  const shell = startShell({
+    openPage: (id) => {
+      updatePresenceUi({ deviceCount: 0, ipadCount: 0 });
+      desk.prime({ canvasOnly });
+      return pageView.open(id);
     },
-    actions: {
-      toggleMetrics: () => telemetryPanel.toggleEnabled(),
-      toggleReference: () => !$("#slides-btn")?.disabled && $("#slides-btn").click(),
-      openDiagram: () => !state.examLocked && diagramPopover?.open(),
-      setMode: (m) => !state.examLocked && switchMode(m),
-      openHit: (r) => {
-        if (state.examLocked) return;
-        if (desk.hasStage() && r?.ref?.documentId) openDoc({ documentId: r.ref.documentId, page: r.ref.page || 1, title: r.ref.title });
-        else slidePicker.showHit(r);
-      }
+    leavePage: async () => {
+      closeCompanionModal();
+      updatePresenceUi({ deviceCount: 0, ipadCount: 0 });
+      await pageView.leave();
+      examPage.leave();
     }
   });
+  shellRef = shell;
+  if (!(canvasOnly && getCompanionToken())) {
+    createCommandPalette({
+      go: shell.go,
+      getContext: () => {
+        const ctx = shell.getContext();
+        return ctx.view === "page" ? { ...ctx, courseId: pageView.getCourseId() } : ctx;
+      },
+      actions: {
+        toggleMetrics: () => telemetryPanel.toggleEnabled(),
+        toggleReference: () => !$("#slides-btn")?.disabled && $("#slides-btn").click(),
+        openDiagram: () => !state.examLocked && diagramPopover?.open(),
+        setMode: (m) => !state.examLocked && switchMode(m),
+        openHit: (r) => {
+          if (state.examLocked) return;
+          if (desk.hasStage() && r?.ref?.documentId) openDoc({ documentId: r.ref.documentId, page: r.ref.page || 1, title: r.ref.title });
+          else slidePicker.showHit(r);
+        }
+      }
+    });
+  }
 });
 
 // ---------- conversation ----------
@@ -1115,6 +1440,7 @@ function clearAll() {
   state.token++;
   if (state.waiting) setWaiting(false);
   updateComposer();
+  syncUndoRedo();
   showMessage(S.pageCleared);
   pageView.markDirty();
 }
@@ -1229,6 +1555,7 @@ async function send() {
     const headers = {
       "Content-Type": "application/json",
       ...accessHeaders(),
+      ...companionHeaders(),
       ...(INTERNAL_RUN ? { "X-Internal-Run": "1" } : {})
     };
     const res = await fetch(explain ? "/api/explain" : "/api/tutor", {

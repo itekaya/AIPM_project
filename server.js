@@ -38,6 +38,8 @@ import { getKillSwitch, killSwitchBlock, courseIdOfPage } from "./lib/telemetry.
 import { createDebugLog } from "./lib/debugLog.js";
 import { createTerminalLogger, bannerLines, colorEnabled, notice } from "./lib/pretty.js";
 import { createCardsHandler } from "./lib/cardsJob.js";
+import { createCompanionManager } from "./lib/companion.js";
+import { createSyncHub } from "./lib/syncHub.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -66,7 +68,27 @@ export function loadEnvFile(file = path.join(ROOT, ".env")) {
 
 // Keys and settings can also come from the process environment, which is how hosts such as
 // Render pass them. Only these names are read; values in .env take precedence.
-const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE|ENABLE_FREEHAND_LLM_DIAGRAM|DISABLE_FREE_FALLBACK|EVAL_BYPASS_RATE_LIMIT|GEMINI_MODEL|OLLAMA_MODEL|OLLAMA_ENDPOINT|REQUEST_TIMEOUT_SECONDS)$/;
+const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE|ENABLE_FREEHAND_LLM_DIAGRAM|DISABLE_FREE_FALLBACK|EVAL_BYPASS_RATE_LIMIT|GEMINI_MODEL|OLLAMA_MODEL|OLLAMA_ENDPOINT|REQUEST_TIMEOUT_SECONDS|BIND_ALL|HOST|PUBLIC_URL|LANGSMITH_API_KEY|LANGSMITH_ENDPOINT|LANGSMITH_PROJECT|LANGSMITH_WORKSPACE_ID|LANGSMITH_TRACING)$/;
+
+function isCompanionAllowed(method, fullPath, pageId) {
+  const m = String(method || "").toUpperCase();
+  if (fullPath === "/api/blobs") return m === "POST";
+  if (/^\/files\/[0-9a-f]{64}$/.test(fullPath)) return m === "GET";
+  const match = /^\/api\/pages\/([^/]+)(\/stream|\/sync)?$/.exec(fullPath);
+  if (!match) return false;
+  let targetId;
+  try {
+    targetId = decodeURIComponent(match[1]);
+  } catch {
+    return false;
+  }
+  if (targetId !== pageId) return false;
+  const suffix = match[2] || "";
+  if (!suffix) return m === "GET" || m === "PUT" || m === "PATCH";
+  if (suffix === "/stream") return m === "GET";
+  if (suffix === "/sync") return m === "POST";
+  return false;
+}
 
 function isLocalIp(ip) {
   const s = String(ip || "");
@@ -110,7 +132,7 @@ export function rateLimiter({ max = 0, windowSeconds = 600, message, now = () =>
   };
 }
 
-export function createApp({ config = defaultConfig, env = {}, envFileFound = true, fetchImpl, now, logger = console, trustProxy = false, storage, ingestDeps = {} } = {}) {
+export function createApp({ config = defaultConfig, env = {}, envFileFound = true, fetchImpl, now, logger = console, trustProxy = false, storage, ingestDeps = {}, companion: companionOpt = null, syncHub: syncHubOpt = null } = {}) {
   // Tests omit storage and get a throwaway data folder; main() passes the real one.
   storage = storage || openTestStorage();
   // Resolve feature flags cleanly without mutating the caller's config object.
@@ -161,12 +183,37 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   // Behind a host's proxy (Render), the client IP comes from X-Forwarded-For.
   if (trustProxy) app.set("trust proxy", 1);
 
-  // Optional access code: when ACCESS_CODE is set, the API answers only requests that send it.
+  // Optional access code + single-page companion pairing token auth.
+  const companion = companionOpt || createCompanionManager({ now: now || (() => Date.now()) });
+  const syncHub = syncHubOpt || createSyncHub();
   const accessCode = String(env.ACCESS_CODE || "").trim();
   const limits = config.rateLimit || {};
   const windowSeconds = limits.windowSeconds || 600;
   const requireCode = (req, res, next) => {
-    if (!accessCode || sameCode(req.get("x-access-code") || "", accessCode)) return next();
+    const fullPath = `${req.baseUrl || ""}${req.path || ""}`.replace(/\/+$/, "") || "/";
+    // 1. Valid master access code grants full access.
+    if (accessCode && sameCode(req.get("x-access-code") || "", accessCode)) return next();
+    // Allow EventSource SSE streams to pass ?accessCode= when headers cannot be set by browsers.
+    if (accessCode && req.method === "GET" && /^\/api\/pages\/[^/]+\/stream$/.test(fullPath)) {
+      const qCode = typeof req.query?.accessCode === "string" ? req.query.accessCode : "";
+      if (qCode && sameCode(qCode, accessCode)) return next();
+    }
+    // 2. Companion token (X-Companion-Token or ?companion=...) strictly scoped to its single pageId (+ blob uploads).
+    const compToken = req.get("x-companion-token") || (typeof req.query?.companion === "string" ? req.query.companion : "");
+    if (compToken) {
+      const session = companion.verify(compToken);
+      if (session && isCompanionAllowed(req.method, fullPath, session.pageId)) {
+        req.companion = session;
+        return next();
+      }
+      return res.status(401).json({
+        error: session ? "This companion session is restricted to one page only." : "This companion link is invalid or expired.",
+        code: "companion_token",
+        meta: null
+      });
+    }
+    // 3. Open when ACCESS_CODE is unset.
+    if (!accessCode) return next();
     res.status(401).json({ error: "Enter the access code to use the tutor.", code: "access_code", meta: null });
   };
   const limitAccessAttempts = rateLimiter({ max: limits.accessAttemptsPerWindow, windowSeconds, message: "Too many access code attempts.", now });
@@ -208,6 +255,12 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   });
 
   app.post("/api/access", limitAccessAttempts, express.json({ limit: "10kb" }), (req, res) => {
+    const comp = typeof req.body?.companion === "string" ? req.body.companion.trim() : "";
+    if (comp) {
+      const session = companion.verify(comp);
+      if (session) return res.json({ ok: true, mode: "companion", pageId: session.pageId, courseId: session.courseId });
+      return res.status(401).json({ error: "This companion link is invalid or expired.", code: "companion_token" });
+    }
     if (!accessCode || sameCode(req.body?.code ?? "", accessCode)) return res.json({ ok: true });
     res.status(401).json({ error: "This access code is not correct.", code: "access_code" });
   });
@@ -279,7 +332,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   app.use(cardsRouter({ storage, runner, llm, config }));
   app.use(explainRouter({ storage, llm, pool, logger, config }));
   app.use(knowledgeRouter({ storage, llm, pool, runner, logger }));
-  app.use(coursesRouter({ storage }));
+  app.use(coursesRouter({ storage, companion, syncHub, env }));
   app.use(blobsRouter({ storage, requireCode }));
 
   app.use(express.static(path.join(ROOT, "public")));
@@ -298,7 +351,7 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     next(err);
   });
 
-  return { app, pool, llm, runner, storage, debug };
+  return { app, pool, llm, runner, storage, debug, companion, syncHub };
 }
 
 function openBrowser(url) {
@@ -318,10 +371,12 @@ function main() {
   const fromProcess = envFromProcess();
   const env = { ...fromProcess, ...values };
   const keysFromProcess = Object.keys(fromProcess).some((n) => n.includes("_API_KEY_"));
-  // Hosts such as Render set PORT; the app then listens on all interfaces behind their proxy.
+  // Hosts such as Render set PORT; BIND_ALL=1 / HOST=0.0.0.0 also listens on LAN for iPad companion pairing.
   const hosted = Boolean(process.env.PORT);
+  const bindAllFlag = String(env.BIND_ALL ?? process.env.BIND_ALL ?? "").toLowerCase();
+  const bindAll = hosted || bindAllFlag === "1" || bindAllFlag === "true";
   const port = Number(process.env.PORT) || Number(defaultConfig.port) || 3000;
-  const host = process.env.HOST || (hosted ? "0.0.0.0" : defaultConfig.host || "127.0.0.1");
+  const host = env.HOST || process.env.HOST || (bindAll ? "0.0.0.0" : defaultConfig.host || "127.0.0.1");
   const storage = openStorage({ dataDir: path.resolve(ROOT, defaultConfig.dataDir || "data") });
   try {
     const removed = pruneCache(storage);
@@ -329,12 +384,12 @@ function main() {
   } catch (err) {
     notice("error", `Could not prune the cache: ${err.message}`);
   }
-  const { app, pool, runner } = createApp({ config: defaultConfig, env, envFileFound: found || keysFromProcess, trustProxy: hosted, storage });
+  const { app, pool, runner } = createApp({ config: defaultConfig, env, envFileFound: found || keysFromProcess, trustProxy: hosted || Boolean(env.PUBLIC_URL), storage });
   runner.start();
   const url = hosted ? `http://${host}:${port}` : `http://localhost:${port}`;
 
   const server = app.listen(port, host, () => {
-    const lines = bannerLines({ url, dataDir: storage.dataDir, found, keysFromProcess, accessCodeOn: Boolean(env.ACCESS_CODE), status: pool.status(), hosted }, { color: colorEnabled() });
+    const lines = bannerLines({ url, dataDir: storage.dataDir, found, keysFromProcess, accessCodeOn: Boolean(env.ACCESS_CODE), status: pool.status(), hosted: hosted || host === "0.0.0.0" }, { color: colorEnabled() });
     console.log(lines.join(String.fromCharCode(10)));
     if (defaultConfig.openBrowserOnStart && !hosted) openBrowser(url);
   });

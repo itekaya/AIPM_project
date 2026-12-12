@@ -4,22 +4,33 @@ import { compileFormula } from "./mathexpr.js";
 import { latexToPlain } from "./latex.js";
 
 export const COLORS = {
-  paper: "#faf9f6",
-  dot: "rgba(20, 20, 19, 0.10)",
-  ink: "#141413",
-  tutor: "#2546a6",
-  tutorSoft: "rgba(37, 70, 166, 0.62)",
-  fillTeal: "rgba(37, 70, 166, 0.13)",
-  fillRed: "rgba(200, 35, 35, 0.13)",
-  lasso: "rgba(37, 70, 166, 0.9)",
-  hint: "rgba(20, 20, 19, 0.40)",
-  hintStrong: "rgba(20, 20, 19, 0.76)",
-  note: "#f1efea",
-  noteText: "#141413",
+  paper: "#FCFBF7",
+  paperWarm: "#F6F2EA",
+  dot: "rgba(42, 36, 28, 0.12)",
+  dotMajor: "rgba(42, 36, 28, 0.21)",
+  ink: "#262626",
+  tutor: "#2B4CB8",
+  tutorSoft: "rgba(43, 76, 184, 0.64)",
+  fillTeal: "rgba(43, 76, 184, 0.13)",
+  fillRed: "rgba(217, 21, 21, 0.13)",
+  lasso: "rgba(43, 76, 184, 0.90)",
+  hint: "rgba(42, 36, 28, 0.44)",
+  hintStrong: "rgba(30, 29, 26, 0.80)",
+  note: "#F3EEE5",
+  noteText: "#1E1D1A",
   classmate: "#5b4bb7",  // Explain-mode replies: a different ink so they do not look like the tutor
-  green: "#2a7b5b",      // "Check my work" marks: verified step
-  red: "#c82323",        // wrong step (Swiss vermilion)
-  orange: "#b36b12"      // unsure
+  green: "#158053",      // "Check my work" marks: verified step
+  red: "#D91515",        // wrong step (EPFL crimson)
+  orange: "#C4750E"      // unsure
+};
+
+export const PEN_COLORS = ["#262626", "#E60000", "#2B4CB8", "#168A57"];
+export const HIGHLIGHTER_COLORS = ["#FFE066", "#FFB8B4", "#A7F3D0", "#BFDBFE"];
+export const NOTE_TINTS = {
+  transparent: "transparent",
+  cream: "#FFFDF4",
+  blush: "#FFF1F0",
+  mint: "#F0FDF7"
 };
 
 export const FONTS = {
@@ -74,17 +85,19 @@ export function rectsOverlap(a, b, gap = 0) {
 }
 
 export function strokeBounds(stroke) {
-  if (stroke._bounds && stroke._boundsN === stroke.points.length) return stroke._bounds;
+  const pts = stroke?.points || [];
+  if (!pts.length) return { x: 0, y: 0, w: 0, h: 0 };
+  if (stroke._bounds && stroke._boundsN === pts.length) return stroke._bounds;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const p of stroke.points) {
+  for (const p of pts) {
     if (p.x < minX) minX = p.x;
     if (p.y < minY) minY = p.y;
     if (p.x > maxX) maxX = p.x;
     if (p.y > maxY) maxY = p.y;
   }
-  const pad = stroke.width * 1.2;
+  const pad = (stroke.width || (stroke.tool === "highlighter" ? 18 : 2.6)) * 1.2;
   stroke._bounds = { x: minX - pad, y: minY - pad, w: maxX - minX + 2 * pad, h: maxY - minY + 2 * pad };
-  stroke._boundsN = stroke.points.length;
+  stroke._boundsN = pts.length;
   return stroke._bounds;
 }
 
@@ -122,16 +135,154 @@ export function rng(seed) {
 
 // ---------- paper ----------
 
-export function drawPaper(ctx, top, w, h) {
-  ctx.fillStyle = COLORS.paper;
+// Infinite world-space drafting dot grid whose pitch scales smoothly across zoom octaves.
+// Accepts either a camera `{ x, y, zoom }` or a legacy vertical scroll number `top`.
+export function drawPaper(ctx, cameraOrTop, w, h) {
+  if (typeof ctx.createLinearGradient === "function" && h > 0) {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, COLORS.paper);
+    grad.addColorStop(1, COLORS.paperWarm || "#F6F2EA");
+    ctx.fillStyle = grad;
+  } else {
+    ctx.fillStyle = COLORS.paper;
+  }
   ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = COLORS.dot;
-  const first = Math.ceil(top / GRID) * GRID - top;
-  for (let y = first; y < h; y += GRID) {
-    for (let x = GRID; x < w; x += GRID) {
-      ctx.fillRect(x - 0.75, y - 0.75, 1.5, 1.5);
+
+  const cam = (cameraOrTop && typeof cameraOrTop === "object")
+    ? { x: Number(cameraOrTop.x) || 0, y: Number(cameraOrTop.y) || 0, zoom: Number(cameraOrTop.zoom) || 1 }
+    : { x: 0, y: Number(cameraOrTop) || 0, zoom: 1 };
+  const z = Math.max(0.1, cam.zoom);
+
+  // Pick a world-space grid pitch so on-screen spacing stays comfortably in [22px, 52px].
+  let step = GRID;
+  while (step * z < 22) step *= 2;
+  while (step * z > 52) step /= 2;
+
+  const screenStep = step * z;
+  const wx0 = cam.x;
+  const wy0 = cam.y;
+  const wx1 = cam.x + w / z;
+  const wy1 = cam.y + h / z;
+
+  const startX = Math.floor(wx0 / step) * step;
+  const startY = Math.floor(wy0 / step) * step;
+  const majorStep = step * 4;
+  const dotSize = 1.6 / z;
+  const half = dotSize / 2;
+  const majorSize = 2.2 / z;
+  const majorHalf = majorSize / 2;
+
+  ctx.save();
+  ctx.scale(z, z);
+  ctx.translate(-cam.x, -cam.y);
+
+  // Subtle sub-octave dots fade in smoothly as the student zooms in past 34px screen pitch.
+  if (screenStep > 34) {
+    const subFade = Math.min(1, (screenStep - 34) / 18) * 0.55;
+    const subStep = step / 2;
+    const subX = Math.floor(wx0 / subStep) * subStep;
+    const subY = Math.floor(wy0 / subStep) * subStep;
+    const subDot = 1.2 / z;
+    const subHalf = subDot / 2;
+    ctx.fillStyle = `rgba(42, 36, 28, ${(0.08 * subFade).toFixed(3)})`;
+    for (let y = subY; y <= wy1 + subStep; y += subStep) {
+      const yIsCoarse = Math.abs(Math.round(y / step) * step - y) < 1e-4;
+      for (let x = subX; x <= wx1 + subStep; x += subStep) {
+        if (yIsCoarse && Math.abs(Math.round(x / step) * step - x) < 1e-4) continue;
+        ctx.fillRect(x - subHalf, y - subHalf, subDot, subDot);
+      }
     }
   }
+
+  // Primary drafting dot grid with gentle emphasis on 4x major intersections.
+  ctx.fillStyle = COLORS.dot;
+  for (let y = startY; y <= wy1 + step; y += step) {
+    const yMajor = Math.abs(Math.round(y / majorStep) * majorStep - y) < 1e-4;
+    for (let x = startX; x <= wx1 + step; x += step) {
+      if (yMajor && Math.abs(Math.round(x / majorStep) * majorStep - x) < 1e-4) continue;
+      ctx.fillRect(x - half, y - half, dotSize, dotSize);
+    }
+  }
+
+  const mStartX = Math.floor(wx0 / majorStep) * majorStep;
+  const mStartY = Math.floor(wy0 / majorStep) * majorStep;
+  ctx.fillStyle = COLORS.dotMajor;
+  for (let y = mStartY; y <= wy1 + majorStep; y += majorStep) {
+    for (let x = mStartX; x <= wx1 + majorStep; x += majorStep) {
+      ctx.fillRect(x - majorHalf, y - majorHalf, majorSize, majorSize);
+    }
+  }
+
+  ctx.restore();
+}
+
+// Framed, subtly ruled archival answer sheet drawn directly onto the infinite canvas for mock exams.
+export function drawExamZone(ctx, zone, index, x = 48, width = 800) {
+  const y0 = zone.y0;
+  const h = Math.max(80, zone.y1 - zone.y0);
+  const w = Math.max(260, width);
+  const headerH = 38;
+
+  ctx.save();
+  // Clean warm cotton paper well
+  ctx.fillStyle = "rgba(251, 249, 244, 0.88)";
+  roundRect(ctx, x, y0, w, h, 12);
+  ctx.fill();
+
+  // Clip interior accents (header band, ruled writing guides, subtle EPFL left margin rule)
+  ctx.save();
+  roundRect(ctx, x, y0, w, h, 12);
+  ctx.clip();
+
+  // Faint header strip
+  ctx.fillStyle = "rgba(43, 76, 184, 0.05)";
+  ctx.fillRect(x, y0, w, headerH);
+
+  // Header bottom hairline
+  ctx.strokeStyle = "rgba(43, 76, 184, 0.15)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x, y0 + headerH + 0.5);
+  ctx.lineTo(x + w, y0 + headerH + 0.5);
+  ctx.stroke();
+
+  // Subtle left margin rule (Swiss exam booklet feel)
+  ctx.strokeStyle = "rgba(217, 21, 21, 0.11)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x + 28.5, y0 + headerH + 1);
+  ctx.lineTo(x + 28.5, y0 + h);
+  ctx.stroke();
+
+  // Crisp subtle horizontal ruled guide lines across the writing space
+  ctx.strokeStyle = "rgba(43, 76, 184, 0.09)";
+  ctx.lineWidth = 1;
+  const ruleStep = 32;
+  ctx.beginPath();
+  for (let ry = y0 + headerH + ruleStep; ry < y0 + h - 10; ry += ruleStep) {
+    const py = Math.round(ry) + 0.5;
+    ctx.moveTo(x + 14, py);
+    ctx.lineTo(x + w - 14, py);
+  }
+  ctx.stroke();
+
+  // Faint zone header prompt
+  const label = zone.headerText || `Your answer — Question ${index + 1} (write, highlight, add text, or attach photo)`;
+  ctx.fillStyle = "rgba(30, 29, 26, 0.58)";
+  ctx.font = `500 12px ${FONTS.ui}`;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillText(label, x + 16, y0 + headerH / 2 + 0.5);
+
+  ctx.restore();
+
+  // Framed dashed perimeter border
+  ctx.setLineDash([7, 5]);
+  ctx.strokeStyle = "rgba(43, 76, 184, 0.30)";
+  ctx.lineWidth = 1.25;
+  roundRect(ctx, x + 0.5, y0 + 0.5, w - 1, h - 1, 12);
+  ctx.stroke();
+  ctx.restore();
 }
 
 export function drawEmptyHint(ctx, w, h, inputMode = "laptop") {
@@ -262,22 +413,47 @@ function outlinePolygon(pts, radii) {
   ];
 }
 
-// Draws a stroke. `scale` and `offset` map document coordinates for crops.
+// Draws a stroke (pen, translucent chisel highlighter, or dashed lasso).
+// `scale` and `offset` map document coordinates for crops.
 export function drawStroke(ctx, stroke, color, scale = 1, ox = 0, oy = 0) {
-  if (!stroke.points.length) return;
+  if (!stroke?.points?.length) return;
   const geo = inkGeometry(stroke);
   const pts = scale === 1 && ox === 0 && oy === 0
     ? geo.pts
     : geo.pts.map((p) => ({ x: (p.x - ox) * scale, y: (p.y - oy) * scale }));
-  const base = stroke.width * scale;
+  const isHighlighter = stroke.tool === "highlighter";
+  const strokeWidth = stroke.width || (isHighlighter ? 18 : 2.6);
+  const base = strokeWidth * scale;
+  const strokeColor = stroke.tool === "select"
+    ? (color || COLORS.lasso)
+    : (stroke.color || color || (isHighlighter ? HIGHLIGHTER_COLORS[0] : COLORS.ink));
+  const alpha = stroke.opacity != null ? stroke.opacity : (isHighlighter ? 0.36 : 1);
+
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
+  ctx.strokeStyle = strokeColor;
+  ctx.fillStyle = strokeColor;
+  ctx.globalAlpha = alpha;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
+  if (isHighlighter) {
+    // Multiply blends marker pigment cleanly over paper/slides without muddying black ink.
+    ctx.globalCompositeOperation = "multiply";
+    if (pts.length === 1) {
+      ctx.beginPath();
+      ctx.arc(pts[0].x, pts[0].y, base / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.lineWidth = base;
+      strokePath(ctx, pts);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
   const b = strokeBounds(stroke);
-  if (pts.length === 1 || Math.max(b.w, b.h) <= stroke.width * 2.6) {
+  if (pts.length === 1 || Math.max(b.w, b.h) <= strokeWidth * 2.6) {
     ctx.beginPath();
     ctx.arc(pts[0].x, pts[0].y, pressureWidth(base, geo.press[0]) / 2, 0, Math.PI * 2);
     ctx.fill();
@@ -1617,24 +1793,158 @@ function makeCanvas(w, h) {
   return c;
 }
 
-// New ink only: dark ink on white, tight crop, longest side at most maxSide.
+// Extracts clean plain text (preserving headings & bullet points) from a rich-text note's HTML.
+export function extractNotePlainText(html) {
+  const src = String(html || "");
+  if (!src.trim()) return "";
+  if (typeof document !== "undefined") {
+    const el = document.createElement("div");
+    el.innerHTML = src;
+    const lines = [];
+    const walk = (node) => {
+      if (node.nodeType === 3) return node.nodeValue || "";
+      if (node.nodeType !== 1) return "";
+      const tag = node.tagName;
+      if (tag === "BR") return "\n";
+      if (tag === "LI") {
+        const inner = [...node.childNodes].map(walk).join("").trim();
+        return inner ? `• ${inner}\n` : "";
+      }
+      const inner = [...node.childNodes].map(walk).join("");
+      if (/^(DIV|P|H1|H2|H3|H4|UL|OL|BLOCKQUOTE)$/.test(tag)) {
+        return `${inner}\n`;
+      }
+      return inner;
+    };
+    const raw = [...el.childNodes].map(walk).join("");
+    for (const ln of raw.split(/\r?\n/)) lines.push(ln.replace(/\u00a0/g, " ").trimEnd());
+    return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  return src
+    .replace(/<li[^>]*>/gi, "• ")
+    .replace(/<\/(div|p|h[1-6]|li|ul|ol)>/gi, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// Estimates world bounds of a rich-text canvas note for crops and fitContent.
+export function noteBounds(ctx, note) {
+  const w = Math.max(160, Number(note?.w) || 300);
+  if (Number.isFinite(note?._h) && note._h > 24) {
+    return { x: Number(note.x) || 0, y: Number(note.y) || 0, w, h: note._h };
+  }
+  const text = extractNotePlainText(note?.html);
+  const lines = ctx ? wrapText(ctx, text || " ", `400 15px ${FONTS.ui}`, Math.max(80, w - 28)).lines : (text || " ").split("\n");
+  const h = Math.max(48, lines.length * 22 + 28);
+  return { x: Number(note?.x) || 0, y: Number(note?.y) || 0, w, h };
+}
+
+// Renders a draggable rich-text canvas note onto an offscreen canvas (used for exam grading & lasso crops).
+export function drawRichNoteToCanvas(ctx, note, scale = 1, ox = 0, oy = 0) {
+  const text = extractNotePlainText(note?.html);
+  if (!text) return;
+  const w = Math.max(160, Number(note.w) || 300);
+  const padX = 14;
+  const padY = 12;
+  const fontSize = 15;
+  const lineH = 22;
+  const wrapped = wrapText(ctx, text, `400 ${fontSize}px ${FONTS.ui}`, Math.max(80, w - padX * 2));
+  const h = Math.max(Number(note._h) || 0, wrapped.lines.length * lineH + padY * 2);
+
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.translate(note.x - ox, note.y - oy);
+
+  const bgFill = NOTE_TINTS[note.bg] ?? (typeof note.bg === "string" && note.bg ? note.bg : NOTE_TINTS.cream);
+  if (bgFill && bgFill !== "transparent") {
+    ctx.fillStyle = bgFill;
+    roundRect(ctx, 0, 0, w, h, 10);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(38, 38, 38, 0.14)";
+    ctx.lineWidth = 1;
+    roundRect(ctx, 0.5, 0.5, w - 1, h - 1, 10);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = COLORS.ink;
+  ctx.font = `400 ${fontSize}px ${FONTS.ui}`;
+  ctx.textBaseline = "top";
+  ctx.textAlign = "left";
+  wrapped.lines.forEach((ln, i) => {
+    ctx.fillText(ln, padX, padY + i * lineH);
+  });
+  ctx.restore();
+}
+
+// New ink only: highlighters behind dark ink on white, tight crop, longest side at most maxSide.
 export function renderInkCrop(strokes, maxSide = 768) {
   const pad = 14;
   const b = unionRects(strokes.map(strokeBounds));
   const box = { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad };
-  const scale = Math.min(maxSide / Math.max(box.w, box.h), 2);
+  const scale = Math.min(maxSide / Math.max(box.w, box.h, 1), 2);
   const c = makeCanvas(box.w * scale, box.h * scale);
   const ctx = c.getContext("2d");
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, c.width, c.height);
   for (const s of strokes) {
-    drawStroke(ctx, { ...s, width: Math.max(s.width, 1.6 / scale) }, "#111111", scale, box.x, box.y);
+    if (s.tool !== "highlighter") continue;
+    drawStroke(ctx, s, s.color || HIGHLIGHTER_COLORS[0], scale, box.x, box.y);
+  }
+  for (const s of strokes) {
+    if (s.tool === "highlighter") continue;
+    drawStroke(ctx, { ...s, width: Math.max(s.width || 2.6, 1.6 / scale) }, s.color || "#111111", scale, box.x, box.y);
   }
   return { dataUrl: c.toDataURL("image/png"), bounds: b };
 }
 
-// Selected region: images and user ink inside the loop, without the loop, on white.
-export function renderRegionCrop(polygon, images, strokes, maxSide = 1024, items = []) {
+// Renders a vertical exam answer band (pen strokes, highlighter strokes behind pen, rich-text notes, and optional images)
+// into a crisp white-background PNG data URL so exam grading captures every modality accurately.
+export function renderBandToDataUrl(strokes = [], notes = [], { images = [], maxSide = 1400 } = {}) {
+  const pad = 18;
+  const probe = makeCanvas(1, 1).getContext("2d");
+  const validNotes = (notes || []).filter((n) => extractNotePlainText(n?.html).length > 0);
+  const validImages = (images || []).filter((im) => im?.img?.complete && im.img.naturalWidth);
+  const rects = [
+    ...strokes.map(strokeBounds),
+    ...validNotes.map((n) => noteBounds(probe, n)),
+    ...validImages.map((im) => ({ x: im.x, y: im.y, w: im.w, h: im.h }))
+  ];
+  if (!rects.length) return null;
+
+  const b = unionRects(rects);
+  const box = { x: b.x - pad, y: b.y - pad, w: Math.max(40, b.w + 2 * pad), h: Math.max(40, b.h + 2 * pad) };
+  const scale = Math.min(maxSide / Math.max(box.w, box.h, 1), 2);
+  const c = makeCanvas(box.w * scale, box.h * scale);
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingQuality = "high";
+
+  for (const im of validImages) {
+    ctx.drawImage(im.img, (im.x - box.x) * scale, (im.y - box.y) * scale, im.w * scale, im.h * scale);
+  }
+  for (const s of strokes) {
+    if (s.tool !== "highlighter") continue;
+    drawStroke(ctx, s, s.color || HIGHLIGHTER_COLORS[0], scale, box.x, box.y);
+  }
+  for (const n of validNotes) {
+    drawRichNoteToCanvas(ctx, n, scale, box.x, box.y);
+  }
+  for (const s of strokes) {
+    if (s.tool === "highlighter") continue;
+    drawStroke(ctx, { ...s, width: Math.max(s.width || 2.6, 1.6 / scale) }, s.color || "#111111", scale, box.x, box.y);
+  }
+  return { dataUrl: c.toDataURL("image/png"), bounds: b };
+}
+
+// Selected region: images, highlighters, tutor items, rich-text notes, and user ink inside the loop, on white.
+export function renderRegionCrop(polygon, images, strokes, maxSide = 1024, items = [], notes = []) {
   const xs = polygon.map((p) => p.x), ys = polygon.map((p) => p.y);
   const box = { x: Math.min(...xs), y: Math.min(...ys) };
   box.w = Math.max(...xs) - box.x;
@@ -1660,6 +1970,10 @@ export function renderRegionCrop(polygon, images, strokes, maxSide = 1024, items
     if (!im.img.complete || !im.img.naturalWidth) continue;
     ctx.drawImage(im.img, (im.x - box.x) * scale, (im.y - box.y) * scale, im.w * scale, im.h * scale);
   }
+  for (const s of strokes) {
+    if (s.tool !== "highlighter") continue;
+    if (rectsOverlap(strokeBounds(s), box)) drawStroke(ctx, s, s.color || HIGHLIGHTER_COLORS[0], scale, box.x, box.y);
+  }
   // Tutor output (replies, notes, diagrams, annotations) drawn exactly as on the page.
   const now = typeof performance !== "undefined" ? performance.now() : Date.now();
   for (const it of items || []) {
@@ -1670,8 +1984,12 @@ export function renderRegionCrop(polygon, images, strokes, maxSide = 1024, items
     try { drawTutorItem(ctx, it, now); } catch { /* a malformed item must not break the crop */ }
     ctx.restore();
   }
+  for (const n of notes || []) {
+    if (rectsOverlap(noteBounds(ctx, n), box)) drawRichNoteToCanvas(ctx, n, scale, box.x, box.y);
+  }
   for (const s of strokes) {
-    if (rectsOverlap(strokeBounds(s), box)) drawStroke(ctx, s, "#111111", scale, box.x, box.y);
+    if (s.tool === "highlighter") continue;
+    if (rectsOverlap(strokeBounds(s), box)) drawStroke(ctx, s, s.color || "#111111", scale, box.x, box.y);
   }
   ctx.restore();
   return c.toDataURL("image/jpeg", 0.9);

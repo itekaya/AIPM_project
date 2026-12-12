@@ -65,7 +65,9 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
   const paperEl = $("desk-paper");
   const beamEl = $("desk-beam");
   const frameEl = $("desk-frame");
+  const canvasesEl = $("desk-canvases");
   const root = document.documentElement;
+  const isCanvasOnly = () => document.body.classList.contains("canvas-only");
 
   let layout = readLayout();
   const sessionOpen = { l: false, r: false };   // narrow screens: wings the student opened by hand
@@ -75,6 +77,7 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
   let offs = [];
   let pendingEnter = null;                       // { fromRect, at } from lobby sheet click (FLIP into desk)
   const courseDataCache = new Map();             // courseId -> Promise<{ weeks, docs }>
+  let canvasesState = { courseId: null, notebooks: [], items: [], token: 0 };
 
   bus.on("desk:enter", (d) => {
     if (d?.fromRect) pendingEnter = { ...d, at: Date.now() };
@@ -88,6 +91,11 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
 
   // ---------- geometry ----------
   function applyLayout({ announce = true } = {}) {
+    if (isCanvasOnly()) {
+      root.style.setProperty("--desk-l", "0px");
+      root.style.setProperty("--desk-r", "0px");
+      return;
+    }
     const lc = isCollapsed("l");
     const rc = isCollapsed("r");
     const lw = lc ? SLIM.l : layout.lw;
@@ -192,7 +200,7 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
 
   // ---------- keyboard: [ ] \ ----------
   function onKey(e) {
-    if (!active || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!active || isCanvasOnly() || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable) return;
     if (e.key === "[") { e.preventDefault(); toggle("l"); }
@@ -659,6 +667,256 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
     if (!mounted?.panes?.stage) onOpenDocFallback?.(d);
   }
 
+  // ---------- multi-canvas switcher per subject (#desk-canvases) ----------
+  function flattenCourseTree(tree) {
+    const notebooks = Array.isArray(tree?.notebooks) ? tree.notebooks : [];
+    const items = [];
+    for (const nb of notebooks) {
+      const pages = Array.isArray(nb.pages) ? nb.pages : [];
+      for (const p of pages) {
+        items.push({
+          id: p.id,
+          title: String(p.title || "").trim(),
+          kind: p.kind || "free",
+          notebookId: nb.id,
+          notebookTitle: String(nb.title || "").trim(),
+          notebookPageCount: pages.length
+        });
+      }
+    }
+    return { notebooks, items };
+  }
+
+  function canvasLabel(item, index) {
+    if (item.title) return item.title;
+    return `${S.lt.desk.canvasDefault} ${index + 1}`;
+  }
+
+  function renderCanvases() {
+    if (!canvasesEl) return;
+    if (!active || isCanvasOnly() || !mounted?.courseId) {
+      canvasesEl.hidden = true;
+      return;
+    }
+    const activePageId = mounted.pageId;
+    const { items, notebooks } = canvasesState;
+    const total = items.length;
+    canvasesEl.hidden = false;
+
+    const track = document.createElement("div");
+    track.className = "desk-canvases-track";
+
+    items.forEach((item, idx) => {
+      const isActive = item.id === activePageId;
+      const labelText = canvasLabel(item, idx);
+      const tab = document.createElement("div");
+      tab.className = `desk-canvas-tab${isActive ? " is-active" : ""}${item.kind === "exam" ? " is-exam" : ""}`;
+      tab.dataset.pageId = item.id;
+
+      const startRename = () => {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "desk-canvas-rename-input";
+        input.maxLength = 120;
+        input.value = item.title || "";
+        input.placeholder = canvasLabel({ ...item, title: "" }, idx);
+        input.setAttribute("aria-label", S.lt.desk.renameCanvas);
+        let done = false;
+        const finish = async (commit) => {
+          if (done) return;
+          done = true;
+          const nextTitle = input.value.trim().slice(0, 120);
+          if (commit && nextTitle !== item.title) {
+            try {
+              await api(`/api/pages/${encodeURIComponent(item.id)}`, { method: "PATCH", body: { title: nextTitle } });
+              item.title = nextTitle;
+              if (item.id === mounted?.pageId && crumbTitleEl) crumbTitleEl.textContent = nextTitle;
+            } catch {
+              // Keep existing title on error.
+            }
+          }
+          renderCanvases();
+        };
+        input.addEventListener("keydown", (e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") { e.preventDefault(); finish(true); }
+          else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+        });
+        input.addEventListener("blur", () => finish(true));
+        tab.classList.add("is-editing");
+        tab.replaceChildren(input);
+        input.focus();
+        input.select();
+      };
+
+      const startDeleteConfirm = () => {
+        if (total <= 1) return;
+        const confirmEl = document.createElement("span");
+        confirmEl.className = "desk-canvas-confirm";
+        const ask = document.createElement("span");
+        ask.className = "desk-canvas-confirm-text";
+        ask.textContent = S.lt.desk.confirmDeleteCanvas;
+        const yes = document.createElement("button");
+        yes.type = "button";
+        yes.className = "desk-canvas-confirm-btn danger";
+        yes.textContent = S.delete;
+        yes.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          yes.disabled = true;
+          try {
+            if (item.notebookPageCount > 1) {
+              await api(`/api/pages/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+            } else if (notebooks.length > 1) {
+              await api(`/api/notebooks/${encodeURIComponent(item.notebookId)}`, { method: "DELETE" });
+            } else {
+              renderCanvases();
+              return;
+            }
+            const remaining = canvasesState.items.filter((x) => x.id !== item.id);
+            const fallback = remaining[Math.max(0, Math.min(idx, remaining.length - 1))] || remaining[0] || null;
+            bus.emit("desk:canvases-changed", { courseId: mounted?.courseId, firstPageId: remaining[0]?.id || null });
+            if (item.id === mounted?.pageId && fallback) {
+              go?.(`#/p/${fallback.id}`);
+            } else if (mounted?.courseId) {
+              loadCanvases(mounted.courseId, mounted.pageId);
+            }
+          } catch {
+            renderCanvases();
+          }
+        });
+        const no = document.createElement("button");
+        no.type = "button";
+        no.className = "desk-canvas-confirm-btn";
+        no.textContent = S.cancel;
+        no.addEventListener("click", (e) => { e.stopPropagation(); renderCanvases(); });
+        confirmEl.append(ask, yes, no);
+        tab.classList.add("is-confirming");
+        tab.replaceChildren(confirmEl);
+      };
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "desk-canvas-btn";
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", String(isActive));
+      btn.title = item.notebookTitle ? `${item.notebookTitle} · ${labelText}` : labelText;
+      const lbl = document.createElement("span");
+      lbl.className = "desk-canvas-label";
+      lbl.textContent = labelText;
+      btn.append(lbl);
+      btn.addEventListener("click", () => {
+        if (item.id !== mounted?.pageId) go?.(`#/p/${item.id}`);
+      });
+      btn.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        startRename();
+      });
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "desk-canvas-edit";
+      editBtn.setAttribute("aria-label", S.lt.desk.renameCanvas);
+      editBtn.title = S.lt.desk.renameCanvas;
+      editBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+      editBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        startRename();
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "desk-canvas-del";
+      delBtn.textContent = "×";
+      delBtn.disabled = total <= 1;
+      delBtn.setAttribute("aria-label", S.lt.desk.deleteCanvas);
+      delBtn.title = total <= 1 ? S.lt.desk.lastCanvasTip : S.lt.desk.deleteCanvas;
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        startDeleteConfirm();
+      });
+
+      tab.append(btn, editBtn, delBtn);
+      track.append(tab);
+    });
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "desk-canvas-add";
+    const addPlus = document.createElement("span");
+    addPlus.className = "desk-canvas-add-plus";
+    addPlus.setAttribute("aria-hidden", "true");
+    addPlus.textContent = "+";
+    const addLabel = document.createElement("span");
+    addLabel.textContent = S.lt.desk.newCanvas;
+    addBtn.append(addPlus, addLabel);
+    addBtn.addEventListener("click", async () => {
+      if (!mounted?.courseId) return;
+      addBtn.disabled = true;
+      try {
+        const activeItem = canvasesState.items.find((x) => x.id === mounted.pageId);
+        let nbId = activeItem?.notebookId || canvasesState.notebooks[0]?.id || null;
+        let newPageId = null;
+        if (nbId) {
+          const body = activeItem?.notebookId === nbId ? { after: activeItem.id } : {};
+          const res = await api(`/api/notebooks/${encodeURIComponent(nbId)}/pages`, { method: "POST", body });
+          newPageId = res?.page?.id || null;
+        } else {
+          const created = await api(`/api/courses/${encodeURIComponent(mounted.courseId)}/notebooks`, {
+            method: "POST",
+            body: { title: S.lt.desk.canvasDefault }
+          });
+          newPageId = created?.page?.id || null;
+        }
+        if (newPageId) {
+          bus.emit("desk:canvases-changed", { courseId: mounted.courseId });
+          go?.(`#/p/${newPageId}`);
+        }
+      } catch {
+        // Re-enable if creation failed.
+      } finally {
+        addBtn.disabled = false;
+      }
+    });
+
+    canvasesEl.replaceChildren(track, addBtn);
+    track.querySelector(".desk-canvas-tab.is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  async function loadCanvases(courseId, pageId) {
+    if (!canvasesEl || !courseId || isCanvasOnly()) return;
+    const tok = ++canvasesState.token;
+    try {
+      const tree = await api(`/api/courses/${encodeURIComponent(courseId)}`);
+      if (tok !== canvasesState.token || !active || mounted?.courseId !== courseId) return;
+      const { notebooks, items } = flattenCourseTree(tree);
+      canvasesState = { courseId, notebooks, items, token: tok };
+      renderCanvases();
+    } catch {
+      if (tok === canvasesState.token && canvasesEl) canvasesEl.hidden = true;
+    }
+  }
+
+  // Keep active canvas tab title synced when the user edits #crumb-title in the topbar.
+  crumbTitleEl?.addEventListener("blur", () => {
+    if (!active || !mounted?.pageId || !canvasesState.items.length) return;
+    const cur = canvasesState.items.find((x) => x.id === mounted.pageId);
+    const nextTitle = crumbTitleEl.textContent.trim().slice(0, 120);
+    if (cur && cur.title !== nextTitle) {
+      cur.title = nextTitle;
+      renderCanvases();
+    }
+  });
+
+  function applyPendingSurface(courseId) {
+    const wanted = bus.last("desk:want-surface");
+    if (!wanted || wanted.courseId !== courseId || !wanted.name) return;
+    bus.reset(["desk:want-surface"]);
+    if (wanted.name !== (bus.last("surface")?.name || "canvas")) {
+      bus.emit("surface", { name: wanted.name, source: "shell" });
+    }
+  }
+
   // ---------- mount / unmount ----------
   function ctxFor(m) {
     return {
@@ -672,7 +930,14 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
     };
   }
 
-  async function mount({ courseId, courseTitle = "", pageId }) {
+  async function mount({ courseId, courseTitle = "", pageId, canvasOnly = false }) {
+    if (canvasOnly || isCanvasOnly()) {
+      unmount();
+      root.style.setProperty("--desk-l", "0px");
+      root.style.setProperty("--desk-r", "0px");
+      if (canvasesEl) canvasesEl.hidden = true;
+      return;
+    }
     if (!courseId) return;
     const token = ++mountToken;
     if (!active) {
@@ -691,6 +956,8 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
       for (const p of Object.values(mounted.panes)) {
         try { p?.update?.(ctx); } catch (err) { console.error("[desk] pane update failed", err); }
       }
+      loadCanvases(courseId, pageId);
+      applyPendingSurface(courseId);
       return;
     }
     destroyPanes();
@@ -698,6 +965,7 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
     bus.emit("surface", { name: "canvas", source: "desk" });
     const m = { courseId, courseTitle, pageId, panes: {} };
     mounted = m;
+    loadCanvases(courseId, pageId);
     const ctx = ctxFor(m);
     const fns = await Promise.all(Object.keys(PANES).map(async (k) => [k, await loadPane(k)]));
     if (token !== mountToken || mounted !== m) return;
@@ -723,6 +991,7 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
     const initialCtx = bus.last("context") || { courseId, source: "desk" };
     renderPaperContext(initialCtx, { animate: false });
     if (!bus.last("context")) bus.emit("context", initialCtx);
+    applyPendingSurface(courseId);
   }
 
   function destroyPanes() {
@@ -740,6 +1009,11 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
 
   function unmount() {
     mountToken++;
+    canvasesState.token++;
+    if (canvasesEl) {
+      canvasesEl.hidden = true;
+      canvasesEl.replaceChildren();
+    }
     if (!active) return;
     active = false;
     destroyPanes();
@@ -803,12 +1077,28 @@ export function createDesk({ go, api, onOpenDocFallback = null } = {}) {
   }
 
   // Called before a page opens so the canvas measures the paper (not the full window) on first layout.
-  function prime() {
+  function prime({ canvasOnly = false } = {}) {
+    if (canvasOnly || isCanvasOnly()) {
+      root.style.setProperty("--desk-l", "0px");
+      root.style.setProperty("--desk-r", "0px");
+      if (canvasesEl) canvasesEl.hidden = true;
+      return;
+    }
     document.body.classList.add("desk-on");
     applyLayout({ announce: false });
     playEnterFlip();
   }
 
   applyLayout({ announce: false });
-  return { mount, unmount, prime, toggle, isCollapsed, setPaperEmpty, isActive: () => active, hasStage: () => Boolean(mounted?.panes?.stage) };
+  return {
+    mount,
+    unmount,
+    prime,
+    toggle,
+    isCollapsed,
+    setPaperEmpty,
+    refreshCanvases: () => mounted?.courseId && loadCanvases(mounted.courseId, mounted.pageId),
+    isActive: () => active,
+    hasStage: () => Boolean(mounted?.panes?.stage)
+  };
 }

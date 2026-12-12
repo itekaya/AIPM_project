@@ -1,16 +1,20 @@
-// Board: document model (images, strokes, tutor output), pointer input, tools, undo,
-// vertical scrolling and growth. Everything is in document coordinates (CSS pixels);
-// the visible canvas is viewport-sized and redrawn at the current scroll offset.
+// Board: true infinite 2D canvas document model (images, pen & highlighter strokes,
+// draggable rich-text notes, tutor output), 2D pan/zoom camera, tools, symmetric undo/redo,
+// live remote SSE merge, and exam answer zone helpers. Everything lives in world coordinates
+// (CSS pixels at zoom 1.0); #overlay stays pixel-locked via CSS transform.
 import * as R from "./render.js";
 import { S } from "./strings.js";
 import { blobUrl } from "./api.js";
 
-const PEN_WIDTH = 2.6;
+const DEFAULT_PEN_WIDTH = 2.6;
+const DEFAULT_HIGHLIGHTER_WIDTH = 18;
+const DEFAULT_HIGHLIGHTER_OPACITY = 0.36;
 const LOOP_WIDTH = 2.2;
-const ERASER_RADIUS = 10;
+const ERASER_RADIUS = 12;
 const MARGIN = 24;
-const GROW_MARGIN = 500;
 const MIN_IMAGE_SIDE = 40;
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 3.0;
 const CELL = 8;           // occupancy grid cell size used to place tutor output
 const TEXT_WIDE = 380;    // blocks narrower than this are mildly penalised when placing
 const PLACE_GAP = 14;     // free space kept between a placed block and anything else
@@ -18,48 +22,200 @@ const VIEW_TOP = 76;      // floating toolbar height: page above this is hidden 
 const VIEW_BOTTOM = 120;  // message box height at the bottom of the screen
 const OFFSCREEN_COST = 6; // placement cost per pixel of a reply that would need scrolling to see
 const CHIP_ROW = 38;      // height reserved under a reply for stage badge, source chips, and flag button
-const PALM_MS = 700;     // touches this soon after pen activity are treated as a resting palm
-const TOUCH_SLOP = 12;    // finger travel (px) before a touch starts scrolling the page
+const PALM_MS = 700;      // touches this soon after pen activity are treated as a resting palm
+const TOUCH_SLOP = 10;    // finger travel (px) before a touch starts panning
+const NOTE_DEFAULT_W = 300;
+const NOTE_MIN_W = 180;
+const NOTE_MAX_W = 720;
+
+const BG_CHOICES = [
+  { id: "transparent", label: "Transparent", color: "transparent" },
+  { id: "cream", label: "Cream", color: "#FFFDF4" },
+  { id: "blush", label: "Blush", color: "#FFF1F0" },
+  { id: "mint", label: "Mint", color: "#F0FDF7" }
+];
+
+const BG_NAME_TO_COLOR = Object.fromEntries(BG_CHOICES.map((c) => [c.id, c.color]));
+const BG_COLOR_TO_NAME = Object.fromEntries(BG_CHOICES.map((c) => [c.color.toLowerCase(), c.id]));
+
+function normalizeNoteBg(raw) {
+  if (!raw || typeof raw !== "string") return "#FFFDF4";
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (BG_NAME_TO_COLOR[lower]) return BG_NAME_TO_COLOR[lower];
+  if (/^#[0-9a-f]{3,8}$/i.test(trimmed) || lower === "transparent") return trimmed;
+  return "#FFFDF4";
+}
+
+function bgClassFor(color) {
+  const key = String(color || "#FFFDF4").trim().toLowerCase();
+  return `bg-${BG_COLOR_TO_NAME[key] || "cream"}`;
+}
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const reducedMotion = () => Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+const cloneNote = (n) => ({
+  id: String(n.id),
+  x: Number(n.x) || 0,
+  y: Number(n.y) || 0,
+  w: Number(n.w) || NOTE_DEFAULT_W,
+  html: String(n.html || ""),
+  bg: normalizeNoteBg(n.bg),
+  updatedAt: Number(n.updatedAt) || Date.now()
+});
+
+// Strips unsafe tags/attributes from rich-text note HTML while preserving B/I/U/Mark/H3/Code/Lists/Highlight spans.
+const ALLOWED_NOTE_TAGS = new Set(["B", "STRONG", "I", "EM", "U", "MARK", "SPAN", "H3", "UL", "OL", "LI", "P", "DIV", "BR", "CODE"]);
+
+function sanitizeNoteHtml(raw) {
+  const str = String(raw || "");
+  if (!str) return "";
+  if (typeof document === "undefined") {
+    return str.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/\son\w+="[^"]*"/gi, "");
+  }
+  const tpl = document.createElement("template");
+  tpl.innerHTML = str;
+  const cleanNode = (node) => {
+    if (node.nodeType === 3) return document.createTextNode(node.nodeValue || "");
+    if (node.nodeType !== 1) return document.createDocumentFragment();
+    const tag = node.tagName.toUpperCase();
+    if (tag === "SCRIPT" || tag === "STYLE" || tag === "IFRAME" || tag === "OBJECT") {
+      return document.createDocumentFragment();
+    }
+    const target = ALLOWED_NOTE_TAGS.has(tag)
+      ? document.createElement(tag.toLowerCase())
+      : document.createDocumentFragment();
+    if (target instanceof HTMLElement && (tag === "SPAN" || tag === "MARK")) {
+      const bg = node.style?.backgroundColor;
+      if (bg && /^[#a-z0-9(),.\s%-]+$/i.test(bg)) target.style.backgroundColor = bg;
+    }
+    for (const child of [...node.childNodes]) target.append(cleanNode(child));
+    return target;
+  };
+  const out = document.createElement("div");
+  for (const child of [...tpl.content.childNodes]) out.append(cleanNode(child));
+  return out.innerHTML;
+}
+
+function isEditableTarget(el) {
+  if (!el || !(el instanceof Element)) return false;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+  if (el.isContentEditable) return true;
+  return Boolean(el.closest("[contenteditable='true'], [contenteditable='plaintext-only']"));
+}
 
 export class Board {
-  constructor({ scroller, sizer, canvas, onSelectionChange = () => {}, onMessage = () => {}, onChange = () => {}, onRender = () => {}, uploadImage = null }) {
+  constructor({
+    scroller,
+    sizer,
+    canvas,
+    overlay = null,
+    onSelectionChange = () => {},
+    onMessage = () => {},
+    onChange = () => {},
+    onRender = () => {},
+    onCameraChange = () => {},
+    onHistoryChange = () => {},
+    uploadImage = null
+  }) {
     this.scroller = scroller;
     this.sizer = sizer;
     this.canvas = canvas;
+    this.overlay = overlay || scroller?.querySelector("#overlay") || document.getElementById("overlay");
     this.ctx = canvas.getContext("2d");
     this.onSelectionChange = onSelectionChange;
     this.onMessage = onMessage;
-    this.onChange = onChange;   // called when the drawing changes (strokes added, erased, undone)
-    this.onRender = onRender;   // called after every render (the source chips follow the items)
-    this.uploadImage = uploadImage; // async (blob) -> { sha, url }; stores pasted images on the server
+    this.onChange = onChange;
+    this.onRender = onRender;
+    this.onCameraChange = onCameraChange;
+    this.onHistoryChange = onHistoryChange;
+    this.uploadImage = uploadImage;
 
     this.images = [];
-    this.strokes = [];      // user strokes: tool "pen" or "select"
+    this.strokes = [];      // user strokes: tool "pen" | "highlighter" | "select"
     this.tutorItems = [];   // tutor output blocks: { id, author: "tutor", kind, x, y, w, h, ops }
+    this.notes = [];        // draggable rich-text blocks: { id, x, y, w, html, bg, updatedAt }
     this.undoStack = [];
+    this.redoStack = [];
     this.selection = null;  // { stroke, polygon, bounds }
-    this.tool = "pen";
-    this.inputMode = "laptop"; // "laptop" (Mode A) or "stylus" (Mode B)
+    this.tool = "pen";      // "hand" | "pen" | "highlighter" | "text" | "move" | "eraser" | "select"
+    this.inputMode = "laptop"; // "laptop" or "stylus"
+    this.penColor = R.PEN_COLORS[0];
+    this.penWidth = DEFAULT_PEN_WIDTH;
+    this.highlighterColor = R.HIGHLIGHTER_COLORS[0];
+    this.highlighterWidth = DEFAULT_HIGHLIGHTER_WIDTH;
+    this.highlighterOpacity = DEFAULT_HIGHLIGHTER_OPACITY;
+
+    this.camera = { x: 0, y: 0, zoom: 1 };
+    this.cameraAnim = 0;
+
     this.gesture = null;
     this.hoverImage = null;
     this.eraserPos = null;
     this.waitingAt = null;
-    this.zones = [];        // exam answer zones { y0, y1 }, drawn as faint dashed rectangles
+    this.zones = [];        // exam answer zones { questionId, y0, y1, ... }
+    this.locked = false;
     this.nextId = 1;
     this.docHeight = 0;
     this.frame = 0;
-    this.touch = null;          // a finger scrolling the page: { id, y, top, moved }
     this.lastPenTime = -Infinity;
+    this.spaceDown = false;
+
+    this.activeTouches = new Map();
+    this.touchSession = null;
+
+    this.noteEls = new Map();
+    this.focusedNoteId = null;
+    this.draggingNoteId = null;
+    this.noteEditBaseline = null;
+
+    this.changeListeners = new Set();
+    this.remoteListeners = new Set();
+    this.cameraListeners = new Set();
+
+    // Infinite 2D viewport setup: disable native scrolling on #scroller so pan/zoom works in all directions
+    // (including negative X/Y) and #overlay transforms cleanly around (0, 0).
+    if (this.scroller) {
+      this.scroller.style.overflow = "hidden";
+      this.scroller.scrollTop = 0;
+      this.scroller.scrollLeft = 0;
+    }
+    if (this.sizer) {
+      this.sizer.style.width = "100%";
+      this.sizer.style.height = "100%";
+      this.sizer.style.overflow = "hidden";
+    }
+    if (this.overlay) {
+      this.overlay.style.position = "absolute";
+      this.overlay.style.inset = "auto";
+      this.overlay.style.left = "0";
+      this.overlay.style.top = "0";
+      this.overlay.style.width = "0";
+      this.overlay.style.height = "0";
+      this.overlay.style.overflow = "visible";
+      this.overlay.style.transformOrigin = "0 0";
+      this.overlay.style.willChange = "transform";
+    }
 
     this.resize();
-    this.docHeight = this.viewHeight + GROW_MARGIN;
-    this.sizer.style.height = `${this.docHeight}px`;
+    this.docHeight = this.viewHeight;
+
+    // Middle-mouse / Space+drag panning works even when initiated over an overlay chip or note.
+    this.scroller?.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && (e.button === 1 || (this.spaceDown && e.button === 0))) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.startPanGesture(e);
+      }
+    }, { capture: true });
 
     canvas.addEventListener("pointerdown", (e) => this.pointerDown(e));
-    canvas.addEventListener("pointermove", (e) => this.pointerMove(e));
-    canvas.addEventListener("pointerup", (e) => this.pointerUp(e));
-    canvas.addEventListener("pointercancel", (e) => this.pointerUp(e));
-    canvas.addEventListener("lostpointercapture", (e) => this.pointerUp(e));
+    window.addEventListener("pointermove", (e) => this.pointerMove(e));
+    window.addEventListener("pointerup", (e) => this.pointerUp(e));
+    window.addEventListener("pointercancel", (e) => this.pointerUp(e));
+    canvas.addEventListener("lostpointercapture", (e) => {
+      if (this.gesture && this.gesture.type !== "pan") this.pointerUp(e);
+    });
     canvas.addEventListener("pointerleave", () => {
       if (!this.gesture) {
         this.eraserPos = null;
@@ -67,27 +223,237 @@ export class Board {
         this.requestRender();
       }
     });
-    // iPadOS Scribble (Pencil handwriting-to-text) claims quick Pencil strokes that follow a short
-    // lift, before any pointer or touch event reaches the page, so a letter mid-word just vanishes.
-    // WebKit leaves the Pencil to the page when its touch events are cancelled. Pointer events still
-    // fire; only the touch events' default actions (Scribble, compatibility mouse events) are dropped.
+    canvas.addEventListener("auxclick", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+
+    // iPadOS Scribble (Pencil handwriting-to-text) claims quick Pencil strokes unless touch events are cancelled.
     for (const type of ["touchstart", "touchmove"]) {
       canvas.addEventListener(type, (e) => e.preventDefault(), { passive: false });
     }
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("selectstart", (e) => e.preventDefault());
-    scroller.addEventListener("scroll", () => this.requestRender());
+
+    // Capture-phase wheel listener registered BEFORE deskStage mounts: handles smooth 2D pan & cursor-centered zoom.
+    window.addEventListener("wheel", (e) => this.onWheel(e), { passive: false, capture: true });
+
+    // Spacebar temporary hand pan (only when canvas is visible and user is not typing).
+    window.addEventListener("keydown", (e) => {
+      if (e.code !== "Space" || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!this.isCanvasActive() || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      if (!this.spaceDown) {
+        this.spaceDown = true;
+        if (!this.gesture) this.updateCursor("grab");
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "Space" && this.spaceDown) {
+        this.spaceDown = false;
+        if (!this.gesture) this.updateCursor();
+      }
+    });
+    window.addEventListener("blur", () => {
+      if (this.spaceDown) {
+        this.spaceDown = false;
+        if (!this.gesture) this.updateCursor();
+      }
+    });
+
     window.addEventListener("resize", () => this.resize());
-    if (window.ResizeObserver) new ResizeObserver(() => this.resize()).observe(scroller);
+    if (window.ResizeObserver && scroller) new ResizeObserver(() => this.resize()).observe(scroller);
+  }
+
+  // ---------- listener helpers ----------
+
+  addChangeListener(fn) {
+    if (typeof fn === "function") this.changeListeners.add(fn);
+    return () => this.changeListeners.delete(fn);
+  }
+
+  removeChangeListener(fn) {
+    this.changeListeners.delete(fn);
+  }
+
+  addRemoteListener(fn) {
+    if (typeof fn === "function") this.remoteListeners.add(fn);
+    return () => this.remoteListeners.delete(fn);
+  }
+
+  removeRemoteListener(fn) {
+    this.remoteListeners.delete(fn);
+  }
+
+  addCameraListener(fn) {
+    if (typeof fn === "function") this.cameraListeners.add(fn);
+    return () => this.cameraListeners.delete(fn);
+  }
+
+  removeCameraListener(fn) {
+    this.cameraListeners.delete(fn);
+  }
+
+  notifyChange() {
+    this.onChange();
+    for (const fn of this.changeListeners) {
+      try { fn(); } catch { /* listener failure must not break canvas */ }
+    }
+  }
+
+  notifyHistory() {
+    try { this.onHistoryChange({ canUndo: this.canUndo(), canRedo: this.canRedo() }); } catch { /* ignore */ }
+  }
+
+  notifyCamera() {
+    const cam = this.getCamera();
+    try { this.onCameraChange(cam); } catch { /* ignore */ }
+    for (const fn of this.cameraListeners) {
+      try { fn(cam); } catch { /* ignore */ }
+    }
+    this.canvas?.dispatchEvent(new CustomEvent("lt:camera-change", { detail: cam }));
+  }
+
+  isCanvasActive() {
+    const vp = document.getElementById("view-page");
+    if (vp && vp.hidden) return false;
+    const surf = document.body?.dataset?.deskSurface;
+    if (surf && surf !== "canvas" && surf !== "reader") return false;
+    return true;
+  }
+
+  // ---------- camera & coordinates ----------
+
+  get docWidth() {
+    return this.viewWidth || 960;
+  }
+
+  getCamera() {
+    return { x: this.camera.x, y: this.camera.y, zoom: this.camera.zoom };
+  }
+
+  screenToWorld(sx, sy) {
+    return {
+      x: sx / this.camera.zoom + this.camera.x,
+      y: sy / this.camera.zoom + this.camera.y
+    };
+  }
+
+  worldToScreen(wx, wy) {
+    return {
+      x: (wx - this.camera.x) * this.camera.zoom,
+      y: (wy - this.camera.y) * this.camera.zoom
+    };
+  }
+
+  toDoc(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    return this.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+  }
+
+  syncOverlayTransform() {
+    if (!this.overlay) return;
+    const { x, y, zoom } = this.camera;
+    const tx = -x * zoom;
+    const ty = -y * zoom;
+    const next = `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${zoom.toFixed(4)})`;
+    if (this.overlay.style.transform !== next) this.overlay.style.transform = next;
+  }
+
+  cancelCameraAnim() {
+    if (this.cameraAnim) {
+      cancelAnimationFrame(this.cameraAnim);
+      this.cameraAnim = 0;
+    }
+  }
+
+  animateCameraTo(target, { smooth = true, duration = 260 } = {}) {
+    this.cancelCameraAnim();
+    const tz = clamp(Number(target.zoom ?? this.camera.zoom) || 1, MIN_ZOOM, MAX_ZOOM);
+    const tx = Number.isFinite(target.x) ? target.x : this.camera.x;
+    const ty = Number.isFinite(target.y) ? target.y : this.camera.y;
+
+    if (!smooth || reducedMotion() || duration <= 0) {
+      this.camera.x = tx;
+      this.camera.y = ty;
+      this.camera.zoom = tz;
+      this.syncOverlayTransform();
+      this.requestRender();
+      this.notifyCamera();
+      return;
+    }
+
+    const from = { x: this.camera.x, y: this.camera.y, zoom: this.camera.zoom };
+    const t0 = performance.now();
+    const ease = (t) => 1 - Math.pow(1 - t, 3);
+
+    const step = (now) => {
+      const u = clamp((now - t0) / duration, 0, 1);
+      const k = ease(u);
+      this.camera.x = from.x + (tx - from.x) * k;
+      this.camera.y = from.y + (ty - from.y) * k;
+      this.camera.zoom = from.zoom + (tz - from.zoom) * k;
+      this.syncOverlayTransform();
+      this.requestRender();
+      this.notifyCamera();
+      if (u < 1) this.cameraAnim = requestAnimationFrame(step);
+      else this.cameraAnim = 0;
+    };
+    this.cameraAnim = requestAnimationFrame(step);
+  }
+
+  setZoom(z, cx = null, cy = null) {
+    this.cancelCameraAnim();
+    const nextZoom = clamp(Number(z) || 1, MIN_ZOOM, MAX_ZOOM);
+    const sx = cx != null ? cx : (this.viewWidth || 0) / 2;
+    const sy = cy != null ? cy : (this.viewHeight || 0) / 2;
+    const world = this.screenToWorld(sx, sy);
+    this.camera.zoom = nextZoom;
+    this.camera.x = world.x - sx / nextZoom;
+    this.camera.y = world.y - sy / nextZoom;
+    this.syncOverlayTransform();
+    this.requestRender();
+    this.notifyCamera();
+  }
+
+  zoomBy(factor, cx = null, cy = null) {
+    this.setZoom(this.camera.zoom * (Number(factor) || 1), cx, cy);
+  }
+
+  resetView({ smooth = true } = {}) {
+    this.animateCameraTo({ x: 0, y: 0, zoom: 1 }, { smooth });
+  }
+
+  panTo(wx, wy, { smooth = true, center = false, zoom = null } = {}) {
+    const tz = zoom != null ? clamp(zoom, MIN_ZOOM, MAX_ZOOM) : this.camera.zoom;
+    const tx = center ? wx - ((this.viewWidth || 0) / 2) / tz : wx;
+    const ty = center ? wy - ((this.viewHeight || 0) / 2) / tz : wy;
+    this.animateCameraTo({ x: tx, y: ty, zoom: tz }, { smooth });
+  }
+
+  fitContent({ smooth = true, padding = 64 } = {}) {
+    const rects = [...this.occupiedRects()];
+    const defaultZoneW = Math.min(Math.max(560, this.docWidth - 96), 900);
+    for (const zn of this.zones) {
+      rects.push({ x: zn.x ?? 48, y: zn.y0, w: zn.w ?? defaultZoneW, h: Math.max(80, zn.y1 - zn.y0) });
+    }
+    if (!rects.length) {
+      this.resetView({ smooth });
+      return;
+    }
+    const u = R.unionRects(rects);
+    const availW = Math.max(160, (this.viewWidth || 800) - padding * 2);
+    const availH = Math.max(160, (this.viewHeight || 600) - VIEW_TOP - VIEW_BOTTOM - padding);
+    const tz = clamp(Math.min(availW / Math.max(1, u.w), availH / Math.max(1, u.h), 1.2), MIN_ZOOM, MAX_ZOOM);
+    const centerScreenY = VIEW_TOP + (Math.max(160, (this.viewHeight || 600) - VIEW_TOP - VIEW_BOTTOM)) / 2;
+    const tx = u.x + u.w / 2 - ((this.viewWidth || 800) / 2) / tz;
+    const ty = u.y + u.h / 2 - centerScreenY / tz;
+    this.animateCameraTo({ x: tx, y: ty, zoom: tz }, { smooth });
   }
 
   // ---------- sizing and rendering ----------
 
-  get docWidth() {
-    return this.viewWidth;
-  }
-
   resize() {
+    if (!this.scroller) return;
     const w = this.scroller.clientWidth;
     const h = this.scroller.clientHeight;
     const dpr = window.devicePixelRatio || 1;
@@ -99,16 +465,14 @@ export class Board {
     this.canvas.style.height = `${h}px`;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
-    this.ensureHeight(0);
+    this.docHeight = Math.max(this.docHeight, h);
+    this.syncOverlayTransform();
     this.render();
   }
 
   ensureHeight(y) {
-    const needed = Math.max(y + GROW_MARGIN, this.contentBottom() + GROW_MARGIN, (this.viewHeight || 0) + GROW_MARGIN);
-    if (needed > this.docHeight) {
-      this.docHeight = Math.ceil(needed / 200) * 200;
-      this.sizer.style.height = `${this.docHeight}px`;
-    }
+    // Kept for API compatibility; the 2D canvas is genuinely infinite so no DOM sizer growth is needed.
+    this.docHeight = Math.max(this.docHeight, Number(y) || 0, this.viewHeight || 0);
   }
 
   contentBottom() {
@@ -124,66 +488,94 @@ export class Board {
     });
   }
 
+  eraserRadius() {
+    return ERASER_RADIUS / Math.max(0.35, this.camera.zoom);
+  }
+
   render() {
     const ctx = this.ctx;
-    const top = this.scroller.scrollTop;
-    const view = { x: 0, y: top, w: this.viewWidth, h: this.viewHeight };
+    const cam = this.camera;
+    const z = cam.zoom;
+    const view = { x: cam.x, y: cam.y, w: (this.viewWidth || 0) / z, h: (this.viewHeight || 0) / z };
     const now = performance.now();
+
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    R.drawPaper(ctx, top, this.viewWidth, this.viewHeight);
+    R.drawPaper(ctx, cam, this.viewWidth, this.viewHeight);
     if (this.isEmpty() && !this.waitingAt) R.drawEmptyHint(ctx, this.viewWidth, this.viewHeight, this.inputMode);
-    ctx.translate(0, -top);
 
-    for (const z of this.zones) {
-      if (z.y1 < top || z.y0 > top + this.viewHeight) continue;
-      ctx.save();
-      ctx.setLineDash([8, 6]);
-      ctx.strokeStyle = "rgba(60, 70, 120, 0.35)";
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(48, z.y0, this.docWidth - 96, z.y1 - z.y0);
-      ctx.restore();
+    ctx.save();
+    ctx.scale(z, z);
+    ctx.translate(-cam.x, -cam.y);
+
+    // 1. Exam answer zones (framed archival sheets with subtle ruled writing guides)
+    const defaultZoneW = Math.min(Math.max(560, this.docWidth - 96), 900);
+    for (let i = 0; i < this.zones.length; i++) {
+      const zn = this.zones[i];
+      const zx = zn.x ?? 48;
+      const zw = zn.w ?? defaultZoneW;
+      if (!R.rectsOverlap({ x: zx, y: zn.y0, w: zw, h: Math.max(80, zn.y1 - zn.y0) }, view, 40 / z)) continue;
+      R.drawExamZone(ctx, zn, i, zx, zw);
     }
 
+    // 2. Images (slides & photos)
     for (const im of this.images) {
-      if (!im.img.complete) continue;   // still loading from the server
+      if (!im.img.complete) continue;
       const lifted = this.gesture?.type === "move" && this.gesture.image === im;
-      if (R.rectsOverlap(im, view, 40)) R.drawImageItem(ctx, im, lifted);
+      if (R.rectsOverlap(im, view, 40 / z)) R.drawImageItem(ctx, im, lifted);
     }
+
+    // 3. Highlighter strokes — drawn BEHIND tutor items and pen ink!
+    for (const s of this.strokes) {
+      if (s.tool !== "highlighter") continue;
+      if (!R.rectsOverlap(R.strokeBounds(s), view, 24 / z)) continue;
+      R.drawStroke(ctx, s, s.color || R.HIGHLIGHTER_COLORS[0]);
+    }
+
+    // 4. Tutor items (printed exam questions, Socratic replies, verified diagrams, annotations)
     let animating = Boolean(this.waitingAt);
     for (const it of this.tutorItems) {
       if (R.isRevealing(it, now)) animating = true;
-      if (R.rectsOverlap(it, view)) R.drawTutorItem(ctx, it, now);
+      if (R.rectsOverlap(it, view, 24 / z)) R.drawTutorItem(ctx, it, now);
     }
+
+    // 5. Pen & lasso strokes — always crisp ON TOP of highlighters and tutor items
     for (const s of this.strokes) {
-      if (!R.rectsOverlap(R.strokeBounds(s), view)) continue;
+      if (s.tool === "highlighter") continue;
+      if (!R.rectsOverlap(R.strokeBounds(s), view, 24 / z)) continue;
       if (s.tool === "select") {
         ctx.save();
-        ctx.setLineDash([7, 6]);
+        ctx.setLineDash([7 / z, 6 / z]);
         R.drawStroke(ctx, s, R.COLORS.lasso);
         ctx.restore();
       } else {
-        R.drawStroke(ctx, s, R.COLORS.ink);
+        R.drawStroke(ctx, s, s.color || R.COLORS.ink);
       }
     }
+
+    // 6. Image resize handles, waiting pulse, and zoom-scaled eraser cursor
     for (const im of this.images) {
       if (im === this.hoverImage || this.gesture?.image === im) R.drawResizeHandle(ctx, im);
     }
     if (this.waitingAt) R.drawWaiting(ctx, this.waitingAt, now);
     if (this.eraserPos && (this.tool === "eraser" || this.gesture?.type === "erase")) {
-      R.drawEraserCursor(ctx, this.eraserPos, ERASER_RADIUS);
+      R.drawEraserCursor(ctx, this.eraserPos, this.eraserRadius());
     }
+
+    ctx.restore();
+
+    this.syncOverlayTransform();
     this.onRender();
     if (animating) this.requestRender();
   }
 
   isEmpty() {
-    return !this.images.length && !this.strokes.length && !this.tutorItems.length;
+    return !this.images.length && !this.strokes.length && !this.tutorItems.length && !this.notes.length;
   }
 
-  // ---------- tools ----------
+  // ---------- tools & styling ----------
 
   setTool(tool) {
-    this.tool = tool;
+    this.tool = tool || "pen";
     this.updateCursor();
     this.requestRender();
   }
@@ -194,18 +586,51 @@ export class Board {
     this.requestRender();
   }
 
-  updateCursor(handle = null) {
-    let c = this.inputMode === "laptop" || this.tool === "move" ? "default" : "crosshair";
-    if (handle === "move") c = "grabbing";
-    else if (handle === "resize") c = "nwse-resize";
-    else if (handle === "grab") c = "grab";
-    else if (this.inputMode === "stylus" && this.tool === "eraser") c = "none";
-    this.canvas.style.cursor = c;
+  setPenColor(hex) {
+    if (typeof hex === "string" && hex.trim()) this.penColor = hex.trim();
+    return this.penColor;
   }
 
-  toDoc(e) {
-    const rect = this.canvas.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top + this.scroller.scrollTop };
+  getPenColor() {
+    return this.penColor;
+  }
+
+  setPenWidth(px) {
+    const w = Number(px);
+    if (Number.isFinite(w) && w > 0) this.penWidth = clamp(w, 1, 48);
+    return this.penWidth;
+  }
+
+  getPenWidth() {
+    return this.penWidth;
+  }
+
+  setHighlighterColor(hex) {
+    if (typeof hex === "string" && hex.trim()) this.highlighterColor = hex.trim();
+    return this.highlighterColor;
+  }
+
+  getHighlighterColor() {
+    return this.highlighterColor;
+  }
+
+  setHighlighterWidth(px) {
+    const w = Number(px);
+    if (Number.isFinite(w) && w > 0) this.highlighterWidth = clamp(w, 6, 48);
+    return this.highlighterWidth;
+  }
+
+  updateCursor(handle = null) {
+    let c = "crosshair";
+    if (handle === "move" || handle === "pan") c = "grabbing";
+    else if (handle === "resize") c = "nwse-resize";
+    else if (handle === "grab") c = "grab";
+    else if (this.spaceDown || this.tool === "hand") c = "grab";
+    else if (this.tool === "move") c = "default";
+    else if (this.tool === "text") c = "text";
+    else if (this.tool === "eraser") c = "none";
+    else c = "crosshair";
+    this.canvas.style.cursor = c;
   }
 
   pointFromEvent(e, isPen) {
@@ -215,9 +640,13 @@ export class Board {
   }
 
   hitHandle(pt) {
+    const pad = Math.max(0, 8 / Math.max(0.25, this.camera.zoom) - 4);
     for (let i = this.images.length - 1; i >= 0; i--) {
       const im = this.images[i];
-      if (inside(pt, R.resizeHandle(im))) return { type: "resize", image: im };
+      const r = R.resizeHandle(im);
+      if (inside(pt, { x: r.x - pad, y: r.y - pad, w: r.w + 2 * pad, h: r.h + 2 * pad })) {
+        return { type: "resize", image: im };
+      }
     }
     return null;
   }
@@ -233,86 +662,248 @@ export class Board {
 
   startImageGesture(type, im, pointerId, start) {
     this.gesture = { type, image: im, pointerId, start, from: { x: im.x, y: im.y, w: im.w, h: im.h } };
-    // Bring the image to the top.
     this.images = [...this.images.filter((x) => x !== im), im];
     this.updateCursor(type);
   }
 
-  // Palm rejection: only the pen (or a mouse) writes. A finger scrolls the page, and any touch
-  // that arrives while the pen is active is ignored.
+  startPanGesture(e) {
+    this.cancelCameraAnim();
+    this.gesture = {
+      type: "pan",
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startCamX: this.camera.x,
+      startCamY: this.camera.y
+    };
+    this.updateCursor("pan");
+  }
+
+  // ---------- wheel pan & cursor-centered zoom ----------
+
+  onWheel(e) {
+    if (!this.scroller || !this.scroller.contains(e.target)) return;
+    if (!this.isCanvasActive()) return;
+
+    // Allow natively scrollable exam textareas / result cards to scroll before panning the canvas.
+    if (!e.ctrlKey && !e.metaKey && e.target instanceof Element) {
+      const scrollable = e.target.closest("textarea, .exam-typed-input, .result-card");
+      if (scrollable && scrollable.scrollHeight > scrollable.clientHeight + 1) {
+        const atTop = scrollable.scrollTop <= 0 && e.deltaY < 0;
+        const atBottom = scrollable.scrollTop + scrollable.clientHeight >= scrollable.scrollHeight - 1 && e.deltaY > 0;
+        if (!atTop && !atBottom) return;
+      }
+    }
+
+    const modeScale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 120 : 1;
+    let dx = e.deltaX * modeScale;
+    let dy = e.deltaY * modeScale;
+
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const factor = Math.exp(-clamp(dy, -80, 80) * 0.0085);
+      const rect = this.canvas.getBoundingClientRect();
+      this.zoomBy(factor, e.clientX - rect.left, e.clientY - rect.top);
+      return;
+    }
+
+    e.preventDefault();
+    if (e.shiftKey && Math.abs(dx) < 0.01) {
+      dx = dy;
+      dy = 0;
+    }
+    this.cancelCameraAnim();
+    this.camera.x += dx / this.camera.zoom;
+    this.camera.y += dy / this.camera.zoom;
+    this.syncOverlayTransform();
+    this.requestRender();
+    this.notifyCamera();
+  }
+
+  // ---------- touch gestures (2D pan + 2-finger pinch zoom + palm rejection) ----------
+
   touchDown(e) {
     e.preventDefault();
-    if (this.gesture || this.touch || performance.now() - this.lastPenTime < PALM_MS) return;
-    this.touch = { id: e.pointerId, y: e.clientY, top: this.scroller.scrollTop, moved: false };
+    if (this.gesture || performance.now() - this.lastPenTime < PALM_MS) return;
+    this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { this.canvas.setPointerCapture(e.pointerId); } catch { /* optional */ }
+
+    if (this.activeTouches.size === 1) {
+      this.touchSession = {
+        mode: "pan",
+        lastX: e.clientX,
+        lastY: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+        startTime: performance.now(),
+        moved: false
+      };
+    } else if (this.activeTouches.size >= 2) {
+      const [a, b] = [...this.activeTouches.values()];
+      this.touchSession = {
+        mode: "pinch",
+        lastMid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        lastDist: Math.max(10, Math.hypot(b.x - a.x, b.y - a.y)),
+        moved: true
+      };
+    }
   }
 
   touchMove(e) {
-    const t = this.touch;
-    if (!t || e.pointerId !== t.id) return;
+    if (!this.activeTouches.has(e.pointerId)) return;
     if (this.gesture || performance.now() - this.lastPenTime < PALM_MS) {
-      this.touch = null;
+      this.activeTouches.clear();
+      this.touchSession = null;
       return;
     }
-    const dy = e.clientY - t.y;
-    if (!t.moved && Math.abs(dy) < TOUCH_SLOP) return;
-    t.moved = true;
-    this.scroller.scrollTop = t.top - dy;
+    this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const ts = this.touchSession;
+    if (!ts) return;
+
+    if (this.activeTouches.size >= 2) {
+      const [a, b] = [...this.activeTouches.values()];
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const dist = Math.max(10, Math.hypot(b.x - a.x, b.y - a.y));
+      if (ts.mode !== "pinch") {
+        ts.mode = "pinch";
+        ts.lastMid = mid;
+        ts.lastDist = dist;
+        ts.moved = true;
+        return;
+      }
+      this.cancelCameraAnim();
+      const rect = this.canvas.getBoundingClientRect();
+      // 1. Pan by midpoint translation
+      this.camera.x -= (mid.x - ts.lastMid.x) / this.camera.zoom;
+      this.camera.y -= (mid.y - ts.lastMid.y) / this.camera.zoom;
+      // 2. Zoom around midpoint
+      const ratio = dist / Math.max(10, ts.lastDist);
+      const nextZoom = clamp(this.camera.zoom * ratio, MIN_ZOOM, MAX_ZOOM);
+      const sx = mid.x - rect.left;
+      const sy = mid.y - rect.top;
+      const world = this.screenToWorld(sx, sy);
+      this.camera.zoom = nextZoom;
+      this.camera.x = world.x - sx / nextZoom;
+      this.camera.y = world.y - sy / nextZoom;
+      ts.lastMid = mid;
+      ts.lastDist = dist;
+      this.syncOverlayTransform();
+      this.requestRender();
+      this.notifyCamera();
+      return;
+    }
+
+    if (ts.mode === "pan") {
+      if (!ts.moved && Math.hypot(e.clientX - ts.startX, e.clientY - ts.startY) < TOUCH_SLOP) return;
+      ts.moved = true;
+      this.cancelCameraAnim();
+      this.camera.x -= (e.clientX - ts.lastX) / this.camera.zoom;
+      this.camera.y -= (e.clientY - ts.lastY) / this.camera.zoom;
+      ts.lastX = e.clientX;
+      ts.lastY = e.clientY;
+      this.syncOverlayTransform();
+      this.requestRender();
+      this.notifyCamera();
+    }
   }
 
   touchEnd(e) {
-    if (this.touch && this.touch.id === e.pointerId) this.touch = null;
+    if (!this.activeTouches.has(e.pointerId)) return;
+    const ts = this.touchSession;
+    const wasTap = Boolean(ts && !ts.moved && this.activeTouches.size === 1 && performance.now() - ts.startTime < 350);
+    this.activeTouches.delete(e.pointerId);
+    try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+
+    if (wasTap) {
+      if (this.tool === "text") {
+        const pt = this.toDoc(e);
+        this.addRichNote({ x: pt.x, y: pt.y - 14, focus: true });
+      } else {
+        this.blurFocusedNote();
+      }
+    }
+
+    if (this.activeTouches.size === 1) {
+      const [rem] = this.activeTouches.values();
+      this.touchSession = {
+        mode: "pan",
+        lastX: rem.x,
+        lastY: rem.y,
+        startX: rem.x,
+        startY: rem.y,
+        startTime: performance.now(),
+        moved: true
+      };
+    } else if (this.activeTouches.size === 0) {
+      this.touchSession = null;
+    }
   }
+
+  // ---------- pointer input (pen, highlighter, text, hand, move, eraser, lasso) ----------
 
   pointerDown(e) {
     if (e.pointerType === "pen") {
       this.lastPenTime = performance.now();
-      this.touch = null;
+      this.activeTouches.clear();
+      this.touchSession = null;
     }
     if (e.pointerType === "touch") {
       this.touchDown(e);
       return;
     }
     if (this.gesture) return;
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    e.preventDefault();
-    try {
-      this.canvas.setPointerCapture(e.pointerId);
-    } catch {
-      // Capture is optional; it fails for pointers the browser no longer tracks.
+    if (e.pointerType === "mouse" && e.button === 1) {
+      e.preventDefault();
+      this.startPanGesture(e);
+      return;
     }
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+
+    this.blurFocusedNote();
+    e.preventDefault();
+
+    if (this.spaceDown || this.tool === "hand") {
+      this.startPanGesture(e);
+      return;
+    }
+
+    try { this.canvas.setPointerCapture(e.pointerId); } catch { /* optional */ }
     const pt = this.toDoc(e);
     const handle = this.hitHandle(pt);
     const lassoTool = e.button !== 5 && !(e.buttons & 32) && (this.tool === "select" || this.tool === "move");
 
     if (handle) {
       this.startImageGesture(handle.type, handle.image, e.pointerId, pt);
-    } else if (this.inputMode === "laptop" && e.pointerType !== "pen") {
-      // In Mode A (Laptop + Photo), prevent stray mouse ink dots on empty paper; still allow moving placed images.
-      const im = this.imageAt(pt);
-      if (im) this.startImageGesture("move", im, e.pointerId, pt);
     } else if (lassoTool && this.onLasso(pt)) {
-      // Pressing on the lasso or inside it drags the loop to circle another spot.
       this.gesture = { type: "lasso", selection: this.selection, pointerId: e.pointerId, last: pt, start: pt };
       this.updateCursor("move");
     } else {
-      // Pen eraser button (button 5) erases regardless of the selected tool.
-      const tool = e.button === 5 || (e.buttons & 32) ? "eraser" : this.tool;
-      if (tool === "eraser") {
+      // Pen eraser barrel/tail button (button 5 / buttons & 32) erases regardless of active tool.
+      const activeTool = e.button === 5 || (e.buttons & 32) ? "eraser" : this.tool;
+      if (activeTool === "eraser") {
         this.gesture = { type: "erase", pointerId: e.pointerId, last: pt, removed: [], selectionWas: this.selection };
         this.eraserPos = pt;
         this.eraseSegment(pt, pt);
-      } else if (tool === "move") {
+      } else if (activeTool === "move") {
         const im = this.imageAt(pt);
         if (im) this.startImageGesture("move", im, e.pointerId, pt);
+      } else if (activeTool === "text") {
+        try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* optional */ }
+        this.addRichNote({ x: pt.x, y: pt.y - 16, focus: true });
       } else {
         const isPen = e.pointerType === "pen";
+        const isHighlighter = activeTool === "highlighter";
+        const isSelect = activeTool === "select";
         const stroke = {
           id: this.nextId++,
           author: "user",
-          tool: tool === "select" ? "select" : "pen",
+          tool: isSelect ? "select" : (isHighlighter ? "highlighter" : "pen"),
           points: [this.pointFromEvent(e, isPen)],
-          width: tool === "select" ? LOOP_WIDTH : PEN_WIDTH,
-          hasPressure: isPen && tool !== "select",
+          width: isSelect ? LOOP_WIDTH : (isHighlighter ? this.highlighterWidth : this.penWidth),
+          color: isSelect ? undefined : (isHighlighter ? this.highlighterColor : this.penColor),
+          opacity: isHighlighter ? this.highlighterOpacity : 1,
+          hasPressure: isPen && !isSelect && !isHighlighter,
           pointerType: e.pointerType,
           sent: false
         };
@@ -331,11 +922,16 @@ export class Board {
     if (e.pointerType === "pen") this.lastPenTime = performance.now();
     const g = this.gesture;
     if (!g) {
+      if (e.target !== this.canvas) return;
       const pt = this.toDoc(e);
       const handle = this.hitHandle(pt);
-      const near = handle ? handle.image : this.imageAt(pt, 12);
+      const near = handle ? handle.image : this.imageAt(pt, 12 / this.camera.zoom);
       const overLasso = (this.tool === "select" || this.tool === "move") && this.onLasso(pt);
-      this.updateCursor(handle?.type ?? (overLasso || (this.tool === "move" && this.imageAt(pt)) ? "grab" : null));
+      const hover = handle?.type
+        ?? (this.spaceDown || this.tool === "hand"
+          ? "grab"
+          : (overLasso || (this.tool === "move" && this.imageAt(pt)) ? "grab" : null));
+      this.updateCursor(hover);
       if (near !== this.hoverImage || this.tool === "eraser") {
         this.hoverImage = near;
         this.eraserPos = pt;
@@ -344,22 +940,35 @@ export class Board {
       return;
     }
     if (e.pointerId !== g.pointerId) return;
-    // A mouse move with no button held means the pointerup was missed: end the gesture.
+
+    // A mouse move with no button held means pointerup was missed: finish cleanly.
     if (e.pointerType === "mouse" && e.buttons === 0) {
       this.pointerUp(e);
       return;
     }
+
+    if (g.type === "pan") {
+      const dx = (e.clientX - g.startClientX) / this.camera.zoom;
+      const dy = (e.clientY - g.startClientY) / this.camera.zoom;
+      this.camera.x = g.startCamX - dx;
+      this.camera.y = g.startCamY - dy;
+      this.syncOverlayTransform();
+      this.requestRender();
+      this.notifyCamera();
+      return;
+    }
+
     const events = e.getCoalescedEvents?.() || [];
     const list = events.length ? events : [e];
+    const minDist = 0.8 / Math.max(0.5, this.camera.zoom);
 
     if (g.type === "draw") {
       const pts = g.stroke.points;
       for (const ev of list) {
         const p = this.pointFromEvent(ev, g.isPen);
         const last = pts[pts.length - 1];
-        if (Math.hypot(p.x - last.x, p.y - last.y) >= 0.8) pts.push(p);
+        if (Math.hypot(p.x - last.x, p.y - last.y) >= minDist) pts.push(p);
       }
-      this.ensureHeight(pts[pts.length - 1].y);
     } else if (g.type === "erase") {
       for (const ev of list) {
         const p = this.toDoc(ev);
@@ -369,25 +978,20 @@ export class Board {
       this.eraserPos = g.last;
     } else if (g.type === "lasso") {
       const p = this.toDoc(e);
-      // Keep the loop on the page (top and left edges).
-      const b = g.selection.bounds;
-      const dx = Math.max(-b.x, p.x - g.last.x);
-      const dy = Math.max(-b.y, p.y - g.last.y);
+      const dx = p.x - g.last.x;
+      const dy = p.y - g.last.y;
       shiftSelection(g.selection, dx, dy);
-      g.last = { x: g.last.x + dx, y: g.last.y + dy };
-      this.ensureHeight(b.y + b.h);
+      g.last = p;
     } else if (g.type === "move") {
       const p = this.toDoc(e);
-      g.image.x = Math.max(0, g.from.x + p.x - g.start.x);
-      g.image.y = Math.max(0, g.from.y + p.y - g.start.y);
-      this.ensureHeight(g.image.y + g.image.h);
+      g.image.x = g.from.x + p.x - g.start.x;
+      g.image.y = g.from.y + p.y - g.start.y;
     } else if (g.type === "resize") {
       const p = this.toDoc(e);
       const ratio = g.from.h / g.from.w;
       const w = Math.max(MIN_IMAGE_SIDE, g.from.w + p.x - g.start.x);
       g.image.w = w;
       g.image.h = w * ratio;
-      this.ensureHeight(g.image.y + g.image.h);
     }
     this.requestRender();
   }
@@ -402,56 +1006,67 @@ export class Board {
     if (!g || e.pointerId !== g.pointerId) return;
     this.gesture = null;
     this.updateCursor();
-    try {
-      this.canvas.releasePointerCapture(e.pointerId);
-    } catch {
-      // Already released.
+    try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+
+    if (g.type === "pan") {
+      this.requestRender();
+      return;
     }
 
+    let mutated = false;
     if (g.type === "draw") {
       const s = g.stroke;
-      if (s.tool === "select") this.finishLoop(s);
-      else this.undoStack.push({ type: "stroke", stroke: s });
+      if (s.tool === "select") {
+        this.finishLoop(s);
+      } else {
+        this.pushUndo({ type: "stroke", stroke: s });
+        mutated = true;
+      }
     } else if (g.type === "erase") {
       if (g.removed.length) {
-        this.undoStack.push({ type: "erase", removed: g.removed, selectionWas: g.selectionWas });
+        this.pushUndo({ type: "erase", removed: g.removed, selectionWas: g.selectionWas });
+        mutated = true;
       }
       if (e.pointerType !== "mouse" || this.tool !== "eraser") this.eraserPos = null;
     } else if (g.type === "lasso") {
       const dx = g.last.x - g.start.x, dy = g.last.y - g.start.y;
-      if (dx || dy) this.undoStack.push({ type: "moveLasso", selection: g.selection, dx, dy });
+      if (dx || dy) this.pushUndo({ type: "moveLasso", selection: g.selection, dx, dy });
     } else if (g.type === "move" || g.type === "resize") {
       const im = g.image;
       if (im.x !== g.from.x || im.y !== g.from.y || im.w !== g.from.w) {
-        this.undoStack.push({ type: "transform", image: im, from: g.from });
+        this.pushUndo({
+          type: "transform",
+          image: im,
+          from: g.from,
+          to: { x: im.x, y: im.y, w: im.w, h: im.h }
+        });
+        mutated = true;
       }
     }
     this.requestRender();
-    this.onChange();
+    if (mutated) this.notifyChange();
   }
 
   finishLoop(stroke) {
     const b = R.strokeBounds(stroke);
-    if (stroke.points.length < 6 || b.w < 20 || b.h < 14) {
+    if (stroke.points.length < 6 || b.w < 20 / this.camera.zoom || b.h < 14 / this.camera.zoom) {
       this.strokes = this.strokes.filter((s) => s !== stroke);
       this.onMessage(S.drawClosedLoop);
       return;
     }
-    // Only one lasso at a time: the new loop replaces the previous one (undo brings it back).
     const previous = this.selection;
     const previousIndex = previous ? this.strokes.indexOf(previous.stroke) : -1;
     if (previous) this.strokes = this.strokes.filter((s) => s !== previous.stroke);
     this.selection = { stroke, polygon: stroke.points.map((p) => ({ x: p.x, y: p.y })), bounds: b };
-    this.undoStack.push({ type: "stroke", stroke, selectionWas: previous, previousIndex });
+    this.pushUndo({ type: "stroke", stroke, selectionWas: previous, previousIndex });
     this.onSelectionChange(this.selection);
   }
 
-  // True when the point is inside the current lasso loop or on (near) its line.
   onLasso(pt) {
     const sel = this.selection;
     if (!sel) return false;
     const b = sel.bounds;
-    const near = 14;
+    const near = 14 / Math.max(0.35, this.camera.zoom);
     if (pt.x < b.x - near || pt.x > b.x + b.w + near || pt.y < b.y - near || pt.y > b.y + b.h + near) return false;
     if (pointInPolygon(pt, sel.polygon)) return true;
     const poly = sel.polygon;
@@ -463,16 +1078,21 @@ export class Board {
   }
 
   eraseSegment(a, b) {
+    const radius = this.eraserRadius();
     const hit = [];
     for (const s of this.strokes) {
       const bounds = R.strokeBounds(s);
-      const box = { x: Math.min(a.x, b.x) - ERASER_RADIUS, y: Math.min(a.y, b.y) - ERASER_RADIUS, w: Math.abs(a.x - b.x) + 2 * ERASER_RADIUS, h: Math.abs(a.y - b.y) + 2 * ERASER_RADIUS };
+      const box = {
+        x: Math.min(a.x, b.x) - radius,
+        y: Math.min(a.y, b.y) - radius,
+        w: Math.abs(a.x - b.x) + 2 * radius,
+        h: Math.abs(a.y - b.y) + 2 * radius
+      };
       if (!R.rectsOverlap(bounds, box)) continue;
-      const reach = ERASER_RADIUS + s.width / 2;
+      const reach = radius + (s.width || DEFAULT_PEN_WIDTH) / 2;
       const pts = s.points;
       let touched = false;
       for (let i = 0; i < pts.length && !touched; i++) {
-        // Check each stroke point against the eraser path segment.
         if (R.distToSegment(pts[i].x, pts[i].y, a.x, a.y, b.x, b.y) <= reach) touched = true;
         else if (i > 0) {
           const d = Math.min(
@@ -495,7 +1115,547 @@ export class Board {
     }
   }
 
-  // ---------- undo, clear, paste ----------
+  // ---------- draggable rich-text canvas notes (notes[]) ----------
+
+  makeNoteId() {
+    const rand = Math.random().toString(36).slice(2, 6);
+    return `n_${Date.now().toString(36)}_${(this.nextId++).toString(36)}_${rand}`;
+  }
+
+  addRichNote({ x = null, y = null, w = NOTE_DEFAULT_W, html = "", bg = "#FFFDF4", focus = true } = {}) {
+    const center = this.screenToWorld((this.viewWidth || 600) / 2, (this.viewHeight || 400) * 0.35);
+    const note = {
+      id: this.makeNoteId(),
+      x: Math.round((x != null ? x : center.x - w / 2) * 10) / 10,
+      y: Math.round((y != null ? y : center.y) * 10) / 10,
+      w: clamp(Number(w) || NOTE_DEFAULT_W, NOTE_MIN_W, NOTE_MAX_W),
+      html: sanitizeNoteHtml(html),
+      bg: normalizeNoteBg(bg),
+      updatedAt: Date.now()
+    };
+    this.notes.push(note);
+    this.pushUndo({ type: "addNote", note: cloneNote(note) });
+    this.syncNotesDom();
+    this.requestRender();
+    this.notifyChange();
+    if (focus) {
+      const entry = this.noteEls.get(note.id);
+      if (entry?.body) {
+        entry.body.focus();
+        // Place caret at end of text
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(entry.body);
+          range.collapse(false);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        } catch { /* ignore selection error */ }
+      }
+    }
+    return note;
+  }
+
+  blurFocusedNote() {
+    if (this.focusedNoteId == null) return;
+    const entry = this.noteEls.get(this.focusedNoteId);
+    entry?.body?.blur();
+  }
+
+  deleteRichNote(noteId, { recordUndo = true } = {}) {
+    const idx = this.notes.findIndex((n) => n.id === noteId);
+    if (idx < 0) return;
+    const [removed] = this.notes.splice(idx, 1);
+    if (this.focusedNoteId === noteId) {
+      this.focusedNoteId = null;
+      this.noteEditBaseline = null;
+    }
+    if (recordUndo) this.pushUndo({ type: "deleteNote", note: cloneNote(removed), index: idx });
+    this.syncNotesDom();
+    this.requestRender();
+    this.notifyChange();
+  }
+
+  notesInBand(y0, y1) {
+    return this.notes.filter((n) => {
+      const h = Number(n._h) || this.noteEls.get(n.id)?.wrap?.offsetHeight || 60;
+      const c = n.y + h / 2;
+      return (c >= y0 && c < y1) || (n.y >= y0 - 10 && n.y < y1);
+    });
+  }
+
+  clearNotesDom() {
+    for (const entry of this.noteEls.values()) entry.wrap.remove();
+    this.noteEls.clear();
+    this.focusedNoteId = null;
+    this.draggingNoteId = null;
+    this.noteEditBaseline = null;
+  }
+
+  syncNotesDom() {
+    if (!this.overlay) return;
+    const liveIds = new Set(this.notes.map((n) => n.id));
+    for (const [id, entry] of this.noteEls) {
+      if (!liveIds.has(id)) {
+        entry.wrap.remove();
+        this.noteEls.delete(id);
+      }
+    }
+    for (const note of this.notes) {
+      let entry = this.noteEls.get(note.id);
+      if (!entry) {
+        entry = this.buildNoteEl(note);
+        this.overlay.append(entry.wrap);
+        this.noteEls.set(note.id, entry);
+      } else {
+        this.updateNoteEl(entry, note);
+      }
+    }
+  }
+
+  updateNoteEl(entry, note) {
+    entry.note = note;
+    const { wrap, body, bgBtns } = entry;
+    if (this.draggingNoteId !== note.id) {
+      wrap.style.left = `${note.x}px`;
+      wrap.style.top = `${note.y}px`;
+      wrap.style.width = `${note.w || NOTE_DEFAULT_W}px`;
+    }
+    const bgColor = normalizeNoteBg(note.bg);
+    const activeBgClass = bgClassFor(bgColor);
+    for (const bg of BG_CHOICES) {
+      wrap.classList.toggle(`bg-${bg.id}`, activeBgClass === `bg-${bg.id}`);
+    }
+    wrap.style.backgroundColor = bgColor;
+    for (const btn of bgBtns) {
+      const on = btn.dataset.bgColor === bgColor.toLowerCase();
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    }
+    // Never overwrite DOM innerHTML while the user is actively typing in this note!
+    if (this.focusedNoteId !== note.id && body.innerHTML !== (note.html || "")) {
+      body.innerHTML = sanitizeNoteHtml(note.html || "");
+    }
+    note._h = wrap.offsetHeight || note._h || 60;
+  }
+
+  buildNoteEl(initialNote) {
+    const entry = { note: initialNote, wrap: null, body: null, toolbar: null, hlPopover: null, bgBtns: [] };
+
+    const initBg = normalizeNoteBg(initialNote.bg);
+    const wrap = document.createElement("div");
+    wrap.className = `rt-note ${bgClassFor(initBg)}`;
+    wrap.dataset.noteId = String(initialNote.id);
+    wrap.style.position = "absolute";
+    wrap.style.left = `${initialNote.x}px`;
+    wrap.style.top = `${initialNote.y}px`;
+    wrap.style.width = `${initialNote.w || NOTE_DEFAULT_W}px`;
+    wrap.style.backgroundColor = initBg;
+    wrap.style.pointerEvents = "auto";
+
+    // Prevent clicks inside a note from starting strokes on #board (Space+drag / middle click still handled in capture on #scroller).
+    wrap.addEventListener("pointerdown", (e) => {
+      if (e.button === 1 || this.spaceDown) return;
+      e.stopPropagation();
+    });
+
+    // --- Floating inline Rich Text Formatting Bar directly above the focused note ---
+    const toolbar = document.createElement("div");
+    toolbar.className = "rt-toolbar";
+    toolbar.hidden = true;
+    toolbar.addEventListener("mousedown", (e) => {
+      // Keep caret & selection inside .rt-note-body when pressing formatting buttons.
+      if (!e.target.closest(".rt-drag-handle")) e.preventDefault();
+    });
+
+    const dragHandle = document.createElement("button");
+    dragHandle.type = "button";
+    dragHandle.className = "rt-drag-handle";
+    dragHandle.title = "Drag note";
+    dragHandle.setAttribute("aria-label", "Drag note");
+    dragHandle.textContent = "⋮⋮";
+
+    let dragState = null;
+    dragHandle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const note = entry.note;
+      this.draggingNoteId = note.id;
+      wrap.classList.add("dragging");
+      try { dragHandle.setPointerCapture(e.pointerId); } catch { /* optional */ }
+      dragState = {
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        from: { x: note.x, y: note.y, w: note.w }
+      };
+    });
+    dragHandle.addEventListener("pointermove", (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      const note = entry.note;
+      const dx = (e.clientX - dragState.startClientX) / this.camera.zoom;
+      const dy = (e.clientY - dragState.startClientY) / this.camera.zoom;
+      note.x = Math.round((dragState.from.x + dx) * 10) / 10;
+      note.y = Math.round((dragState.from.y + dy) * 10) / 10;
+      wrap.style.left = `${note.x}px`;
+      wrap.style.top = `${note.y}px`;
+    });
+    const finishDrag = (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      const ds = dragState;
+      dragState = null;
+      this.draggingNoteId = null;
+      wrap.classList.remove("dragging");
+      try { dragHandle.releasePointerCapture(e.pointerId); } catch { /* optional */ }
+      const note = entry.note;
+      if (note.x !== ds.from.x || note.y !== ds.from.y) {
+        note.updatedAt = Date.now();
+        this.pushUndo({ type: "moveNote", noteId: note.id, from: ds.from, to: { x: note.x, y: note.y, w: note.w } });
+        this.notifyChange();
+      }
+    };
+    dragHandle.addEventListener("pointerup", finishDrag);
+    dragHandle.addEventListener("pointercancel", finishDrag);
+
+    const mkBtn = (label, title, cls, onClick) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `rt-btn${cls ? ` ${cls}` : ""}`;
+      b.title = title;
+      b.setAttribute("aria-label", title);
+      b.textContent = label;
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClick(b);
+      });
+      return b;
+    };
+
+    const sep = () => {
+      const s = document.createElement("span");
+      s.className = "rt-sep";
+      s.setAttribute("aria-hidden", "true");
+      return s;
+    };
+
+    const syncHtmlFromBody = () => {
+      const note = entry.note;
+      const next = sanitizeNoteHtml(body.innerHTML);
+      if (next !== note.html) {
+        note.html = next;
+        note.updatedAt = Date.now();
+        note._h = wrap.offsetHeight || note._h || 60;
+        this.notifyChange();
+      }
+    };
+
+    const execCmd = (cmd, val = null) => {
+      body.focus();
+      try { document.execCommand("styleWithCSS", false, true); } catch { /* ignore */ }
+      try { document.execCommand(cmd, false, val); } catch { /* ignore */ }
+      syncHtmlFromBody();
+      refreshFormatState();
+    };
+
+    const toggleHeading = () => {
+      body.focus();
+      let inHeading = false;
+      try {
+        const cur = String(document.queryCommandValue("formatBlock") || "").toLowerCase();
+        inHeading = cur === "h2" || cur === "h3";
+      } catch { /* ignore */ }
+      if (!inHeading) {
+        const sel = window.getSelection();
+        const anchor = sel?.anchorNode;
+        const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement;
+        if (el?.closest?.("h2, h3")) inHeading = true;
+      }
+      // Use H3 so headings round-trip intact through backend sanitizeNoteHtml allowlist.
+      try { document.execCommand("formatBlock", false, inHeading ? "P" : "H3"); } catch { /* ignore */ }
+      syncHtmlFromBody();
+      refreshFormatState();
+    };
+
+    const applyHighlight = (hex) => {
+      body.focus();
+      try { document.execCommand("styleWithCSS", false, true); } catch { /* ignore */ }
+      if (!hex || hex === "transparent") {
+        try { document.execCommand("hiliteColor", false, "transparent"); } catch { /* ignore */ }
+        // Also unwrap any explicit <mark> ancestors of selection if present
+        const sel = window.getSelection();
+        const node = sel?.anchorNode;
+        const mark = (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.("mark");
+        if (mark && body.contains(mark)) {
+          const frag = document.createDocumentFragment();
+          while (mark.firstChild) frag.append(mark.firstChild);
+          mark.replaceWith(frag);
+        }
+      } else {
+        let applied = false;
+        try { applied = document.execCommand("hiliteColor", false, hex); } catch { applied = false; }
+        if (!applied) {
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount && !sel.isCollapsed) {
+            const range = sel.getRangeAt(0);
+            const mark = document.createElement("mark");
+            mark.style.backgroundColor = hex;
+            try { range.surroundContents(mark); } catch { /* multi-block selection */ }
+          }
+        }
+      }
+      syncHtmlFromBody();
+      refreshFormatState();
+    };
+
+    const bBtn = mkBtn("B", "Bold (Ctrl+B)", "rt-btn-bold", () => execCmd("bold"));
+    const iBtn = mkBtn("I", "Italic (Ctrl+I)", "rt-btn-italic", () => execCmd("italic"));
+    const uBtn = mkBtn("U", "Underline (Ctrl+U)", "rt-btn-underline", () => execCmd("underline"));
+
+    // Highlight button + 4-swatch highlight popover
+    const hlGroup = document.createElement("span");
+    hlGroup.className = "rt-hl-group";
+    const hlPopover = document.createElement("span");
+    hlPopover.className = "rt-hl-popover";
+    hlPopover.hidden = true;
+    const hlBtn = mkBtn("H", "Text highlight", "rt-btn-hl", () => {
+      hlPopover.hidden = !hlPopover.hidden;
+      hlBtn.classList.toggle("active", !hlPopover.hidden);
+    });
+    for (const hex of R.HIGHLIGHTER_COLORS) {
+      const sw = document.createElement("button");
+      sw.type = "button";
+      sw.className = "rt-swatch rt-hl-swatch";
+      sw.style.backgroundColor = hex;
+      sw.title = `Highlight ${hex}`;
+      sw.setAttribute("aria-label", `Highlight ${hex}`);
+      sw.addEventListener("mousedown", (e) => e.preventDefault());
+      sw.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        applyHighlight(hex);
+        hlPopover.hidden = true;
+        hlBtn.classList.remove("active");
+      });
+      hlPopover.append(sw);
+    }
+    const hlClear = document.createElement("button");
+    hlClear.type = "button";
+    hlClear.className = "rt-swatch rt-swatch-clear";
+    hlClear.title = "Clear highlight";
+    hlClear.setAttribute("aria-label", "Clear highlight");
+    hlClear.textContent = "∅";
+    hlClear.addEventListener("mousedown", (e) => e.preventDefault());
+    hlClear.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      applyHighlight("transparent");
+      hlPopover.hidden = true;
+      hlBtn.classList.remove("active");
+    });
+    hlPopover.append(hlClear);
+    hlGroup.append(hlBtn, hlPopover);
+
+    const h2Btn = mkBtn("H2", "Heading", "rt-btn-h2", toggleHeading);
+    const ulBtn = mkBtn("•", "Bullet list", "rt-btn-ul", () => execCmd("insertUnorderedList"));
+
+    // Card tint swatches (Transparent, Cream, Blush, Mint) — stored as validated CSS colors
+    const bgGroup = document.createElement("span");
+    bgGroup.className = "rt-bg-group";
+    const bgBtns = BG_CHOICES.map((choice) => {
+      const isInit = initBg.toLowerCase() === choice.color.toLowerCase();
+      const sw = document.createElement("button");
+      sw.type = "button";
+      sw.className = `rt-swatch rt-bg-swatch rt-bg-${choice.id}${isInit ? " active" : ""}`;
+      sw.dataset.bg = choice.id;
+      sw.dataset.bgColor = choice.color.toLowerCase();
+      sw.title = `Card tint: ${choice.label}`;
+      sw.setAttribute("aria-label", `Card tint: ${choice.label}`);
+      sw.setAttribute("aria-pressed", String(isInit));
+      if (choice.color !== "transparent") sw.style.backgroundColor = choice.color;
+      sw.addEventListener("mousedown", (e) => e.preventDefault());
+      sw.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const note = entry.note;
+        if (note.bg.toLowerCase() === choice.color.toLowerCase()) return;
+        const fromBg = note.bg;
+        note.bg = choice.color;
+        note.updatedAt = Date.now();
+        this.updateNoteEl(entry, note);
+        this.pushUndo({ type: "editNote", noteId: note.id, fromHtml: note.html, toHtml: note.html, fromBg, toBg: choice.color });
+        if (this.noteEditBaseline?.id === note.id) this.noteEditBaseline.bg = choice.color;
+        this.notifyChange();
+      });
+      bgGroup.append(sw);
+      return sw;
+    });
+
+    const delBtn = mkBtn("×", "Delete note", "rt-btn-del", () => this.deleteRichNote(entry.note.id));
+
+    toolbar.append(dragHandle, sep(), bBtn, iBtn, uBtn, hlGroup, sep(), h2Btn, ulBtn, sep(), bgGroup, sep(), delBtn);
+
+    // --- Editable body ---
+    const body = document.createElement("div");
+    body.className = "rt-note-body";
+    body.contentEditable = "true";
+    body.spellcheck = true;
+    body.setAttribute("role", "textbox");
+    body.setAttribute("aria-multiline", "true");
+    body.setAttribute("aria-label", "Rich text canvas note");
+    body.dataset.placeholder = "Type a note…";
+    body.innerHTML = sanitizeNoteHtml(initialNote.html || "");
+
+    const refreshFormatState = () => {
+      try {
+        bBtn.classList.toggle("active", document.queryCommandState("bold"));
+        iBtn.classList.toggle("active", document.queryCommandState("italic"));
+        uBtn.classList.toggle("active", document.queryCommandState("underline"));
+        ulBtn.classList.toggle("active", document.queryCommandState("insertUnorderedList"));
+        const blk = String(document.queryCommandValue("formatBlock") || "").toLowerCase();
+        h2Btn.classList.toggle("active", blk === "h2" || blk === "h3");
+      } catch { /* ignore */ }
+    };
+
+    body.addEventListener("focus", () => {
+      const note = entry.note;
+      this.focusedNoteId = note.id;
+      this.noteEditBaseline = { id: note.id, html: note.html, bg: note.bg };
+      wrap.classList.add("focused");
+      toolbar.hidden = false;
+      refreshFormatState();
+    });
+
+    body.addEventListener("blur", (e) => {
+      if (e.relatedTarget && wrap.contains(e.relatedTarget)) return;
+      const note = entry.note;
+      const finalHtml = sanitizeNoteHtml(body.innerHTML);
+      const plain = R.extractNotePlainText(finalHtml);
+      note.html = finalHtml;
+      note._h = wrap.offsetHeight || note._h || 60;
+      wrap.classList.remove("focused");
+      toolbar.hidden = true;
+      hlPopover.hidden = true;
+      hlBtn.classList.remove("active");
+      if (this.focusedNoteId === note.id) this.focusedNoteId = null;
+
+      const base = this.noteEditBaseline?.id === note.id ? this.noteEditBaseline : null;
+      this.noteEditBaseline = null;
+
+      // Remove empty abandoned note created with no text
+      if (!plain && base && !R.extractNotePlainText(base.html)) {
+        this.notes = this.notes.filter((n) => n.id !== note.id);
+        this.undoStack = this.undoStack.filter((u) => !(u.type === "addNote" && u.note?.id === note.id));
+        this.syncNotesDom();
+        this.requestRender();
+        this.notifyChange();
+        return;
+      }
+
+      if (base && (base.html !== note.html || base.bg !== note.bg)) {
+        note.updatedAt = Date.now();
+        this.pushUndo({ type: "editNote", noteId: note.id, fromHtml: base.html, toHtml: note.html, fromBg: base.bg, toBg: note.bg });
+        this.notifyChange();
+      }
+    });
+
+    body.addEventListener("input", () => {
+      syncHtmlFromBody();
+      refreshFormatState();
+    });
+    body.addEventListener("keyup", refreshFormatState);
+    body.addEventListener("mouseup", refreshFormatState);
+
+    body.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        body.blur();
+        return;
+      }
+      e.stopPropagation();
+    });
+
+    // Keep text paste inside rich-text notes from triggering app.js's global image-only paste warning!
+    body.addEventListener("paste", (e) => {
+      const items = [...(e.clipboardData?.items || [])];
+      const hasImg = items.some((i) => i.kind === "file" && i.type.startsWith("image/"));
+      if (hasImg) return; // let image paste pass through to board if desired
+      e.stopPropagation();
+      e.preventDefault();
+      const text = e.clipboardData?.getData("text/plain") || "";
+      if (text) {
+        try { document.execCommand("insertText", false, text); } catch {
+          body.append(document.createTextNode(text));
+        }
+        syncHtmlFromBody();
+      }
+    });
+
+    // --- Right-edge width resize grip ---
+    const resizeHandle = document.createElement("div");
+    resizeHandle.className = "rt-resize-handle";
+    resizeHandle.title = "Drag to resize width";
+    let resState = null;
+    resizeHandle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const note = entry.note;
+      this.draggingNoteId = note.id;
+      try { resizeHandle.setPointerCapture(e.pointerId); } catch { /* optional */ }
+      resState = { pointerId: e.pointerId, startClientX: e.clientX, from: { x: note.x, y: note.y, w: note.w } };
+    });
+    resizeHandle.addEventListener("pointermove", (e) => {
+      if (!resState || e.pointerId !== resState.pointerId) return;
+      const note = entry.note;
+      const dx = (e.clientX - resState.startClientX) / this.camera.zoom;
+      note.w = Math.round(clamp(resState.from.w + dx, NOTE_MIN_W, NOTE_MAX_W));
+      wrap.style.width = `${note.w}px`;
+      note._h = wrap.offsetHeight || note._h || 60;
+    });
+    const finishResize = (e) => {
+      if (!resState || e.pointerId !== resState.pointerId) return;
+      const rs = resState;
+      resState = null;
+      this.draggingNoteId = null;
+      try { resizeHandle.releasePointerCapture(e.pointerId); } catch { /* optional */ }
+      const note = entry.note;
+      if (note.w !== rs.from.w) {
+        note.updatedAt = Date.now();
+        this.pushUndo({ type: "moveNote", noteId: note.id, from: rs.from, to: { x: note.x, y: note.y, w: note.w } });
+        this.notifyChange();
+      }
+    };
+    resizeHandle.addEventListener("pointerup", finishResize);
+    resizeHandle.addEventListener("pointercancel", finishResize);
+
+    wrap.append(toolbar, body, resizeHandle);
+    entry.wrap = wrap;
+    entry.body = body;
+    entry.toolbar = toolbar;
+    entry.hlPopover = hlPopover;
+    entry.bgBtns = bgBtns;
+    return entry;
+  }
+
+  // ---------- symmetric undo & redo ----------
+
+  pushUndo(entry) {
+    this.undoStack.push(entry);
+    this.redoStack = [];
+    this.notifyHistory();
+  }
+
+  canUndo() {
+    return this.undoStack.length > 0;
+  }
+
+  canRedo() {
+    return this.redoStack.length > 0;
+  }
 
   undo() {
     if (this.gesture) return;
@@ -504,13 +1664,13 @@ export class Board {
       this.onMessage(S.nothingToUndo);
       return;
     }
+
     if (a.type === "shift") {
       this.applyShift(a.y + a.dy, -a.dy);
     } else if (a.type === "stroke") {
       this.strokes = this.strokes.filter((s) => s !== a.stroke);
       if (this.selection?.stroke === a.stroke) {
         this.selection = null;
-        // Restore the lasso this one replaced.
         if (a.selectionWas && a.previousIndex >= 0) {
           this.strokes.splice(Math.min(a.previousIndex, this.strokes.length), 0, a.selectionWas.stroke);
           this.selection = a.selectionWas;
@@ -534,36 +1694,143 @@ export class Board {
       this.images = this.images.filter((im) => im !== a.image);
     } else if (a.type === "transform") {
       Object.assign(a.image, a.from);
+    } else if (a.type === "addNote") {
+      this.notes = this.notes.filter((n) => n.id !== a.note.id);
+      this.syncNotesDom();
+    } else if (a.type === "deleteNote") {
+      this.notes.splice(Math.min(a.index, this.notes.length), 0, cloneNote(a.note));
+      this.syncNotesDom();
+    } else if (a.type === "moveNote") {
+      const n = this.notes.find((x) => x.id === a.noteId);
+      if (n) {
+        Object.assign(n, a.from);
+        this.syncNotesDom();
+      }
+    } else if (a.type === "editNote") {
+      const n = this.notes.find((x) => x.id === a.noteId);
+      if (n) {
+        n.html = a.fromHtml;
+        if (a.fromBg) n.bg = a.fromBg;
+        this.syncNotesDom();
+      }
     } else if (a.type === "clear") {
       this.images = a.snapshot.images;
       this.strokes = a.snapshot.strokes;
       this.tutorItems = a.snapshot.tutorItems;
-      this.ensureHeight(0);
+      this.notes = (a.snapshot.notes || []).map(cloneNote);
+      this.syncNotesDom();
       if (a.snapshot.selection) {
         this.selection = a.snapshot.selection;
         this.onSelectionChange(this.selection);
       }
     }
+
+    this.redoStack.push(a);
     this.requestRender();
-    this.onChange();
+    this.notifyHistory();
+    this.notifyChange();
+  }
+
+  redo() {
+    if (this.gesture) return;
+    const a = this.redoStack.pop();
+    if (!a) {
+      this.onMessage("Nothing to redo.");
+      return;
+    }
+
+    if (a.type === "shift") {
+      this.applyShift(a.y, a.dy);
+    } else if (a.type === "stroke") {
+      if (a.selectionWas) this.strokes = this.strokes.filter((s) => s !== a.selectionWas.stroke);
+      this.strokes.push(a.stroke);
+      if (a.stroke.tool === "select") {
+        this.selection = { stroke: a.stroke, polygon: a.stroke.points.map((p) => ({ x: p.x, y: p.y })), bounds: R.strokeBounds(a.stroke) };
+        this.onSelectionChange(this.selection);
+      }
+    } else if (a.type === "erase") {
+      const set = new Set(a.removed.map((r) => r.stroke));
+      this.strokes = this.strokes.filter((s) => !set.has(s));
+      if (this.selection && set.has(this.selection.stroke)) {
+        this.selection = null;
+        this.onSelectionChange(null);
+      }
+    } else if (a.type === "moveLasso") {
+      shiftSelection(a.selection, a.dx, a.dy);
+    } else if (a.type === "annotations") {
+      this.tutorItems.push(...a.items);
+    } else if (a.type === "tutorItem") {
+      this.tutorItems.push(a.item);
+    } else if (a.type === "paste") {
+      this.images.push(a.image);
+    } else if (a.type === "transform") {
+      if (a.to) Object.assign(a.image, a.to);
+    } else if (a.type === "addNote") {
+      this.notes.push(cloneNote(a.note));
+      this.syncNotesDom();
+    } else if (a.type === "deleteNote") {
+      this.notes = this.notes.filter((n) => n.id !== a.note.id);
+      this.syncNotesDom();
+    } else if (a.type === "moveNote") {
+      const n = this.notes.find((x) => x.id === a.noteId);
+      if (n) {
+        Object.assign(n, a.to);
+        this.syncNotesDom();
+      }
+    } else if (a.type === "editNote") {
+      const n = this.notes.find((x) => x.id === a.noteId);
+      if (n) {
+        n.html = a.toHtml;
+        if (a.toBg) n.bg = a.toBg;
+        this.syncNotesDom();
+      }
+    } else if (a.type === "clear") {
+      this.images = [];
+      this.strokes = [];
+      this.tutorItems = [];
+      this.notes = [];
+      this.selection = null;
+      this.waitingAt = null;
+      this.clearNotesDom();
+      this.onSelectionChange(null);
+    }
+
+    this.undoStack.push(a);
+    this.requestRender();
+    this.notifyHistory();
+    this.notifyChange();
   }
 
   clear() {
     if (this.isEmpty() || this.locked) return;
-    this.undoStack.push({
+    this.pushUndo({
       type: "clear",
-      snapshot: { images: this.images, strokes: this.strokes, tutorItems: this.tutorItems, selection: this.selection }
+      snapshot: {
+        images: this.images,
+        strokes: this.strokes,
+        tutorItems: this.tutorItems,
+        notes: this.notes.map(cloneNote),
+        selection: this.selection
+      }
     });
     this.images = [];
     this.strokes = [];
     this.tutorItems = [];
+    this.notes = [];
     this.selection = null;
     this.waitingAt = null;
-    this.docHeight = this.viewHeight + GROW_MARGIN;
-    this.sizer.style.height = `${this.docHeight}px`;
-    this.scroller.scrollTop = 0;
+    this.clearNotesDom();
+    this.onSelectionChange(null);
+    this.resetView({ smooth: false });
     this.requestRender();
-    this.onChange();
+    this.notifyChange();
+  }
+
+  // ---------- images & verified diagrams ----------
+
+  async addImage(blobOrSpec, opts = {}) {
+    if (blobOrSpec instanceof Blob) return this.pasteImage(blobOrSpec, opts);
+    return this.insertImage(blobOrSpec);
   }
 
   async pasteImage(blob, { column = false, maxW: customMaxW = null, anchor = null, dropPoint = null } = {}) {
@@ -581,40 +1848,43 @@ export class Board {
     let w = img.naturalWidth / dpr;
     let h = img.naturalHeight / dpr;
     const col = this.columnMetrics();
-    const maxW = customMaxW ?? (column ? Math.min(360, col.w) : Math.min(640, this.docWidth - 4 * MARGIN));
+    const viewW = this.viewWidth / this.camera.zoom;
+    const maxW = customMaxW ?? (column ? Math.min(360, col.w) : Math.min(640, Math.max(260, viewW - 4 * MARGIN)));
     if (w > maxW) {
       h = (h * maxW) / w;
       w = maxW;
     }
-    let x = 2 * MARGIN;
+    let x = this.camera.x + 2 * MARGIN;
     let y;
     if (column) {
-      x = Math.max(MARGIN, col.x + col.w - w);
-      const startY = anchor ? Math.max(84, anchor.y + anchor.h + 14) : Math.max(84, this.contentBottom() ? this.contentBottom() + 18 : this.scroller.scrollTop + 84);
+      x = Math.max(col.x, col.x + col.w - w);
+      const startY = anchor
+        ? Math.max(this.camera.y + 84 / this.camera.zoom, anchor.y + anchor.h + 14)
+        : Math.max(84, this.contentBottom() ? this.contentBottom() + 18 : this.camera.y + 84 / this.camera.zoom);
       y = this.findFreeY(col.x, startY, col.w, h, 14);
     } else if (dropPoint) {
-      x = Math.max(MARGIN, Math.min(this.docWidth - w - MARGIN, Math.round(dropPoint.x - w / 2)));
-      y = Math.max(80, Math.round(dropPoint.y - h / 2));
+      x = Math.round(dropPoint.x - w / 2);
+      y = Math.round(dropPoint.y - h / 2);
     } else {
-      y = this.findFreeY(x, this.scroller.scrollTop + 80, w, h);
+      y = this.findFreeY(x, this.camera.y + 80 / this.camera.zoom, w, h);
     }
     const item = { id: this.nextId++, kind: "image", img, x, y, w, h };
     this.images.push(item);
-    this.undoStack.push({ type: "paste", image: item });
+    this.pushUndo({ type: "paste", image: item });
     this.ensureHeight(y + h);
     this.scrollIntoView({ x, y: y - 30, w, h: h + 30 });
     this.requestRender();
-    this.onChange();
+    this.notifyChange();
     if (this.uploadImage) this.storeImage(item, blob);
     return item;
   }
 
-  // Inserts a deterministic math/physics verified diagram card cleanly onto the canvas (undoable & persisted).
   addVerifiedDiagram(diagram, { title = "Verified Diagram", assertionsPassed = true, meta = {}, template = "", anchor = null } = {}) {
     const seed = this.nextId * 7919;
     const isLaptop = this.inputMode === "laptop";
     const col = this.columnMetrics();
-    const maxWidth = isLaptop ? Math.min(620, col.w) : Math.min(580, this.docWidth - 2 * MARGIN);
+    const viewW = this.viewWidth / this.camera.zoom;
+    const maxWidth = isLaptop ? Math.min(620, col.w) : Math.min(580, Math.max(280, viewW - 2 * MARGIN));
     const layout = R.layoutVerifiedDiagram(this.ctx, diagram, {
       title,
       assertionsPassed,
@@ -633,7 +1903,9 @@ export class Board {
     };
     let item;
     if (isLaptop) {
-      const startY = anchor ? Math.max(84, anchor.y + anchor.h + 16) : Math.max(84, this.contentBottom() ? this.contentBottom() + 18 : this.scroller.scrollTop + 84);
+      const startY = anchor
+        ? Math.max(this.camera.y + 84 / this.camera.zoom, anchor.y + anchor.h + 16)
+        : Math.max(84, this.contentBottom() ? this.contentBottom() + 18 : this.camera.y + 84 / this.camera.zoom);
       const y = this.findFreeY(col.x, startY, col.w, layout.h, 16);
       item = { id: this.nextId++, author: "tutor", kind: "diagram", x: col.x, y, w: layout.w, h: layout.h, ops: layout.ops, content };
       this.tutorItems.push(item);
@@ -643,15 +1915,14 @@ export class Board {
       item = this.placeBlock([layout], anchor || this.defaultAnchor(), "diagram");
       item.content = content;
     }
-    this.undoStack.push({ type: "tutorItem", item });
+    this.pushUndo({ type: "tutorItem", item });
     this.requestRender();
-    this.onChange();
+    this.notifyChange();
     return item;
   }
 
-  // ---------- exam pages ----------
+  // ---------- exam pages & bands ----------
 
-  // Adds a block that was laid out beforehand (a printed exam question): no placement, no animation.
   addFixedItem({ kind, x, y, w, h, ops, content }) {
     const item = { id: this.nextId++, author: "tutor", kind, x, y, w, h, ops, content };
     this.tutorItems.push(item);
@@ -669,25 +1940,38 @@ export class Board {
       for (const p of s.points) p.y += dy;
       delete s._bounds;
     }
+    for (const n of this.notes) {
+      if (moved(n.y)) n.y += dy;
+    }
+    this.syncNotesDom();
     this.ensureHeight(this.contentBottom());
   }
 
-  // Moves everything whose top is at or below y down by dy (one undo step). Used by "More space".
   shiftBelow(y, dy) {
     this.applyShift(y, dy);
-    this.undoStack.push({ type: "shift", y, dy });
+    this.pushUndo({ type: "shift", y, dy });
     this.requestRender();
-    this.onChange();
+    this.notifyChange();
   }
 
-  // Pen strokes whose vertical center lies in the band.
-  strokesInBand(y0, y1) {
+  // Pen strokes (and optionally highlighters) whose vertical center lies in the band.
+  strokesInBand(y0, y1, { includeHighlighter = false } = {}) {
     return this.strokes.filter((s) => {
-      if (s.tool !== "pen") return false;
+      if (s.tool !== "pen" && !(includeHighlighter && s.tool === "highlighter")) return false;
       const b = R.strokeBounds(s);
       const c = b.y + b.h / 2;
       return c >= y0 && c < y1;
     });
+  }
+
+  // Renders pen + highlighter strokes + rich-text notes + user images inside [y0, y1] as a PNG data URL (or null if empty).
+  renderBandToDataUrl(y0, y1, { maxSide = 1400, includeImages = true } = {}) {
+    const strokes = this.strokesInBand(y0, y1, { includeHighlighter: true });
+    const notes = this.notesInBand(y0, y1);
+    const images = includeImages
+      ? this.images.filter((im) => !im.source && (im.y + im.h / 2) >= y0 && (im.y + im.h / 2) < y1)
+      : [];
+    return R.renderBandToDataUrl(strokes, notes, { images, maxSide });
   }
 
   // Pen strokes with at least 60% of their points inside the lasso loop.
@@ -700,9 +1984,6 @@ export class Board {
     });
   }
 
-  // Adds the marks of "Check my work" one after another (write-on animation), as one undo step.
-  // list: [{ annotation: { x, y, w, h, ops }, content, margin?: { minX, anchor, solution } }]. A margin note goes to the
-  // right of the solution (x >= margin.minX) near its step, or below the solution when there is no room.
   addAnnotations(list) {
     const items = [];
     let delay = 0;
@@ -714,7 +1995,7 @@ export class Board {
         const best = this.bestPlacement([layout], margin.anchor, { minX: margin.minX });
         if (best) ({ x, y } = best);
         else {
-          x = Math.max(MARGIN, margin.solution.x);
+          x = margin.solution.x;
           y = this.findFreeY(x, margin.solution.y + margin.solution.h + 18, annotation.w, annotation.h);
         }
       }
@@ -729,13 +2010,12 @@ export class Board {
       items.push(item);
       this.ensureHeight(y + annotation.h);
     }
-    if (items.length) this.undoStack.push({ type: "annotations", items });
+    if (items.length) this.pushUndo({ type: "annotations", items });
     this.requestRender();
-    this.onChange();
+    this.notifyChange();
     return { items, durationMs: delay };
   }
 
-  // Adds an image that is already stored on the server (a course slide). Same placement and undo as a paste.
   async insertImage({ sha, url, naturalW, naturalH, source }) {
     const img = new Image();
     img.src = url;
@@ -747,25 +2027,24 @@ export class Board {
     }
     let w = naturalW || img.naturalWidth;
     let h = naturalH || img.naturalHeight;
-    const maxW = Math.min(640, this.docWidth - 4 * MARGIN);
+    const viewW = this.viewWidth / this.camera.zoom;
+    const maxW = Math.min(640, Math.max(260, viewW - 4 * MARGIN));
     if (w > maxW) {
       h = (h * maxW) / w;
       w = maxW;
     }
-    const x = 2 * MARGIN;
-    const y = this.findFreeY(x, this.scroller.scrollTop + 80, w, h);
+    const x = this.camera.x + 2 * MARGIN;
+    const y = this.findFreeY(x, this.camera.y + 80 / this.camera.zoom, w, h);
     const item = { id: this.nextId++, kind: "image", img, blob: sha, x, y, w, h, source };
     this.images.push(item);
-    this.undoStack.push({ type: "paste", image: item });
+    this.pushUndo({ type: "paste", image: item });
     this.ensureHeight(y + h);
     this.scrollIntoView({ x, y: y - 30, w, h: h + 30 });
     this.requestRender();
-    this.onChange();
+    this.notifyChange();
     return item;
   }
 
-  // Course slides under the lasso: unique { documentId, page } of inserted slides that the loop
-  // overlaps and whose center or at least one polygon vertex lies inside the loop.
   selectionSources() {
     const sel = this.selection;
     if (!sel) return [];
@@ -784,14 +2063,13 @@ export class Board {
     return out;
   }
 
-  // Uploads a pasted image. It is saved with the page only once it has a blob sha.
   async storeImage(item, blob) {
     item.uploading = true;
     try {
       const { sha } = await this.uploadImage(blob);
       item.blob = sha;
       delete item.uploading;
-      this.onChange();
+      this.notifyChange();
     } catch {
       this.images = this.images.filter((im) => im !== item);
       this.undoStack = this.undoStack.filter((a) => a.image !== item);
@@ -800,65 +2078,203 @@ export class Board {
     }
   }
 
-  // ---------- saving and loading ----------
+  // ---------- saving, loading & live remote SSE merge ----------
 
-  // The page document (see plan/architecture.md section 4). `extra` adds top-level keys such as history.
-  // The lasso, the selection, the write-on playback state and the undo stack are not saved.
   serialize(extra = {}) {
     const r1 = (n) => Math.round(n * 10) / 10;
     const r2 = (n) => Math.round(n * 100) / 100;
     return {
       v: 1,
       strokes: this.strokes
-        .filter((s) => s.tool === "pen")
-        .map((s) => ({
-          id: s.id,
-          tool: "pen",
-          width: s.width,
-          sent: Boolean(s.sent),
-          points: s.points.map((p) => ({ x: r1(p.x), y: r1(p.y), p: r2(p.p), t: p.t }))
-        })),
+        .filter((s) => s.tool === "pen" || s.tool === "highlighter")
+        .map((s) => {
+          const out = {
+            id: s.id,
+            tool: s.tool,
+            width: s.width,
+            sent: Boolean(s.sent),
+            points: s.points.map((p) => ({ x: r1(p.x), y: r1(p.y), p: r2(p.p), t: p.t }))
+          };
+          if (s.color) out.color = s.color;
+          if (s.opacity != null && s.opacity !== 1) out.opacity = r2(s.opacity);
+          return out;
+        }),
       images: this.images
         .filter((im) => im.blob)
-        .map((im) => ({ id: im.id, blob: im.blob, x: im.x, y: im.y, w: im.w, h: im.h, source: im.source })),
+        .map((im) => ({ id: im.id, blob: im.blob, x: r1(im.x), y: r1(im.y), w: r1(im.w), h: r1(im.h), source: im.source })),
       items: this.tutorItems.map((it) => ({ id: it.id, kind: it.kind, x: it.x, y: it.y, w: it.w, h: it.h, ops: it.ops, content: it.content })),
+      notes: this.notes.map((n) => ({
+        id: String(n.id),
+        x: r1(n.x),
+        y: r1(n.y),
+        w: r1(n.w || NOTE_DEFAULT_W),
+        html: sanitizeNoteHtml(n.html || ""),
+        bg: normalizeNoteBg(n.bg),
+        updatedAt: Number(n.updatedAt) || Date.now()
+      })),
       ...extra
     };
   }
 
-  // Replaces the whole page with a saved document. Does not call onChange (loading is not an edit).
-  load(doc) {
+  load(doc = {}) {
+    this.cancelCameraAnim();
     this.images = [];
     this.strokes = [];
     this.tutorItems = [];
+    this.notes = [];
+    this.clearNotesDom();
     this.undoStack = [];
+    this.redoStack = [];
     this.selection = null;
     this.waitingAt = null;
     this.gesture = null;
     this.hoverImage = null;
+    this.camera = { x: 0, y: 0, zoom: 1 };
     this.onSelectionChange(null);
+
     let maxId = 0;
     for (const s of doc.strokes || []) {
-      maxId = Math.max(maxId, s.id || 0);
-      this.strokes.push({ ...s, author: "user", tool: "pen", hasPressure: s.points.some((p) => p.p !== 0.5), sent: Boolean(s.sent) });
+      maxId = Math.max(maxId, Number(s.id) || 0);
+      const isHl = s.tool === "highlighter";
+      this.strokes.push({
+        ...s,
+        author: "user",
+        tool: isHl ? "highlighter" : "pen",
+        width: s.width || (isHl ? DEFAULT_HIGHLIGHTER_WIDTH : DEFAULT_PEN_WIDTH),
+        color: s.color || (isHl ? R.HIGHLIGHTER_COLORS[0] : R.COLORS.ink),
+        opacity: s.opacity != null ? s.opacity : (isHl ? DEFAULT_HIGHLIGHTER_OPACITY : 1),
+        hasPressure: !isHl && Array.isArray(s.points) && s.points.some((p) => p.p !== 0.5),
+        sent: Boolean(s.sent)
+      });
     }
     for (const im of doc.images || []) {
-      maxId = Math.max(maxId, im.id || 0);
+      maxId = Math.max(maxId, Number(im.id) || 0);
       const img = new Image();
       img.src = blobUrl(im.blob);
       img.decode().then(() => this.requestRender()).catch(() => {});
       this.images.push({ id: im.id, kind: "image", img, blob: im.blob, x: im.x, y: im.y, w: im.w, h: im.h, source: im.source });
     }
     for (const it of doc.items || []) {
-      maxId = Math.max(maxId, it.id || 0);
-      this.tutorItems.push({ ...it, author: "tutor" }); // no `write`: drawn fully, without animation
+      maxId = Math.max(maxId, Number(it.id) || 0);
+      this.tutorItems.push({ ...it, author: "tutor" });
+    }
+    for (const n of doc.notes || []) {
+      const nid = String(n.id || this.makeNoteId());
+      this.notes.push({
+        id: nid,
+        x: Number(n.x) || 0,
+        y: Number(n.y) || 0,
+        w: clamp(Number(n.w) || NOTE_DEFAULT_W, NOTE_MIN_W, NOTE_MAX_W),
+        html: sanitizeNoteHtml(n.html || ""),
+        bg: normalizeNoteBg(n.bg),
+        updatedAt: Number(n.updatedAt) || Date.now()
+      });
     }
     this.nextId = maxId + 1;
-    this.docHeight = this.viewHeight + GROW_MARGIN;
-    this.sizer.style.height = `${this.docHeight}px`;
-    this.ensureHeight(this.contentBottom());
-    this.scroller.scrollTop = 0;
+    this.syncNotesDom();
+    this.syncOverlayTransform();
+    this.notifyHistory();
+    this.notifyCamera();
     this.requestRender();
+  }
+
+  // Live SSE sync update: cleanly applies remote strokes, images, tutorItems, and notes WITHOUT disturbing
+  // an active pointer gesture, an actively focused/dragged rich-text note, or the user's current camera!
+  applyRemoteDoc(doc) {
+    if (!doc || typeof doc !== "object") return;
+    let maxId = this.nextId - 1;
+
+    // 1. Strokes: adopt incoming pen/highlighter strokes while keeping active live draw stroke & local lasso intact.
+    const activeStroke = this.gesture?.type === "draw" ? this.gesture.stroke : null;
+    const lassoStroke = this.selection?.stroke || null;
+    const nextStrokes = [];
+    for (const s of doc.strokes || []) {
+      maxId = Math.max(maxId, Number(s.id) || 0);
+      if (activeStroke && s.id === activeStroke.id) continue;
+      const isHl = s.tool === "highlighter";
+      nextStrokes.push({
+        ...s,
+        author: "user",
+        tool: isHl ? "highlighter" : "pen",
+        width: s.width || (isHl ? DEFAULT_HIGHLIGHTER_WIDTH : DEFAULT_PEN_WIDTH),
+        color: s.color || (isHl ? R.HIGHLIGHTER_COLORS[0] : R.COLORS.ink),
+        opacity: s.opacity != null ? s.opacity : (isHl ? DEFAULT_HIGHLIGHTER_OPACITY : 1),
+        hasPressure: !isHl && Array.isArray(s.points) && s.points.some((p) => p.p !== 0.5),
+        sent: Boolean(s.sent)
+      });
+    }
+    if (lassoStroke) nextStrokes.push(lassoStroke);
+    if (activeStroke) nextStrokes.push(activeStroke);
+    this.strokes = nextStrokes;
+
+    // 2. Images: reuse already-decoded Image instances by blob sha so slides never flash; keep uploading/dragged images.
+    const existingImgByBlob = new Map();
+    for (const im of this.images) {
+      if (im.blob && im.img) existingImgByBlob.set(im.blob, im.img);
+    }
+    const movingImg = (this.gesture?.type === "move" || this.gesture?.type === "resize") ? this.gesture.image : null;
+    const uploadingImgs = this.images.filter((im) => im.uploading && !im.blob);
+    const nextImages = [];
+    for (const im of doc.images || []) {
+      maxId = Math.max(maxId, Number(im.id) || 0);
+      if (movingImg && movingImg.id === im.id) {
+        nextImages.push(movingImg);
+        continue;
+      }
+      let img = existingImgByBlob.get(im.blob);
+      if (!img) {
+        img = new Image();
+        img.src = blobUrl(im.blob);
+        img.decode().then(() => this.requestRender()).catch(() => {});
+      }
+      nextImages.push({ id: im.id, kind: "image", img, blob: im.blob, x: im.x, y: im.y, w: im.w, h: im.h, source: im.source });
+    }
+    for (const up of uploadingImgs) nextImages.push(up);
+    this.images = nextImages;
+
+    // 3. Tutor items: keep ongoing write-on animation on items already present locally.
+    const existingItemsById = new Map(this.tutorItems.map((it) => [it.id, it]));
+    const nextItems = [];
+    for (const it of doc.items || []) {
+      maxId = Math.max(maxId, Number(it.id) || 0);
+      const prev = existingItemsById.get(it.id);
+      if (prev && prev.write) nextItems.push(prev);
+      else nextItems.push({ ...it, author: "tutor" });
+    }
+    this.tutorItems = nextItems;
+
+    // 4. Rich-text notes: preserve whichever note the local user is currently typing in or dragging!
+    const protectedId = this.focusedNoteId ?? this.draggingNoteId;
+    const protectedNote = protectedId != null ? this.notes.find((n) => n.id === protectedId) : null;
+    const nextNotes = [];
+    let sawProtected = false;
+    for (const n of doc.notes || []) {
+      const nid = String(n.id || this.makeNoteId());
+      if (protectedNote && nid === String(protectedNote.id)) {
+        nextNotes.push(protectedNote);
+        sawProtected = true;
+      } else {
+        nextNotes.push({
+          id: nid,
+          x: Number(n.x) || 0,
+          y: Number(n.y) || 0,
+          w: clamp(Number(n.w) || NOTE_DEFAULT_W, NOTE_MIN_W, NOTE_MAX_W),
+          html: sanitizeNoteHtml(n.html || ""),
+          bg: normalizeNoteBg(n.bg),
+          updatedAt: Number(n.updatedAt) || Date.now()
+        });
+      }
+    }
+    if (protectedNote && !sawProtected) nextNotes.push(protectedNote);
+    this.notes = nextNotes;
+
+    this.nextId = Math.max(this.nextId, maxId + 1);
+    this.syncNotesDom();
+    this.requestRender();
+
+    for (const fn of this.remoteListeners) {
+      try { fn(doc); } catch { /* ignore */ }
+    }
   }
 
   // ---------- layout of tutor output ----------
@@ -867,11 +2283,11 @@ export class Board {
     return [
       ...this.images.map((im) => ({ x: im.x, y: im.y, w: im.w, h: im.h })),
       ...this.strokes.map((s) => R.strokeBounds(s)),
-      ...this.tutorItems
+      ...this.tutorItems,
+      ...this.notes.map((n) => R.noteBounds(this.ctx, n))
     ];
   }
 
-  // First y at or below `y` where a w x h block at x does not overlap existing content.
   findFreeY(x, y, w, h, gap = 16) {
     const rects = this.occupiedRects();
     let cy = y;
@@ -884,24 +2300,23 @@ export class Board {
     return cy;
   }
 
-  // Rasterizes everything on the page into a coarse grid (CELL px) covering document rows
-  // y0..y1, with a summed-area table so "is this rectangle empty?" is O(1).
-  occupancy(y0, y1) {
-    const cols = Math.ceil(this.docWidth / CELL) + 1;
-    const rows = Math.ceil((y1 - y0) / CELL) + 1;
+  // Rasterizes everything inside world region [x0..x1] x [y0..y1] into a coarse occupancy grid.
+  occupancy(x0, x1, y0, y1) {
+    const cols = Math.max(1, Math.ceil((x1 - x0) / CELL) + 1);
+    const rows = Math.max(1, Math.ceil((y1 - y0) / CELL) + 1);
     const cells = new Uint8Array(cols * rows);
     const mark = (r) => {
-      const c0 = Math.max(0, Math.floor(r.x / CELL)), c1 = Math.min(cols - 1, Math.floor((r.x + r.w) / CELL));
+      const c0 = Math.max(0, Math.floor((r.x - x0) / CELL)), c1 = Math.min(cols - 1, Math.floor((r.x + r.w - x0) / CELL));
       const r0 = Math.max(0, Math.floor((r.y - y0) / CELL)), r1 = Math.min(rows - 1, Math.floor((r.y + r.h - y0) / CELL));
       for (let j = r0; j <= r1; j++) for (let i = c0; i <= c1; i++) cells[j * cols + i] = 1;
     };
     for (const im of this.images) mark(im);
     for (const it of this.tutorItems) mark(it);
+    for (const n of this.notes) mark(R.noteBounds(this.ctx, n));
     for (const s of this.strokes) {
       const b = R.strokeBounds(s);
-      if (b.y > y1 || b.y + b.h < y0) continue;
+      if (b.y > y1 || b.y + b.h < y0 || b.x > x1 || b.x + b.w < x0) continue;
       if (s.tool === "select") { mark(b); continue; }
-      // Mark along the path so a long diagonal stroke does not claim its whole bounding box.
       const pts = s.points;
       for (let i = 0; i < pts.length; i++) {
         const a = pts[Math.max(0, i - 1)], p = pts[i];
@@ -918,9 +2333,8 @@ export class Board {
         sat[(j + 1) * w + i + 1] = cells[j * cols + i] + sat[j * w + i + 1] + sat[(j + 1) * w + i] - sat[j * w + i];
       }
     }
-    // True when no cell within `gap` of the rectangle is occupied.
     const isFree = (r, gap) => {
-      const c0 = Math.max(0, Math.floor((r.x - gap) / CELL)), c1 = Math.min(cols - 1, Math.floor((r.x + r.w + gap) / CELL));
+      const c0 = Math.max(0, Math.floor((r.x - gap - x0) / CELL)), c1 = Math.min(cols - 1, Math.floor((r.x + r.w + gap - x0) / CELL));
       const r0 = Math.max(0, Math.floor((r.y - gap - y0) / CELL)), r1 = Math.min(rows - 1, Math.floor((r.y + r.h + gap - y0) / CELL));
       if (r0 > r1 || c0 > c1) return true;
       return sat[(r1 + 1) * w + c1 + 1] - sat[r0 * w + c1 + 1] - sat[(r1 + 1) * w + c0] + sat[r0 * w + c0] === 0;
@@ -928,34 +2342,33 @@ export class Board {
     return { isFree };
   }
 
-  // Picks the best spot for one of several candidate layouts (same content, different shapes).
-  // Scans every free position near the anchor and scores it: close to the anchor, below or beside
-  // it rather than above, not growing the page, and not a tall sliver.
-  bestPlacement(layouts, anchor, { minX = 0 } = {}) {
-    const top = Math.max(0, anchor.y - 60);
+  bestPlacement(layouts, anchor, { minX = null } = {}) {
+    const viewW = (this.viewWidth || 960) / this.camera.zoom;
+    const viewH = (this.viewHeight || 640) / this.camera.zoom;
+    const scanLeft = minX != null ? minX : Math.min(this.camera.x + MARGIN, anchor.x);
+    const scanRight = Math.max(this.camera.x + viewW - MARGIN, anchor.x + anchor.w + 420);
+    const top = anchor.y - 60;
     const bottom = Math.max(this.contentBottom(), anchor.y + anchor.h) + 40;
     const maxH = Math.max(...layouts.map((l) => l.h));
-    const occ = this.occupancy(top - CELL, bottom + maxH + 2 * CELL);
+    const occ = this.occupancy(scanLeft - CELL, scanRight + CELL, top - CELL, bottom + maxH + 2 * CELL);
     const pageBottom = this.contentBottom();
     const ax = anchor.x, ay = anchor.y, ar = anchor.x + anchor.w, ab = anchor.y + anchor.h;
-    // The part of the page the student sees now, between the toolbar and the message box. A reply
-    // should land there so the question and the answer are both in view; scrolling is a last resort.
-    const viewTop = this.scroller.scrollTop + VIEW_TOP;
-    const viewBottom = this.scroller.scrollTop + this.viewHeight - VIEW_BOTTOM;
+    const viewTop = this.camera.y + VIEW_TOP / this.camera.zoom;
+    const viewBottom = this.camera.y + viewH - VIEW_BOTTOM / this.camera.zoom;
     let best = null;
     for (const layout of layouts) {
-      if (layout.w > this.docWidth - 2 * MARGIN) continue;
-      const maxX = this.docWidth - MARGIN - layout.w;
-      const aspect = layout.h / layout.w;
+      if (layout.w > scanRight - scanLeft) continue;
+      const maxX = scanRight - layout.w;
+      const aspect = layout.h / Math.max(1, layout.w);
       const shape = Math.max(0, aspect - 1.5) * 90 + Math.max(0, TEXT_WIDE - layout.w) * 0.08;
       for (let y = top; y <= bottom; y += CELL) {
         const grow = Math.max(0, y + layout.h - pageBottom) * 0.6;
-        for (let x = Math.max(MARGIN, minX); x <= maxX; x += CELL) {
+        for (let x = scanLeft; x <= maxX; x += CELL) {
           const dx = Math.max(0, ax - (x + layout.w), x - ar);
           const dy = Math.max(0, ay - (y + layout.h), y - ab);
           const hidden = Math.max(0, y + layout.h - viewBottom) + Math.max(0, viewTop - y);
           let cost = Math.hypot(dx, dy) + grow + shape + hidden * OFFSCREEN_COST;
-          if (y + layout.h < ab) cost += 150 + (ab - y - layout.h) * 2;   // entirely above the anchor
+          if (y + layout.h < ab) cost += 150 + (ab - y - layout.h) * 2;
           else if (y < ay - 20) cost += (ay - 20 - y) * 1.5;
           if (best && cost >= best.cost) continue;
           if (occ.isFree({ x, y, w: layout.w, h: layout.h }, PLACE_GAP)) best = { cost, x, y, layout };
@@ -965,12 +2378,12 @@ export class Board {
     return best;
   }
 
-  // Places a block at the best spot found for any of its candidate layouts.
   placeBlock(layouts, anchor, kind) {
     const best = this.bestPlacement(layouts, anchor);
     const block = best ? best.layout : layouts[0];
-    const maxX = Math.max(MARGIN, this.docWidth - block.w - MARGIN);
-    const x = best ? best.x : Math.min(Math.max(MARGIN, anchor.x), maxX);
+    const viewW = (this.viewWidth || 960) / this.camera.zoom;
+    const maxX = this.camera.x + Math.max(MARGIN, viewW - block.w - MARGIN);
+    const x = best ? best.x : Math.min(Math.max(this.camera.x + MARGIN, anchor.x), maxX);
     const y = best ? best.y : this.findFreeY(x, anchor.y + anchor.h + 18, block.w, block.h);
     const item = { id: this.nextId++, author: "tutor", kind, x, y, w: block.w, h: block.h, ops: block.ops };
     this.tutorItems.push(item);
@@ -981,14 +2394,12 @@ export class Board {
   }
 
   columnMetrics() {
-    const w = Math.max(280, Math.min(680, this.docWidth - 2 * MARGIN));
-    const x = Math.max(MARGIN, Math.round((this.docWidth - w) / 2));
+    const viewW = (this.viewWidth || 960) / this.camera.zoom;
+    const w = Math.max(280, Math.min(680, viewW - 2 * MARGIN));
+    const x = Math.round(this.camera.x + Math.max(MARGIN, (viewW - w) / 2));
     return { x, w };
   }
 
-  // Places a tutor reply near the anchor, reshaping it (narrow beside content, wide below, diagram
-  // beside or under the text) to fit the free space; in Mode B it is written out as handwriting,
-  // while in Mode A (`card: true, instant: true`) it appears instantaneously as a clean card.
   addTutorReply(reply, reading, anchor, { mode = "ask", card = false, instant = false, column = false, allowDiagram = false, meta = {} } = {}) {
     const sources = Array.isArray(reply.sources) ? reply.sources : [];
     const diagram = allowDiagram && reply.diagram && Array.isArray(reply.diagram.elements) && reply.diagram.elements.length ? reply.diagram : null;
@@ -1017,30 +2428,27 @@ export class Board {
       const col = this.columnMetrics();
       const layout = R.layoutReply(this.ctx, content, col.w, seed, col.w, undefined, { ink, card });
       if (needsChipRow) layout.h += CHIP_ROW;
-      const startY = anchor ? Math.max(84, anchor.y + anchor.h + 14) : Math.max(84, this.contentBottom() + 18);
+      const startY = anchor ? Math.max(this.camera.y + 84 / this.camera.zoom, anchor.y + anchor.h + 14) : Math.max(84, this.contentBottom() + 18);
       const y = this.findFreeY(col.x, startY, col.w, layout.h, 14);
       item = { id: this.nextId++, author: "tutor", kind: "reply", x: col.x, y, w: layout.w, h: layout.h, ops: layout.ops, content };
       this.tutorItems.push(item);
       this.ensureHeight(y + layout.h);
       this.scrollIntoView(item);
     } else {
-      const full = this.docWidth - 2 * MARGIN;
+      const viewW = (this.viewWidth || 960) / this.camera.zoom;
+      const full = Math.max(240, viewW - 2 * MARGIN);
       const layouts = [];
-      // Several shapes (narrow or wide text, diagram in the text or beside it, large or smaller
-      // diagram); placement picks the one that fits in view closest to the question.
       const diagramHeights = diagram ? [R.DIAGRAM.maxH, 320, 230] : [R.DIAGRAM.maxH];
       for (const wrap of [200, 260, 320, 380, 440, 520, 620]) {
         if (wrap > full) continue;
         for (const dh of diagramHeights) {
           layouts.push(R.layoutReply(this.ctx, content, Math.max(wrap, 420), seed, wrap, dh, { ink, card }));
-          // Beside: give the diagram as much of the remaining width as it can use.
           if (diagram && !card && wrap + 32 + R.DIAGRAM.minBeside <= full) {
             layouts.push(R.layoutReply(this.ctx, content, Math.min(full, wrap + 32 + R.DIAGRAM.maxW), seed, wrap, dh, { ink, card }));
           }
         }
       }
       if (!layouts.length) layouts.push(R.layoutReply(this.ctx, content, full, seed, full, undefined, { ink, card }));
-      // Room under the reply for its stage badge, source chips, and flag button.
       if (needsChipRow) for (const l of layouts) l.h += CHIP_ROW;
       item = this.placeBlock(layouts, anchor, "reply");
       item.content = content;
@@ -1048,11 +2456,10 @@ export class Board {
 
     if (!instant) {
       const total = R.scheduleWriting(this.ctx, item.ops);
-      // speed > 1 plays a very long reply faster so it stays under WRITE.maxMs.
       if (total > 0) item.write = { start: performance.now(), total, speed: Math.max(1, total / R.WRITE.maxMs) };
     }
     this.requestRender();
-    this.onChange();
+    this.notifyChange();
     return item;
   }
 
@@ -1060,13 +2467,10 @@ export class Board {
     return Boolean(item) && this.tutorItems.includes(item) && R.isRevealing(item, performance.now());
   }
 
-  // Milliseconds until the reply is fully written.
   writingLeft(item) {
     return item ? R.writingLeft(item, performance.now()) : 0;
   }
 
-  // Stop finishes the reply at once: a half-written letter looks broken, and a reloaded page shows the
-  // whole reply anyway (saved replies have no playback), so the page now matches what was saved.
   stopWriting(item) {
     if (item && R.isRevealing(item, performance.now())) delete item.write;
     this.requestRender();
@@ -1077,45 +2481,45 @@ export class Board {
       const col = this.columnMetrics();
       const layout = R.layoutUserNote(this.ctx, text, col.w);
       const x = Math.max(col.x, col.x + col.w - layout.w);
-      const startY = anchor ? Math.max(84, anchor.y + anchor.h + 14) : Math.max(84, this.contentBottom() ? this.contentBottom() + 18 : this.scroller.scrollTop + 84);
+      const startY = anchor
+        ? Math.max(this.camera.y + 84 / this.camera.zoom, anchor.y + anchor.h + 14)
+        : Math.max(84, this.contentBottom() ? this.contentBottom() + 18 : this.camera.y + 84 / this.camera.zoom);
       const y = this.findFreeY(col.x, startY, col.w, layout.h, 14);
       const item = { id: this.nextId++, author: "tutor", kind: "note", x, y, w: layout.w, h: layout.h, ops: layout.ops, content: { text } };
       this.tutorItems.push(item);
       this.ensureHeight(y + layout.h);
       this.scrollIntoView(item);
       this.requestRender();
-      this.onChange();
+      this.notifyChange();
       return item;
     }
-    const item = this.placeBlock([R.layoutUserNote(this.ctx, text, this.docWidth - 2 * MARGIN)], anchor, "note");
+    const viewW = (this.viewWidth || 960) / this.camera.zoom;
+    const item = this.placeBlock([R.layoutUserNote(this.ctx, text, Math.max(240, viewW - 2 * MARGIN))], anchor, "note");
     item.content = { text };
-    this.onChange();
+    this.notifyChange();
     return item;
   }
 
   removeItem(item) {
     this.tutorItems = this.tutorItems.filter((it) => it !== item);
     this.requestRender();
-    this.onChange();
+    this.notifyChange();
   }
 
-  // Default spot for new output when nothing anchors it: near the top of the visible area,
-  // below the floating toolbar.
   defaultAnchor() {
     if (this.inputMode === "laptop") {
       const col = this.columnMetrics();
-      return { x: col.x, y: Math.max(84, this.scroller.scrollTop + 84), w: 0, h: 0 };
+      return { x: col.x, y: this.camera.y + 84 / this.camera.zoom, w: 0, h: 0 };
     }
-    return { x: 3 * MARGIN, y: this.scroller.scrollTop + 64, w: 0, h: 0 };
+    return { x: this.camera.x + 3 * MARGIN, y: this.camera.y + 64 / this.camera.zoom, w: 0, h: 0 };
   }
 
-  // Removes the lasso loop (undoable), so the circled region is no longer attached.
   dropSelection(only = null) {
     const sel = this.selection;
     if (!sel || (only && sel !== only)) return;
     const index = this.strokes.indexOf(sel.stroke);
     this.strokes = this.strokes.filter((s) => s !== sel.stroke);
-    this.undoStack.push({ type: "erase", removed: [{ stroke: sel.stroke, index }], selectionWas: sel });
+    this.pushUndo({ type: "erase", removed: [{ stroke: sel.stroke, index }], selectionWas: sel });
     this.selection = null;
     this.onSelectionChange(null);
     this.requestRender();
@@ -1123,7 +2527,7 @@ export class Board {
 
   setWaiting(anchor) {
     if (anchor) {
-      const x = this.inputMode === "laptop" ? this.columnMetrics().x : Math.max(MARGIN, anchor.x);
+      const x = this.inputMode === "laptop" ? this.columnMetrics().x : anchor.x;
       this.waitingAt = { x, y: this.findFreeY(x, anchor.y + anchor.h + 16, 60, 26, 8) };
     } else {
       this.waitingAt = null;
@@ -1132,14 +2536,31 @@ export class Board {
   }
 
   scrollIntoView(r) {
-    const top = this.scroller.scrollTop;
-    const h = this.viewHeight;
-    let target = null;
-    // Only when the block does not fit in view, and only as far as needed (never hiding its top).
-    // Leave room for the floating toolbar at the top and the composer at the bottom.
-    if (r.y + r.h > top + h - VIEW_BOTTOM) target = Math.min(r.y - VIEW_TOP - 10, r.y + r.h - h + VIEW_BOTTOM + 16);
-    else if (r.y < top + VIEW_TOP) target = r.y - VIEW_TOP - 10;
-    if (target !== null) this.scroller.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
+    const z = this.camera.zoom;
+    const viewW = (this.viewWidth || 960) / z;
+    const viewH = (this.viewHeight || 640) / z;
+    const topSafe = VIEW_TOP / z;
+    const botSafe = VIEW_BOTTOM / z;
+    const padX = MARGIN / z;
+
+    let targetX = this.camera.x;
+    let targetY = this.camera.y;
+
+    if (r.y + r.h > this.camera.y + viewH - botSafe) {
+      targetY = Math.min(r.y - topSafe - 10, r.y + r.h - viewH + botSafe + 16);
+    } else if (r.y < this.camera.y + topSafe) {
+      targetY = r.y - topSafe - 10;
+    }
+
+    if (r.x + r.w > this.camera.x + viewW - padX) {
+      targetX = Math.min(r.x - padX, r.x + r.w - viewW + padX);
+    } else if (r.x < this.camera.x + padX) {
+      targetX = r.x - padX;
+    }
+
+    if (Math.abs(targetX - this.camera.x) > 2 || Math.abs(targetY - this.camera.y) > 2) {
+      this.panTo(targetX, targetY, { smooth: true });
+    }
   }
 
   // ---------- data for the tutor ----------
@@ -1153,9 +2574,12 @@ export class Board {
   }
 
   regionCrop(selection) {
-    const pen = this.strokes.filter((s) => s.tool === "pen");
-    // Tutor replies, notes, verified diagrams and annotations under the lasso are part of what the student circled.
-    return R.renderRegionCrop(selection.polygon, this.images, pen, 1024, this.tutorItems);
+    const drawStrokes = this.strokes.filter((s) => s.tool === "pen" || s.tool === "highlighter");
+    return R.renderRegionCrop(selection.polygon, this.images, drawStrokes, 1024, this.tutorItems, this.notes);
+  }
+
+  renderRegionCrop(selection) {
+    return this.regionCrop(selection);
   }
 }
 
@@ -1163,7 +2587,6 @@ function inside(p, r) {
   return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 }
 
-// Even-odd ray casting; the polygon is treated as closed.
 function pointInPolygon(p, poly) {
   let isIn = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -1173,7 +2596,6 @@ function pointInPolygon(p, poly) {
   return isIn;
 }
 
-// Moves a lasso: its drawn loop, the polygon used for the crop, and its bounds.
 function shiftSelection(sel, dx, dy) {
   for (const p of sel.stroke.points) {
     p.x += dx;
@@ -1184,5 +2606,5 @@ function shiftSelection(sel, dx, dy) {
     p.y += dy;
   }
   sel.bounds = { ...sel.bounds, x: sel.bounds.x + dx, y: sel.bounds.y + dy };
-  delete sel.stroke._bounds; // strokeBounds caches by point count, which a move does not change
+  delete sel.stroke._bounds;
 }

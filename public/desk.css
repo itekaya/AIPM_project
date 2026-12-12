@@ -1,8 +1,11 @@
 /* ==========================================================================
-   Spatial Desk frame: "a desk at night by the lake".
-   z0 desk (#desk-frame) · z1 paper (#desk-paper: the lit whiteboard sheet) · z2 stage surfaces (#desk-stage)
-   z3 obsidian-glass wings (#desk-left rail, #desk-right coach) · beam overlay on top.
-   Pane modules own their contents; this file owns geometry, materials, light and motion of the frame.
+   Spatial Desk frame: "Warm Tactile Daylight Studio"
+   (Dieter Rams Braun × Japanese Washi Linen × EPFL Studio Daylight).
+   z0 woven-linen desk mat (#desk-frame) · z1 frosted washi vellum wings (#desk-left, #desk-right)
+   z2 Fabriano cotton canvas paper (#desk-paper) + multi-canvas sheet strip (#desk-canvases)
+   z2 stage surfaces (#desk-stage) · context beam overlay (#desk-beam).
+   Pane modules own their contents; this file owns shared daylight tokens, geometry,
+   materials, multi-canvas tabs, canvas-only iPad mode, and faculty shell framing.
    ========================================================================== */
 
 :root {
@@ -10,33 +13,79 @@
   --desk-r: 320px;
   --desk-gap: 10px;
   --desk-gap-b: 18px;
+  --desk-tab-h: 0px;
   --desk-split: 0px;
   --ease-desk: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* pane material: warm chalkboard charcoal & EPFL crimson context light (Figma A0 poster palette) */
-  --pane-ink: #F5F4F2;
-  --pane-ink-2: #A6A29E;
-  --pane-ink-3: #6E6A66;
-  --pane-line: rgba(255, 255, 255, 0.08);
-  --pane-well: rgba(255, 255, 255, 0.04);
-  --pane-glass: rgba(24, 23, 22, 0.78);
-  --ctx: #FF3B30;
-  --ctx-soft: rgba(255, 59, 48, 0.14);
-  --ctx-lite: #FF8A85;
-  --ctx-blush: #FADADA;
-  --ctx-glow: 0 0 0 1px rgba(255, 59, 48, 0.58), 0 0 24px rgba(255, 40, 32, 0.42);
-  --lit-emerald: #10D38E;
-  --lit-ochre: #F2A33A;
-  --lit-vermilion: #FF4D42;
+  /* Warm Tactile Daylight Studio surfaces */
+  --desk-mat-top: #E5DFD4;
+  --desk-mat-bot: #DBD4C6;
+  --desk-vellum: rgba(246, 242, 235, 0.90);
+  --desk-vellum-solid: #F6F2EB;
+  --desk-well: #EAE4D9;
+  --desk-well-inset: inset 0 1px 2px rgba(38, 34, 26, 0.08);
+  --desk-elevated: #FBF9F4;
+  --desk-elevated-shadow: 0 2px 6px rgba(42, 34, 22, 0.07);
+  --desk-paper-top: #FCFBF7;
+  --desk-paper-bot: #F6F2EA;
+  --desk-border: rgba(38, 34, 28, 0.11);
+  --desk-border-soft: rgba(38, 34, 28, 0.08);
+  --desk-specular: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --desk-wing-shadow: 0 12px 32px -12px rgba(42, 34, 22, 0.15);
+  --desk-paper-shadow:
+    0 18px 46px -14px rgba(42, 34, 22, 0.22),
+    0 0 0 1px rgba(38, 34, 28, 0.10);
+
+  /* Tactile woven-linen cross-weave + warm paper fractal grain */
+  --desk-weave:
+    repeating-linear-gradient(0deg, rgba(62, 52, 38, 0.022) 0px, rgba(62, 52, 38, 0.022) 1px, transparent 1px, transparent 4px),
+    repeating-linear-gradient(90deg, rgba(62, 52, 38, 0.018) 0px, rgba(62, 52, 38, 0.018) 1px, transparent 1px, transparent 4px);
+  --desk-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/></filter><rect width='180' height='180' filter='url(%23n)'/></svg>");
+
+  /* High-contrast Editorial Charcoal Ink (WCAG AAA >= 7:1 on vellum) */
+  --desk-ink-1: #1E1D1A;
+  --desk-ink-2: #4E4A43;
+  --desk-ink-3: #787268;
+
+  /* EPFL Poster Accents harmonized for warm daylight */
+  --desk-accent: #D91515;
+  --desk-accent-hover: #B80F0F;
+  --desk-accent-soft: rgba(217, 21, 21, 0.09);
+  --desk-accent-blush: #FDECEC;
+  --desk-tutor: #2B4CB8;
+  --desk-strong: #158053;
+  --desk-strong-soft: rgba(21, 128, 83, 0.12);
+  --desk-review: #C4750E;
+  --desk-review-soft: rgba(196, 117, 14, 0.12);
+  --desk-weak: #D91515;
+  --desk-weak-soft: rgba(217, 21, 21, 0.10);
+  --desk-wood: #B88F64;
+
+  /* Shared pane material aliases consumed by rail / stage / coach / lobby */
+  --pane-ink: var(--desk-ink-1);
+  --pane-ink-2: var(--desk-ink-2);
+  --pane-ink-3: var(--desk-ink-3);
+  --pane-line: var(--desk-border);
+  --pane-well: var(--desk-well);
+  --pane-glass: var(--desk-vellum);
+  --ctx: var(--desk-accent);
+  --ctx-soft: var(--desk-accent-soft);
+  --ctx-lite: var(--desk-accent-hover);
+  --ctx-blush: var(--desk-accent-blush);
+  --ctx-glow: 0 0 0 1.5px rgba(217, 21, 21, 0.44), 0 6px 18px -6px rgba(217, 21, 21, 0.24);
+  --lit-emerald: var(--desk-strong);
+  --lit-ochre: var(--desk-review);
+  --lit-vermilion: var(--desk-weak);
 
   --desk-paper-l: calc(var(--desk-l) + var(--desk-gap));
   --desk-paper-r: calc(var(--desk-r) + var(--desk-gap) + var(--desk-split));
-  --desk-glass-capsule: rgba(24, 23, 22, 0.88);
+  --desk-paper-top: calc(var(--desk-gap) + var(--desk-tab-h));
+  --desk-glass-capsule: rgba(251, 249, 244, 0.92);
   --desk-capsule-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 18px 40px -16px rgba(0, 0, 0, 0.65),
-    0 4px 10px -4px rgba(0, 0, 0, 0.40);
+    0 0 0 1px rgba(38, 34, 28, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 10px 26px -10px rgba(42, 34, 22, 0.16),
+    0 2px 6px -2px rgba(42, 34, 22, 0.07);
 }
 
 /* #view-page owns --desk-split (set by the stage for the Reader split) */
@@ -44,18 +93,26 @@
   --desk-paper-r: calc(var(--desk-r) + var(--desk-gap) + var(--desk-split, 0px));
 }
 
-/* ---------- z0: the desk ---------- */
+body.desk-on:has(#desk-canvases:not([hidden])) {
+  --desk-tab-h: 36px;
+  --desk-paper-top: calc(var(--desk-gap) + 36px);
+}
+
+/* ---------- z0: architectural woven-linen desk mat ---------- */
 .desk-frame,
 .desk-pane,
 .desk-gutter,
 .desk-beam,
-.desk-focus-line {
+.desk-focus-line,
+.desk-canvases {
   display: none;
 }
 
 body.desk-on,
-body.lobby-on {
-  background: #100F0F;
+body.lobby-on,
+body.faculty-on {
+  background: var(--desk-mat-top);
+  color: var(--desk-ink-1);
 }
 
 body.desk-on .desk-frame {
@@ -64,14 +121,16 @@ body.desk-on .desk-frame {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background:
-    radial-gradient(115% 52% at 50% 108%, rgba(230, 0, 0, 0.10) 0%, rgba(200, 162, 122, 0.09) 44%, transparent 74%),
-    radial-gradient(60% 34% at 50% 0%, rgba(200, 162, 122, 0.08) 0%, transparent 72%),
-    linear-gradient(180deg, #100F0F 0%, #181615 100%);
+  background-color: var(--desk-mat-top);
+  background-image:
+    radial-gradient(88% 48% at 50% 0%, rgba(255, 253, 247, 0.56) 0%, transparent 70%),
+    radial-gradient(110% 54% at 50% 108%, rgba(184, 143, 100, 0.14) 0%, transparent 72%),
+    var(--desk-weave),
+    linear-gradient(180deg, #E5DFD4 0%, #DBD4C6 100%);
   transition: background 650ms var(--ease-desk), filter 650ms var(--ease-desk);
 }
 
-/* the warm pool of lamp light the paper casts onto the desk — strongest along its bottom & side spill */
+/* Soft daylight bounce around the center Fabriano sheet */
 body.desk-on .desk-frame::before {
   content: "";
   position: absolute;
@@ -80,23 +139,24 @@ body.desk-on .desk-frame::before {
   left: calc(var(--desk-paper-l) - 44px);
   right: calc(var(--desk-paper-r) - 44px);
   background:
-    radial-gradient(68% 24% at 50% 99%, rgba(200, 162, 122, 0.28) 0%, rgba(230, 0, 0, 0.06) 48%, transparent 82%),
-    radial-gradient(84% 66% at 50% 42%, rgba(255, 236, 206, 0.14) 0%, rgba(200, 162, 122, 0.06) 52%, transparent 80%);
+    radial-gradient(72% 28% at 50% 98%, rgba(184, 143, 100, 0.14) 0%, transparent 80%),
+    radial-gradient(84% 64% at 50% 38%, rgba(255, 253, 246, 0.44) 0%, transparent 78%);
   filter: blur(18px);
   transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), opacity 650ms var(--ease-desk);
 }
 
-/* 3% fine desk grain over the whole desk */
+/* Fine warm paper-linen grain overlay across the whole desk mat */
 body.desk-on .desk-frame::after {
   content: "";
   position: absolute;
   inset: 0;
   opacity: 0.055;
-  mix-blend-mode: screen;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.92' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .95 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  mix-blend-mode: multiply;
+  background-image: var(--desk-grain);
+  background-size: 180px 180px;
 }
 
-/* ---------- z3: obsidian-glass wings ---------- */
+/* ---------- z1: frosted washi vellum wings ---------- */
 body.desk-on .desk-pane {
   display: block;
   position: fixed;
@@ -104,11 +164,12 @@ body.desk-on .desk-pane {
   bottom: 0;
   z-index: 3;
   overflow: hidden;
-  color: var(--pane-ink);
-  background: var(--pane-glass);
-  backdrop-filter: blur(20px) saturate(135%);
-  -webkit-backdrop-filter: blur(20px) saturate(135%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: var(--desk-ink-1);
+  background: var(--desk-vellum-solid);
+  background: var(--desk-vellum);
+  backdrop-filter: blur(18px) saturate(1.12);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+  box-shadow: var(--desk-specular), var(--desk-wing-shadow);
   font-family: var(--sans);
   font-size: 13px;
   -webkit-user-select: none;
@@ -119,20 +180,22 @@ body.desk-on .desk-pane {
 body.desk-on .desk-left {
   left: 0;
   width: var(--desk-l);
+  border-right: 1px solid var(--desk-border);
 }
 
 body.desk-on .desk-right {
   right: 0;
   width: var(--desk-r);
+  border-left: 1px solid var(--desk-border);
 }
 
-/* lamp spill: the inner edge of each wing visibly catches warm light off the paper */
+/* Subtle daylight bevel along the inner edge of each wing */
 body.desk-on .desk-pane::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 26px;
+  width: 22px;
   pointer-events: none;
   z-index: 1;
   transition: opacity 650ms var(--ease-desk);
@@ -140,17 +203,15 @@ body.desk-on .desk-pane::before {
 
 body.desk-on .desk-left::before {
   right: 0;
-  border-right: 1px solid rgba(200, 162, 122, 0.22);
-  background: linear-gradient(270deg, rgba(200, 162, 122, 0.12) 0%, rgba(200, 162, 122, 0.035) 42%, transparent 100%);
+  background: linear-gradient(270deg, rgba(255, 253, 248, 0.52) 0%, rgba(255, 253, 248, 0.14) 45%, transparent 100%);
 }
 
 body.desk-on .desk-right::before {
   left: 0;
-  border-left: 1px solid rgba(200, 162, 122, 0.22);
-  background: linear-gradient(90deg, rgba(200, 162, 122, 0.12) 0%, rgba(200, 162, 122, 0.035) 42%, transparent 100%);
+  background: linear-gradient(90deg, rgba(255, 253, 248, 0.52) 0%, rgba(255, 253, 248, 0.14) 45%, transparent 100%);
 }
 
-/* context ripple: a receiving wing breathes in the context light once */
+/* context ripple: a receiving wing breathes in EPFL crimson tint once */
 body.desk-on .desk-pane::after {
   content: "";
   position: absolute;
@@ -161,11 +222,11 @@ body.desk-on .desk-pane::after {
 }
 
 body.desk-on .desk-left::after {
-  background: linear-gradient(270deg, rgba(255, 59, 48, 0.22) 0%, rgba(255, 59, 48, 0.05) 18%, transparent 46%);
+  background: linear-gradient(270deg, rgba(217, 21, 21, 0.14) 0%, rgba(217, 21, 21, 0.04) 22%, transparent 50%);
 }
 
 body.desk-on .desk-right::after {
-  background: linear-gradient(90deg, rgba(255, 59, 48, 0.22) 0%, rgba(255, 59, 48, 0.05) 18%, transparent 46%);
+  background: linear-gradient(90deg, rgba(217, 21, 21, 0.14) 0%, rgba(217, 21, 21, 0.04) 22%, transparent 50%);
 }
 
 body.desk-on .desk-pane.desk-ripple::after {
@@ -178,7 +239,7 @@ body.desk-on .desk-pane.desk-ripple::after {
   100% { opacity: 0; }
 }
 
-/* ---------- z1: the lit paper ---------- */
+/* ---------- z2: Fabriano cotton canvas paper sheet ---------- */
 body.desk-on .desk-paper {
   position: fixed;
   inset: 0;
@@ -188,46 +249,47 @@ body.desk-on .desk-paper {
 
 body.desk-on .scroller {
   pointer-events: auto;
-  top: var(--desk-gap);
+  top: calc(var(--desk-gap) + var(--desk-tab-h));
   bottom: var(--desk-gap-b);
   left: var(--desk-paper-l);
   right: var(--desk-paper-r);
   border-radius: 14px;
-  background: #FAF9F7;
-  box-shadow:
-    0 30px 80px -20px rgba(0, 0, 0, 0.65),
-    0 10px 26px -10px rgba(0, 0, 0, 0.50),
-    0 18px 46px -14px rgba(200, 162, 122, 0.18),
-    0 0 0 1px rgba(255, 255, 255, 0.06);
-  scrollbar-color: rgba(38, 38, 38, 0.22) transparent;
-  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), box-shadow 420ms var(--ease-desk), filter 650ms var(--ease-desk);
+  background: linear-gradient(180deg, var(--desk-paper-top) 0%, var(--desk-paper-bot) 100%);
+  box-shadow: var(--desk-paper-shadow);
+  scrollbar-color: rgba(38, 34, 28, 0.22) transparent;
+  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), top 240ms var(--ease-desk), box-shadow 420ms var(--ease-desk), filter 650ms var(--ease-desk);
 }
 
-/* The lamp: the centre of the sheet is brighter, the edges fall off (#FFFFFF/#FAF9F7 -> #EDEAE5). It sits above the
-   canvas (which paints its own flat paper) and multiplies, so ink stays crisp and nothing is intercepted. */
+body.desk-on:has(#desk-canvases:not([hidden])) .scroller,
+body.desk-on:has(#desk-canvases:not([hidden])) .desk-paper::before,
+body.desk-on:has(#desk-canvases:not([hidden])) .desk-paper::after {
+  border-radius: 0 0 14px 14px;
+}
+
+/* Subtle natural paper vignette over the canvas without intercepting pointer events */
 body.desk-on .desk-paper::before,
 body.desk-on .desk-paper::after {
   content: "";
   position: absolute;
-  top: var(--desk-gap);
+  top: calc(var(--desk-gap) + var(--desk-tab-h));
   bottom: var(--desk-gap-b);
   left: var(--desk-paper-l);
   right: var(--desk-paper-r);
   border-radius: 14px;
   pointer-events: none;
   z-index: 5;
-  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), opacity 650ms var(--ease-desk), box-shadow 300ms var(--ease-desk);
+  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), top 240ms var(--ease-desk), opacity 650ms var(--ease-desk), box-shadow 300ms var(--ease-desk);
 }
 
 body.desk-on .desk-paper::before {
   mix-blend-mode: multiply;
   background:
-    radial-gradient(85% 70% at 50% 34%, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 38%, rgba(237, 234, 229, 0.55) 78%, rgba(224, 219, 212, 0.84) 100%);
+    radial-gradient(88% 72% at 50% 34%, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 46%, rgba(220, 212, 198, 0.26) 84%, rgba(208, 198, 182, 0.42) 100%);
 }
 
-/* paper edge + drop / ripple glow */
+/* paper edge + drop / ripple highlight */
 body.desk-on .desk-paper::after {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 0 0 1px rgba(38, 38, 38, 0.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90), inset 0 0 0 1px rgba(38, 34, 28, 0.08);
 }
 
 body.desk-on .desk-paper.desk-ripple::after {
@@ -235,21 +297,20 @@ body.desk-on .desk-paper.desk-ripple::after {
 }
 
 @keyframes desk-paper-ripple {
-  0% { box-shadow: inset 0 0 0 0 rgba(230, 0, 0, 0), 0 0 0 0 rgba(255, 59, 48, 0); }
-  35% { box-shadow: inset 0 0 0 1.5px rgba(230, 0, 0, 0.55), 0 0 36px 2px rgba(255, 59, 48, 0.35); }
-  100% { box-shadow: inset 0 0 0 0 rgba(230, 0, 0, 0), 0 0 0 0 rgba(255, 59, 48, 0); }
+  0% { box-shadow: inset 0 0 0 0 rgba(217, 21, 21, 0), 0 0 0 0 rgba(217, 21, 21, 0); }
+  35% { box-shadow: inset 0 0 0 1.5px rgba(217, 21, 21, 0.50), 0 0 28px 2px rgba(217, 21, 21, 0.20); }
+  100% { box-shadow: inset 0 0 0 0 rgba(217, 21, 21, 0), 0 0 0 0 rgba(217, 21, 21, 0); }
 }
 
 body.desk-on.desk-drop .desk-paper::after,
 body.desk-on.rl-over-paper .desk-paper::after {
-  box-shadow: inset 0 0 0 2px rgba(230, 0, 0, 0.65), inset 0 0 60px rgba(230, 0, 0, 0.09), 0 0 44px 4px rgba(255, 59, 48, 0.38);
+  box-shadow: inset 0 0 0 2px rgba(217, 21, 21, 0.62), inset 0 0 48px rgba(217, 21, 21, 0.08), 0 0 32px 2px rgba(217, 21, 21, 0.22);
 }
 
 body.desk-on.rl-dragging .scroller {
   box-shadow:
-    0 36px 90px -18px rgba(0, 0, 0, 0.68),
-    0 0 0 1px rgba(255, 59, 48, 0.30),
-    0 0 30px rgba(255, 40, 32, 0.18);
+    0 22px 54px -14px rgba(42, 34, 22, 0.28),
+    0 0 0 1.5px rgba(217, 21, 21, 0.36);
 }
 
 body.desk-on.desk-drop .desk-paper .drop-hint,
@@ -258,11 +319,321 @@ body.desk-on.rl-over-paper .desk-paper .drop-hint {
   transform: translate(-50%, 0);
 }
 
+/* ---------- Multi-Canvas Tab Strip (#desk-canvases) ---------- */
+body.desk-on .desk-canvases:not([hidden]) {
+  position: fixed;
+  top: var(--desk-gap);
+  left: var(--desk-paper-l);
+  right: var(--desk-paper-r);
+  height: 36px;
+  z-index: 21;
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 0 2px;
+  border-bottom: 1px solid rgba(38, 34, 28, 0.11);
+  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), opacity 220ms var(--ease-desk);
+}
+
+body.desk-on[data-desk-surface="atlas"] .desk-canvases,
+body.desk-on[data-desk-surface="zoom"] .desk-canvases,
+body.desk-on[data-desk-surface="practice"] .desk-canvases {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.desk-canvases-track {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-right: 4px;
+}
+
+.desk-canvases-track::-webkit-scrollbar {
+  display: none;
+}
+
+.desk-canvas-tab {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  max-width: 216px;
+  padding: 0 5px 0 11px;
+  border-radius: 9px 9px 0 0;
+  background: rgba(234, 228, 217, 0.72);
+  border: 1px solid rgba(38, 34, 28, 0.10);
+  border-bottom: 0;
+  color: var(--desk-ink-2);
+  transition: background 160ms var(--ease-desk), color 160ms var(--ease-desk), border-color 160ms var(--ease-desk), height 160ms var(--ease-desk), box-shadow 160ms var(--ease-desk);
+}
+
+.desk-canvas-tab:hover {
+  background: rgba(246, 242, 235, 0.92);
+  color: var(--desk-ink-1);
+}
+
+.desk-canvas-tab.is-active {
+  height: 34px;
+  margin-bottom: -1px;
+  z-index: 2;
+  background: var(--desk-paper-top);
+  border-color: rgba(38, 34, 28, 0.12);
+  border-bottom: 1px solid var(--desk-paper-top);
+  box-shadow:
+    inset 0 2px 0 var(--desk-accent),
+    0 -2px 8px -4px rgba(42, 34, 22, 0.10);
+  color: var(--desk-ink-1);
+}
+
+.desk-canvas-tab.is-exam .desk-canvas-label::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--desk-review);
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+.desk-canvas-tab.is-exam.is-active .desk-canvas-label::before {
+  background: var(--desk-accent);
+}
+
+.desk-canvas-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0 4px 0 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  font: 500 12px/1 var(--sans);
+  text-align: left;
+  outline: none;
+}
+
+.desk-canvas-btn:focus-visible {
+  color: var(--desk-accent);
+}
+
+.desk-canvas-tab.is-active .desk-canvas-btn {
+  font-weight: 600;
+  color: var(--desk-ink-1);
+}
+
+.desk-canvas-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 142px;
+}
+
+.desk-canvas-edit,
+.desk-canvas-del {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--desk-ink-3);
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  flex: none;
+  opacity: 0;
+  transition: opacity 140ms var(--ease-desk), background 140ms var(--ease-desk), color 140ms var(--ease-desk);
+}
+
+.desk-canvas-tab.is-active .desk-canvas-edit,
+.desk-canvas-tab.is-active .desk-canvas-del {
+  opacity: 0.52;
+}
+
+.desk-canvas-tab:hover .desk-canvas-edit,
+.desk-canvas-tab:hover .desk-canvas-del,
+.desk-canvas-tab:focus-within .desk-canvas-edit,
+.desk-canvas-tab:focus-within .desk-canvas-del {
+  opacity: 1;
+}
+
+.desk-canvas-edit svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.desk-canvas-del {
+  font: 500 14px/1 var(--sans);
+}
+
+.desk-canvas-edit:hover,
+.desk-canvas-edit:focus-visible {
+  background: rgba(38, 34, 28, 0.08);
+  color: var(--desk-ink-1);
+  outline: none;
+}
+
+.desk-canvas-del:hover:not(:disabled),
+.desk-canvas-del:focus-visible:not(:disabled) {
+  background: var(--desk-accent-soft);
+  color: var(--desk-accent);
+  outline: none;
+}
+
+.desk-canvas-del:disabled {
+  opacity: 0.22;
+  cursor: not-allowed;
+}
+
+.desk-canvas-tab.is-editing {
+  height: 34px;
+  margin-bottom: -1px;
+  padding: 0 6px;
+  z-index: 3;
+  background: var(--desk-paper-top);
+  border-color: rgba(217, 21, 21, 0.45);
+  border-bottom: 1px solid var(--desk-paper-top);
+  box-shadow: 0 0 0 2px rgba(217, 21, 21, 0.12);
+}
+
+.desk-canvas-rename-input {
+  width: 138px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid rgba(38, 34, 28, 0.12);
+  border-radius: 5px;
+  background: var(--desk-well);
+  color: var(--desk-ink-1);
+  font: 500 12px/1 var(--sans);
+  outline: none;
+}
+
+.desk-canvas-rename-input:focus {
+  border-color: var(--desk-accent);
+  background: var(--desk-elevated);
+}
+
+.desk-canvas-tab.is-confirming {
+  height: 34px;
+  margin-bottom: -1px;
+  max-width: none;
+  padding: 0 8px;
+  z-index: 3;
+  background: var(--desk-accent-blush);
+  border-color: rgba(217, 21, 21, 0.36);
+  border-bottom: 1px solid var(--desk-accent-blush);
+}
+
+.desk-canvas-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 11.5px/1 var(--sans);
+  color: var(--desk-ink-1);
+  white-space: nowrap;
+}
+
+.desk-canvas-confirm-text {
+  color: #8F1111;
+  font-weight: 600;
+}
+
+.desk-canvas-confirm-btn {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(38, 34, 28, 0.14);
+  background: var(--desk-elevated);
+  color: var(--desk-ink-1);
+  font: 600 11px/1 var(--sans);
+  cursor: pointer;
+  transition: background 140ms var(--ease-desk), color 140ms var(--ease-desk), border-color 140ms var(--ease-desk);
+}
+
+.desk-canvas-confirm-btn:hover {
+  background: var(--desk-well);
+}
+
+.desk-canvas-confirm-btn.danger {
+  border-color: var(--desk-accent);
+  background: var(--desk-accent);
+  color: #FFFFFF;
+}
+
+.desk-canvas-confirm-btn.danger:hover {
+  border-color: var(--desk-accent-hover);
+  background: var(--desk-accent-hover);
+}
+
+.desk-canvas-add {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px 0 9px;
+  margin-bottom: 2px;
+  border-radius: 999px;
+  border: 1px solid rgba(38, 34, 28, 0.12);
+  background: var(--desk-elevated);
+  color: var(--desk-ink-2);
+  font: 600 11.5px/1 var(--sans);
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(42, 34, 22, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition: background 150ms var(--ease-desk), color 150ms var(--ease-desk), border-color 150ms var(--ease-desk), box-shadow 150ms var(--ease-desk);
+}
+
+.desk-canvas-add:hover:not(:disabled) {
+  background: var(--desk-paper-top);
+  color: var(--desk-accent);
+  border-color: rgba(217, 21, 21, 0.36);
+  box-shadow: 0 2px 8px -2px rgba(217, 21, 21, 0.16);
+}
+
+.desk-canvas-add:focus-visible {
+  outline: none;
+  box-shadow: var(--ctx-glow);
+}
+
+.desk-canvas-add:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.desk-canvas-add-plus {
+  font: 600 14px/1 var(--mono);
+  color: var(--desk-accent);
+}
+
 /* geometry follows the wings live while dragging a gutter */
 body.desk-resizing .scroller,
 body.desk-resizing .desk-pane,
+body.desk-resizing .desk-canvases,
 body.desk-resizing .topbar,
 body.desk-resizing .composer-wrap,
+body.desk-resizing .zoom-pill,
 body.desk-resizing .desk-paper::before,
 body.desk-resizing .desk-paper::after,
 body.desk-resizing .desk-frame::before,
@@ -318,7 +689,7 @@ body.desk-on .desk-gutter-r { right: var(--desk-r); }
   height: 36px;
   border-radius: 3px;
   transform: translate(-50%, -50%);
-  background: rgba(255, 255, 255, 0.10);
+  background: rgba(38, 34, 28, 0.18);
   transition: background 160ms var(--ease-desk), height 160ms var(--ease-desk), box-shadow 160ms var(--ease-desk);
 }
 
@@ -326,17 +697,17 @@ body.desk-on .desk-gutter:hover .desk-grip,
 body.desk-on .desk-gutter:focus-visible .desk-grip,
 body.desk-resizing .desk-gutter .desk-grip {
   height: 64px;
-  background: var(--ctx);
-  box-shadow: 0 0 14px rgba(255, 59, 48, 0.65);
+  background: var(--desk-accent);
+  box-shadow: 0 0 10px rgba(217, 21, 21, 0.36);
 }
 
-/* ---------- floating controls on the paper: dark glass capsules (Freeform-style) ---------- */
+/* ---------- floating controls on the paper: warm frosted vellum capsules ---------- */
 body.desk-on .topbar {
-  top: calc(var(--desk-gap) + 10px);
+  top: calc(var(--desk-gap) + var(--desk-tab-h) + 10px);
   left: calc(var(--desk-paper-l) + 10px);
   right: calc(var(--desk-paper-r) + 10px);
   z-index: 20;
-  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk);
+  transition: left 420ms var(--ease-desk), right 420ms var(--ease-desk), top 240ms var(--ease-desk);
 }
 
 body.desk-on.debug-ui .topbar {
@@ -348,6 +719,18 @@ body.desk-on .composer-wrap {
   left: calc(var(--desk-paper-l) + (100vw - var(--desk-paper-l) - var(--desk-paper-r)) / 2);
   width: min(720px, calc(100vw - var(--desk-paper-l) - var(--desk-paper-r) - 28px));
   transition: left 420ms var(--ease-desk), width 420ms var(--ease-desk);
+}
+
+body.desk-on .zoom-pill {
+  right: calc(var(--desk-paper-r) + 14px);
+  bottom: calc(var(--desk-gap-b) + 14px);
+  transition: right 420ms var(--ease-desk), opacity 240ms var(--ease-desk);
+}
+
+body.desk-on[data-desk-surface="atlas"] .zoom-pill,
+body.desk-on[data-desk-surface="practice"] .zoom-pill {
+  opacity: 0;
+  pointer-events: none;
 }
 
 body.desk-on .crumb-trail {
@@ -385,98 +768,108 @@ body.desk-on .input-mode-btn {
   padding: 0 9px;
 }
 
-body.desk-on :is(.dock, .crumbs, .input-mode-switch, .composer, .explain-picker, .socratic-rail, .feynman-bar),
-body.desk-on .icon-btn.wb-palette-btn {
+body.desk-on :is(.dock, .crumbs, .composer, .explain-picker, .socratic-rail, .feynman-bar, .zoom-pill),
+body.desk-on .icon-btn.wb-palette-btn,
+body.desk-on .companion-btn {
   border: 0;
   background: var(--desk-glass-capsule);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(1.12);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
   box-shadow: var(--desk-capsule-shadow);
-  color: var(--pane-ink);
+  color: var(--desk-ink-1);
+}
+
+body.desk-on .input-mode-switch {
+  border: 0;
+  background: rgba(234, 228, 217, 0.92);
+  backdrop-filter: blur(18px) saturate(1.12);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+  box-shadow: var(--desk-well-inset), 0 0 0 1px rgba(38, 34, 28, 0.10), 0 6px 18px -8px rgba(42, 34, 22, 0.14);
+  color: var(--desk-ink-2);
 }
 
 body.desk-on .icon-btn.wb-palette-btn {
   height: 42px;
-  color: #B8B3AE;
+  color: var(--desk-ink-2);
 }
 
-body.desk-on .icon-btn.wb-palette-btn:hover:not(:disabled) {
-  background: rgba(38, 36, 35, 0.94);
-  color: #FFFFFF;
-  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.50);
+body.desk-on .icon-btn.wb-palette-btn:hover:not(:disabled),
+body.desk-on .companion-btn:hover:not(:disabled) {
+  background: var(--desk-paper-top);
+  color: var(--desk-ink-1);
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(217, 21, 21, 0.34);
 }
 
 body.desk-on :is(.topbar, .composer-wrap) .icon-btn {
-  color: #B8B3AE;
+  color: var(--desk-ink-2);
 }
 
 body.desk-on :is(.topbar, .composer-wrap) .icon-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  color: #FFFFFF;
+  background: rgba(38, 34, 28, 0.07);
+  color: var(--desk-ink-1);
 }
 
 body.desk-on :is(.topbar, .composer-wrap) .icon-btn[aria-pressed="true"] {
-  background: rgba(255, 59, 48, 0.20);
-  color: #FADADA;
-  box-shadow: inset 0 0 0 1px rgba(255, 59, 48, 0.52), 0 0 16px rgba(255, 40, 32, 0.28);
+  background: var(--desk-accent-blush);
+  color: var(--desk-accent-hover);
+  box-shadow: inset 0 0 0 1px rgba(217, 21, 21, 0.36);
 }
 
 body.desk-on .dock-divider {
-  background: rgba(255, 255, 255, 0.10);
+  background: rgba(38, 34, 28, 0.12);
 }
 
 body.desk-on .diagram-trigger {
-  color: #FF8A85;
+  color: var(--desk-accent-hover);
 }
 
 body.desk-on .diagram-trigger:hover:not(:disabled),
 body.desk-on .diagram-trigger[aria-expanded="true"] {
-  background: rgba(255, 59, 48, 0.18);
-  color: #FADADA;
+  background: var(--desk-accent-blush);
+  color: var(--desk-accent);
 }
 
 body.desk-on .crumb-title {
-  color: var(--pane-ink);
+  color: var(--desk-ink-1);
 }
 
 body.desk-on .crumb-title:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(38, 34, 28, 0.06);
 }
 
 body.desk-on .crumb-title:focus {
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 0 1px rgba(255, 59, 48, 0.58);
+  background: var(--desk-well);
+  box-shadow: inset 0 0 0 1px rgba(217, 21, 21, 0.48);
 }
 
 body.desk-on .crumb-title:empty::before {
-  color: var(--pane-ink-3);
+  color: var(--desk-ink-3);
 }
 
 body.desk-on .save-status {
-  color: var(--pane-ink-3);
+  color: var(--desk-ink-3);
 }
 
 body.desk-on .save-status[data-state="saved"] {
-  color: var(--lit-emerald);
-  text-shadow: 0 0 10px rgba(16, 211, 142, 0.35);
+  color: var(--desk-strong);
 }
 
 body.desk-on .save-status[data-state="error"] {
-  color: var(--lit-vermilion);
+  color: var(--desk-weak);
 }
 
 body.desk-on .input-mode-btn {
-  color: var(--pane-ink-2);
+  color: var(--desk-ink-2);
 }
 
 body.desk-on .input-mode-btn:hover {
-  color: #FFFFFF;
+  color: var(--desk-ink-1);
 }
 
 body.desk-on .input-mode-btn[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.10);
-  color: #FFFFFF;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  background: var(--desk-elevated);
+  color: var(--desk-ink-1);
+  box-shadow: 0 1px 3px rgba(42, 34, 22, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.90);
 }
 
 /* composer capsule */
@@ -485,72 +878,77 @@ body.desk-on .composer {
 }
 
 body.desk-on .composer:focus-within {
-  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.58), 0 0 28px rgba(255, 40, 32, 0.30);
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1.5px rgba(217, 21, 21, 0.42), 0 8px 24px -8px rgba(217, 21, 21, 0.16);
 }
 
 body.desk-on .composer.thinking {
-  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.72);
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1.5px rgba(217, 21, 21, 0.56);
   animation: desk-thinking 1.8s ease-in-out infinite;
 }
 
 @keyframes desk-thinking {
-  0%, 100% { box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.56), 0 0 14px rgba(255, 40, 32, 0.20); }
-  50% { box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.88), 0 0 34px rgba(255, 40, 32, 0.44); }
+  0%, 100% { box-shadow: var(--desk-capsule-shadow), 0 0 0 1.5px rgba(217, 21, 21, 0.36), 0 6px 18px -6px rgba(217, 21, 21, 0.14); }
+  50% { box-shadow: var(--desk-capsule-shadow), 0 0 0 1.5px rgba(217, 21, 21, 0.72), 0 10px 26px -6px rgba(217, 21, 21, 0.28); }
 }
 
 body.desk-on #prompt {
-  color: var(--pane-ink);
-  caret-color: var(--ctx);
+  color: var(--desk-ink-1);
+  caret-color: var(--desk-accent);
 }
 
 body.desk-on #prompt::placeholder {
-  color: #7A7570;
+  color: var(--desk-ink-3);
 }
 
 body.desk-on .mode-switch {
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  background: var(--desk-well);
+  box-shadow: var(--desk-well-inset), 0 0 0 1px rgba(38, 34, 28, 0.08);
 }
 
 body.desk-on .mode-switch button {
-  color: var(--pane-ink-2);
+  color: var(--desk-ink-2);
 }
 
 body.desk-on .mode-switch button:hover {
-  color: #FFFFFF;
+  color: var(--desk-ink-1);
 }
 
 body.desk-on .mode-switch button[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.12);
-  color: #FFFFFF;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  background: var(--desk-elevated);
+  color: var(--desk-ink-1);
+  box-shadow: 0 1px 3px rgba(42, 34, 22, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.90);
 }
 
 body.desk-on .photo-btn,
 body.desk-on.mode-stylus .photo-btn {
-  border-color: rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.05);
-  color: #E6E3DF;
+  border-color: rgba(38, 34, 28, 0.11);
+  background: var(--desk-well);
+  color: var(--desk-ink-1);
 }
 
 body.desk-on .photo-btn:hover:not(:disabled) {
-  border-color: rgba(255, 59, 48, 0.52);
-  background: rgba(255, 59, 48, 0.15);
-  color: #FFFFFF;
+  border-color: rgba(217, 21, 21, 0.40);
+  background: var(--desk-accent-blush);
+  color: var(--desk-accent-hover);
 }
 
 body.desk-on .check-work {
-  color: var(--lit-emerald);
+  color: var(--desk-strong);
 }
 
 body.desk-on .check-work:hover:not(:disabled) {
-  background: rgba(16, 211, 142, 0.12);
-  color: var(--lit-emerald);
+  background: var(--desk-strong-soft);
+  color: #0F6641;
 }
 
 body.desk-on .send-btn {
-  background: linear-gradient(180deg, #FF3B30 0%, #E60000 100%);
-  box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.55), 0 0 18px rgba(255, 40, 32, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.30);
+  background: linear-gradient(180deg, #E21B1B 0%, #C61111 100%);
+  color: #FFFFFF;
+  box-shadow: 0 2px 10px -2px rgba(217, 21, 21, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+body.desk-on .send-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #D91515 0%, #B80F0F 100%);
 }
 
 body.desk-on .attachments {
@@ -568,16 +966,16 @@ body.desk-on .photo-chip {
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
-  border-color: rgba(255, 255, 255, 0.10);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--pane-ink);
+  border-color: rgba(38, 34, 28, 0.12);
+  background: var(--desk-well);
+  color: var(--desk-ink-1);
   box-shadow: none;
 }
 
 body.desk-on .pinned-chip {
-  border-color: rgba(255, 59, 48, 0.48);
-  background: rgba(255, 59, 48, 0.14);
-  color: #FADADA;
+  border-color: rgba(217, 21, 21, 0.34);
+  background: var(--desk-accent-blush);
+  color: #9E0D0D;
 }
 
 body.desk-on .pinned-chip > span:not(.pin-glyph) {
@@ -592,7 +990,7 @@ body.desk-on .attachments .chip .chip-x {
 }
 
 body.desk-on .photo-chip-sub {
-  color: var(--pane-ink-2);
+  color: var(--desk-ink-2);
 }
 
 /* The coach pane carries the Socratic ladder and the Feynman meter; the paper stays clean. */
@@ -614,7 +1012,7 @@ body.desk-on .topbar .dock {
 
 /* The reference drawer (fallback when no stage pane is mounted) opens over the paper, not over the coach. */
 body.desk-on .slide-picker {
-  top: var(--desk-gap);
+  top: calc(var(--desk-gap) + var(--desk-tab-h));
   bottom: var(--desk-gap-b);
   right: calc(var(--desk-r) + var(--desk-gap));
   border-radius: 0 14px 14px 0;
@@ -638,7 +1036,7 @@ body.desk-on .palette-fab {
   right: calc(var(--desk-r) + var(--desk-gap) + 14px);
 }
 
-/* ---------- context beam ---------- */
+/* ---------- context beam (harmonized EPFL crimson on warm daylight) ---------- */
 body.desk-on .desk-beam {
   display: block;
   position: fixed;
@@ -663,30 +1061,30 @@ body.desk-on .desk-beam.fading {
 
 .desk-beam-glow {
   fill: none;
-  stroke: rgba(255, 59, 48, 0.58);
-  stroke-width: 7;
+  stroke: rgba(217, 21, 21, 0.30);
+  stroke-width: 6;
   stroke-linecap: round;
 }
 
 .desk-beam-core {
   fill: none;
-  stroke: #FADADA;
-  stroke-width: 1.6;
+  stroke: var(--desk-accent);
+  stroke-width: 1.8;
   stroke-linecap: round;
 }
 
 .desk-beam-spark {
-  fill: #FFFFFF;
+  fill: var(--desk-accent);
 }
 
 .desk-beam-halo {
-  fill: rgba(255, 59, 48, 0.40);
+  fill: rgba(217, 21, 21, 0.24);
   filter: blur(3px);
 }
 
 .desk-beam-flare {
   fill: none;
-  stroke: #FF8A85;
+  stroke: var(--desk-accent);
   stroke-width: 1.5;
   transform-box: fill-box;
   transform-origin: center;
@@ -711,14 +1109,14 @@ body.desk-on [data-ctx-anchor].desk-anchor-src {
 }
 
 @keyframes desk-anchor-hit {
-  0% { box-shadow: 0 0 0 0 rgba(255, 59, 48, 0); }
-  30% { box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.72), 0 0 26px rgba(255, 40, 32, 0.55); }
-  100% { box-shadow: 0 0 0 0 rgba(255, 59, 48, 0); }
+  0% { box-shadow: 0 0 0 0 rgba(217, 21, 21, 0); }
+  30% { box-shadow: 0 0 0 1.5px rgba(217, 21, 21, 0.56), 0 0 18px rgba(217, 21, 21, 0.24); }
+  100% { box-shadow: 0 0 0 0 rgba(217, 21, 21, 0); }
 }
 
 @keyframes desk-anchor-src {
-  0% { box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.62), 0 0 18px rgba(255, 40, 32, 0.50); }
-  100% { box-shadow: 0 0 0 0 rgba(255, 59, 48, 0); }
+  0% { box-shadow: 0 0 0 1.5px rgba(217, 21, 21, 0.48), 0 0 14px rgba(217, 21, 21, 0.20); }
+  100% { box-shadow: 0 0 0 0 rgba(217, 21, 21, 0); }
 }
 
 /* ---------- pinned-slide flight (FLIP ghost) ---------- */
@@ -737,11 +1135,12 @@ body.desk-on .drop-hint {
   border-radius: 17px;
   z-index: 6;
   pointer-events: none;
-  background: var(--desk-glass-capsule);
-  box-shadow: var(--desk-capsule-shadow), 0 0 0 1px rgba(255, 59, 48, 0.55), 0 0 24px rgba(255, 40, 32, 0.38);
-  color: #FADADA;
+  background: var(--desk-elevated);
+  box-shadow: var(--desk-capsule-shadow), 0 0 0 1.5px rgba(217, 21, 21, 0.48);
+  color: var(--desk-accent-hover);
   font-family: var(--mono);
   font-size: 10.5px;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   opacity: 0;
@@ -755,7 +1154,7 @@ body.desk-on .drop-hint {
   pointer-events: none;
   border-radius: 6px;
   object-fit: contain;
-  background: #FFFFFF;
+  background: var(--desk-paper-top);
   transform-origin: 0 0;
 }
 
@@ -825,7 +1224,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(38, 38, 38, 0.42);
+  color: rgba(30, 29, 26, 0.50);
   margin-bottom: 8px;
 }
 
@@ -838,7 +1237,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   font-size: clamp(24px, 4.8cqi, 42px);
   line-height: 1.08;
   letter-spacing: -0.02em;
-  color: rgba(38, 38, 38, 0.19);
+  color: rgba(30, 29, 26, 0.22);
   user-select: none;
 }
 
@@ -847,7 +1246,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   width: 56px;
   height: 1px;
   margin: 22px 0 26px;
-  background: linear-gradient(90deg, rgba(230, 0, 0, 0.42), rgba(38, 38, 38, 0.08) 70%, transparent);
+  background: linear-gradient(90deg, rgba(217, 21, 21, 0.48), rgba(38, 34, 28, 0.12) 70%, transparent);
 }
 
 .desk-paper-starters {
@@ -870,7 +1269,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   text-align: left;
   cursor: pointer;
   pointer-events: auto;
-  color: rgba(43, 76, 184, 0.72);
+  color: rgba(43, 76, 184, 0.80);
   transition: color 180ms var(--ease-desk), transform 220ms var(--ease-desk), opacity 180ms var(--ease-desk);
 }
 
@@ -886,7 +1285,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   bottom: 2px;
   height: 1.5px;
   border-radius: 2px;
-  background: linear-gradient(90deg, rgba(43, 76, 184, 0.65), rgba(43, 76, 184, 0.14));
+  background: linear-gradient(90deg, rgba(43, 76, 184, 0.72), rgba(43, 76, 184, 0.16));
   transform: scaleX(0);
   transform-origin: left center;
   transition: transform 280ms var(--ease-desk);
@@ -894,7 +1293,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
 
 .desk-starter:hover,
 .desk-starter:focus-visible {
-  color: var(--ink-tutor, #2B4CB8);
+  color: var(--desk-tutor);
   outline: none;
 }
 
@@ -912,7 +1311,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
 }
 
 .desk-starter.picked {
-  color: var(--ink-tutor, #2B4CB8);
+  color: var(--desk-tutor);
 }
 
 .desk-starter-idx {
@@ -921,13 +1320,13 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
-  color: rgba(38, 38, 38, 0.32);
+  color: rgba(30, 29, 26, 0.36);
   transition: color 180ms var(--ease-desk);
 }
 
 .desk-starter:hover .desk-starter-idx,
 .desk-starter:focus-visible .desk-starter-idx {
-  color: rgba(230, 0, 0, 0.78);
+  color: var(--desk-accent);
 }
 
 .desk-starter-ink {
@@ -942,7 +1341,7 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   flex: none;
   font-family: var(--sans);
   font-size: 14px;
-  opacity: 0.35;
+  opacity: 0.42;
   transform: translateX(0);
   transition: opacity 180ms var(--ease-desk), transform 220ms var(--ease-desk);
 }
@@ -974,14 +1373,14 @@ body.desk-on .desk-paper-ctx[data-empty="0"] .desk-starter {
   }
 }
 
-/* ---------- focus session: the desk dims, the lamp brightens ---------- */
+/* ---------- focus session: calm daylight quietness (wings soften, paper takes focus) ---------- */
 body.desk-on .desk-focus-line {
   display: block;
   position: fixed;
-  top: var(--desk-gap);
+  top: calc(var(--desk-gap) + var(--desk-tab-h));
   left: calc(var(--desk-paper-l) + 14px);
   right: calc(var(--desk-paper-r) + 14px);
-  height: 2px;
+  height: 2.5px;
   z-index: 25;
   pointer-events: none;
   opacity: 0;
@@ -993,8 +1392,8 @@ body.desk-on .desk-focus-line {
   inset: 0;
   border-radius: 2px;
   transform-origin: left center;
-  background: linear-gradient(90deg, var(--lit-emerald), var(--ctx));
-  box-shadow: 0 0 12px rgba(16, 211, 142, 0.55), 0 0 2px rgba(255, 255, 255, 0.6);
+  background: linear-gradient(90deg, var(--desk-strong), var(--desk-accent));
+  box-shadow: 0 0 8px rgba(21, 128, 83, 0.32);
   transition: transform 1s linear;
 }
 
@@ -1010,9 +1409,10 @@ body.desk-on .desk-focus-line {
   border-radius: 13px;
   background: var(--desk-glass-capsule);
   box-shadow: var(--desk-capsule-shadow);
-  color: var(--pane-ink);
+  color: var(--desk-ink-1);
   font-family: var(--mono);
   font-size: 10.5px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1024,8 +1424,8 @@ body.desk-on .desk-focus-line {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--lit-emerald);
-  box-shadow: 0 0 8px var(--lit-emerald);
+  background: var(--desk-strong);
+  box-shadow: 0 0 6px rgba(21, 128, 83, 0.45);
   animation: desk-led 2.4s ease-in-out infinite;
 }
 
@@ -1050,7 +1450,7 @@ body.desk-on .topbar .topbar-right {
 
 body.desk-on.desk-focus .topbar .dock,
 body.desk-on.desk-focus .topbar .topbar-right {
-  opacity: 0.48;
+  opacity: 0.56;
 }
 
 body.desk-on.desk-focus .topbar .dock:hover,
@@ -1058,52 +1458,252 @@ body.desk-on.desk-focus .topbar .topbar-right:hover {
   opacity: 1;
 }
 
-/* Focus mode vignettes both wings ~40% darker and drops the room light while the paper lamp intensifies */
 body.desk-on.desk-focus .desk-left {
-  opacity: 0.26;
-  filter: brightness(0.46) saturate(0.22);
-  box-shadow: inset 0 0 80px rgba(0, 0, 0, 0.80);
+  opacity: 0.44;
+  filter: saturate(0.55);
 }
 
 body.desk-on.desk-focus .desk-left:hover {
-  opacity: 0.94;
+  opacity: 0.98;
   filter: none;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
 body.desk-on.desk-focus .desk-right {
-  opacity: 0.62;
-  filter: brightness(0.58) saturate(0.75);
-  box-shadow: inset 0 0 96px rgba(0, 0, 0, 0.78);
+  opacity: 0.78;
+  filter: saturate(0.82);
 }
 
 body.desk-on.desk-focus .desk-right:hover {
   opacity: 0.98;
   filter: none;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
 body.desk-on.desk-focus .desk-frame {
-  background:
-    radial-gradient(110% 44% at 50% 108%, rgba(200, 162, 122, 0.08) 0%, rgba(230, 0, 0, 0.04) 38%, transparent 60%),
-    linear-gradient(180deg, #090808 0%, #11100F 100%);
-}
-
-body.desk-on.desk-focus .desk-frame::before {
-  background:
-    radial-gradient(66% 24% at 50% 99%, rgba(200, 162, 122, 0.34) 0%, rgba(255, 224, 172, 0.14) 46%, transparent 80%),
-    radial-gradient(80% 62% at 50% 40%, rgba(255, 238, 200, 0.20) 0%, rgba(200, 162, 122, 0.07) 50%, transparent 78%);
+  background-image:
+    radial-gradient(88% 48% at 50% 0%, rgba(255, 252, 242, 0.40) 0%, transparent 70%),
+    radial-gradient(110% 54% at 50% 108%, rgba(184, 143, 100, 0.16) 0%, transparent 72%),
+    var(--desk-weave),
+    linear-gradient(180deg, #DDD5C7 0%, #D2C8B7 100%);
 }
 
 body.desk-on.desk-focus .scroller {
   box-shadow:
-    0 44px 110px -12px rgba(0, 0, 0, 0.90),
-    0 22px 58px -12px rgba(200, 162, 122, 0.24),
-    0 0 0 1px rgba(255, 240, 214, 0.12);
+    0 24px 60px -14px rgba(42, 34, 22, 0.28),
+    0 0 0 1px rgba(38, 34, 28, 0.12);
 }
 
 body.desk-on.desk-focus .desk-paper::before {
-  opacity: 0.52;
+  opacity: 0.65;
+}
+
+/* ---------- Distraction-Free iPad Canvas-Only Mode (body.canvas-only) ---------- */
+body.canvas-only #desk-left,
+body.canvas-only #desk-right,
+body.canvas-only #desk-stage,
+body.canvas-only #desk-canvases,
+body.canvas-only #desk-frame,
+body.canvas-only .desk-gutter,
+body.canvas-only #desk-beam,
+body.canvas-only .desk-focus-line {
+  display: none !important;
+}
+
+body.canvas-only {
+  --desk-l: 0px;
+  --desk-r: 0px;
+  --desk-gap: 0px;
+  --desk-gap-b: 0px;
+  --desk-tab-h: 0px;
+  background: var(--desk-paper-top);
+}
+
+body.canvas-only #desk-paper {
+  position: fixed;
+  inset: 0;
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0;
+  transform: none !important;
+}
+
+body.canvas-only #desk-paper .scroller {
+  inset: 0 !important;
+  top: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+  background: linear-gradient(180deg, var(--desk-paper-top) 0%, var(--desk-paper-bot) 100%);
+}
+
+body.canvas-only #desk-paper::before,
+body.canvas-only #desk-paper::after {
+  display: none !important;
+}
+
+/* ---------- Streamlined Faculty Command Center (body.faculty-on / .faculty-view) ---------- */
+body.faculty-on #view-course {
+  position: relative;
+  min-height: 100vh;
+  background-color: var(--desk-mat-top);
+  background-image:
+    radial-gradient(88% 44% at 50% 0%, rgba(255, 253, 247, 0.56) 0%, transparent 68%),
+    radial-gradient(110% 52% at 50% 108%, rgba(184, 143, 100, 0.14) 0%, transparent 72%),
+    var(--desk-weave),
+    linear-gradient(180deg, #E5DFD4 0%, #DBD4C6 100%);
+  color: var(--desk-ink-1);
+}
+
+body.faculty-on #view-course::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.05;
+  mix-blend-mode: multiply;
+  background-image: var(--desk-grain);
+  background-size: 180px 180px;
+}
+
+.faculty-view {
+  position: relative;
+  z-index: 1;
+  color: var(--desk-ink-1);
+}
+
+.faculty-shell-bar {
+  position: sticky;
+  top: 12px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-height: 54px;
+  padding: 8px 14px;
+  margin-bottom: 18px;
+  border-radius: 15px;
+  background: var(--desk-vellum-solid);
+  background: rgba(246, 242, 235, 0.92);
+  backdrop-filter: blur(18px) saturate(1.12);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+  border: 1px solid var(--desk-border);
+  box-shadow: var(--desk-specular), var(--desk-wing-shadow);
+  color: var(--desk-ink-1);
+}
+
+.faculty-shell-bar .ccb-left,
+.faculty-shell-bar .ccb-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.faculty-shell-bar .head-sep {
+  color: var(--desk-ink-3);
+}
+
+.faculty-shell-bar .brand-wordmark,
+.faculty-shell-bar .brand-wordmark b,
+.faculty-shell-bar .brand-wordmark .brand-think {
+  color: var(--desk-ink-1);
+}
+
+.faculty-shell-bar .brand-wordmark .brand-leman {
+  color: var(--desk-accent);
+}
+
+.faculty-shell-bar .course-switch {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--desk-border);
+  background: var(--desk-elevated);
+  color: var(--desk-ink-1);
+  font: 600 13px var(--sans);
+  box-shadow: 0 1px 2px rgba(42, 34, 22, 0.05);
+}
+
+.faculty-shell-bar .course-switch:hover,
+.faculty-shell-bar .course-switch:focus-visible {
+  border-color: rgba(217, 21, 21, 0.42);
+  outline: none;
+}
+
+.faculty-back-desk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(38, 34, 28, 0.13);
+  background: var(--desk-elevated);
+  color: var(--desk-ink-1);
+  font: 600 12.5px/1 var(--sans);
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(42, 34, 22, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition: background 160ms var(--ease-desk), color 160ms var(--ease-desk), border-color 160ms var(--ease-desk), box-shadow 160ms var(--ease-desk);
+}
+
+.faculty-back-desk:hover,
+.faculty-back-desk:focus-visible {
+  background: var(--desk-accent-blush);
+  border-color: rgba(217, 21, 21, 0.36);
+  color: var(--desk-accent-hover);
+  box-shadow: 0 2px 8px -2px rgba(217, 21, 21, 0.14);
+  outline: none;
+}
+
+.faculty-shell-bar .cmdk-trigger {
+  background: var(--desk-well);
+  border: 1px solid var(--desk-border-soft);
+  box-shadow: var(--desk-well-inset);
+  color: var(--desk-ink-2);
+}
+
+.faculty-shell-bar .cmdk-trigger:hover {
+  background: var(--desk-elevated);
+  border-color: rgba(217, 21, 21, 0.34);
+  color: var(--desk-ink-1);
+}
+
+.faculty-shell-bar .cmdk-trigger kbd,
+.faculty-shell-bar .cmdk-trigger .kbd {
+  background: var(--desk-elevated);
+  border: 1px solid var(--desk-border);
+  color: var(--desk-ink-2);
+}
+
+.faculty-shell-bar .persona-switch {
+  background: var(--desk-well);
+  box-shadow: var(--desk-well-inset), 0 0 0 1px var(--desk-border-soft);
+}
+
+.faculty-shell-bar .persona-switch .seg {
+  color: var(--desk-ink-2);
+}
+
+.faculty-shell-bar .persona-switch .seg[aria-selected="true"] {
+  background: var(--desk-elevated);
+  color: var(--desk-accent-hover);
+  box-shadow: 0 1px 3px rgba(42, 34, 22, 0.10), inset 0 0 0 1px rgba(217, 21, 21, 0.28);
+}
+
+.faculty-view .lt-card,
+.faculty-view .instrument,
+.faculty-view .faculty-card,
+.faculty-view .kpi-card {
+  background: var(--desk-elevated);
+  border: 1px solid var(--desk-border);
+  box-shadow: 0 8px 24px -14px rgba(42, 34, 22, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  color: var(--desk-ink-1);
 }
 
 /* ---------- narrow paper: keep capsules sleek (container queries follow paper width, incl. Reader split) ---------- */
@@ -1112,7 +1712,7 @@ body.desk-on .composer-wrap {
   container-type: inline-size;
 }
 
-/* Stylus mode has 4 extra pen/move/eraser/lasso buttons in .dock: keep them compact so they never collide with .topbar-right */
+/* Stylus mode has extra pen/move/eraser/lasso buttons in .dock: keep them compact so they never collide with .topbar-right */
 body.desk-on.mode-stylus .topbar {
   gap: 6px;
 }
@@ -1272,9 +1872,11 @@ body.desk-on.mode-stylus .topbar-right .input-mode-btn {
 
 @media (prefers-reduced-motion: reduce) {
   body.desk-on .desk-pane,
+  body.desk-on .desk-canvases,
   body.desk-on .scroller,
   body.desk-on .topbar,
   body.desk-on .composer-wrap,
+  body.desk-on .zoom-pill,
   body.desk-on .desk-gutter,
   body.desk-on .desk-stage-mount,
   body.desk-on .desk-paper::before,

@@ -85,7 +85,7 @@ function glyph(name, cls = "rl-glyph") {
     parts.map(([t, a]) => svg(t, a)));
 }
 
-const TONE_HEX = { strong: "#10D38E", review: "#F2A33A", weak: "#FF4D42", unassessed: "#8C8680" };
+const TONE_HEX = { strong: "#158053", review: "#C4750E", weak: "#D91515", unassessed: "#8C857A" };
 
 // ---------- data model ----------
 async function loadCourse(api, courseId) {
@@ -322,9 +322,9 @@ async function syllabusCard({ title, type, weekNum, weekTitle, page, courseTitle
     c.width = W; c.height = H;
     const g = c.getContext("2d");
     const grad = g.createRadialGradient(W * 0.45, H * 0.35, 40, W * 0.5, H * 0.5, W * 0.75);
-    grad.addColorStop(0, "#FFFFFF"); grad.addColorStop(1, "#EDEAE5");
+    grad.addColorStop(0, "#FCFBF7"); grad.addColorStop(1, "#F0EBE1");
     g.fillStyle = grad; g.fillRect(0, 0, W, H);
-    g.fillStyle = TONE_HEX[tone] || "#E60000"; g.fillRect(0, 0, 12, H);
+    g.fillStyle = TONE_HEX[tone] || "#D91515"; g.fillRect(0, 0, 12, H);
     g.fillStyle = "#7A7672"; g.font = "500 20px 'JetBrains Mono', ui-monospace, monospace";
     const kick = [`WEEK ${pad(weekNum)}`, String(type || "notes").toUpperCase(), page ? `P.${page}` : null].filter(Boolean).join("  ·  ");
     g.fillText(kick, 64, 82);

@@ -48,9 +48,29 @@ async function check(value) {
 function showDialog(message) {
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
+    overlay.id = "access-overlay";
     overlay.className = "access-overlay";
     overlay.innerHTML = `
       <form class="access-card" autocomplete="off">
+        <div class="access-brand">
+          <span class="prof-hoo-badge access-owl" aria-hidden="true">
+            <svg xmlns="http://www.w3.org/2000/svg" width="38" height="38" viewBox="0 0 48 48" class="prof-hoo-svg" style="width:38px;height:38px;display:block;flex:none;" aria-hidden="true" focusable="false">
+              <path d="M6 8.5 L16.5 15 H31.5 L42 8.5 V36 A8 8 0 0 1 34 44 H14 A8 8 0 0 1 6 36 Z" fill="#E60000" stroke="#C80000" stroke-width="0.75"/>
+              <path d="M42 32.5 V36 A8 8 0 0 1 34 44 H14 A8 8 0 0 1 6 36 V32.5 Q24 38.5 42 32.5 Z" fill="#C80000" opacity="0.45" stroke="none"/>
+              <circle cx="17.25" cy="27" r="7.25" fill="#FFFFFF" stroke="none"/>
+              <circle cx="30.75" cy="27" r="7.25" fill="#FFFFFF" stroke="none"/>
+              <circle cx="17.25" cy="27" r="3" fill="#1E1D1A" stroke="none"/>
+              <circle cx="30.75" cy="27" r="3" fill="#1E1D1A" stroke="none"/>
+              <circle cx="18.35" cy="25.8" r="0.9" fill="#FFFFFF" opacity="0.92" stroke="none"/>
+              <circle cx="31.85" cy="25.8" r="0.9" fill="#FFFFFF" opacity="0.92" stroke="none"/>
+              <path d="M21.6 35.2 H26.4 L24 39.2 Z" fill="#C8A27A" stroke="none"/>
+            </svg>
+          </span>
+          <div class="access-brand-copy">
+            <span class="access-brand-name"><span class="brand-leman">Leman</span><b class="brand-think">Think</b></span>
+            <span class="access-brand-meta mono">EPFL STUDY STUDIO · PROF HOO</span>
+          </div>
+        </div>
         <h2></h2>
         <p class="access-sub"></p>
         <input class="access-input" type="password" name="code" required>

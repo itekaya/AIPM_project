@@ -5,6 +5,12 @@ import { api } from "./api.js";
 import { S } from "./strings.js";
 import { renderMarkdown } from "./markdown.js";
 import { h, eyebrow, led, flash } from "./ui.js";
+import { bus } from "./deskBus.js";
+
+function openExamCanvas(pageId) {
+  bus.emit("surface", { name: "canvas", source: "exam" });
+  location.hash = `#/p/${pageId}`;
+}
 
 const POLL_MS = 2000;
 
@@ -136,7 +142,14 @@ export function renderExamsPanel(courseId) {
         resumeSlot.replaceChildren(
           h("div", { class: "exam-resume-banner" },
             h("span", { class: "exam-resume-copy" }, led("cobalt", true), h("strong", {}, activeAttempt.title), " — attempt in progress"),
-            h("a", { class: "btn small primary", href: `#/p/${activeAttempt.inProgress.pageId}` }, "Resume exam →")));
+            h("a", {
+              class: "btn small primary",
+              href: `#/p/${activeAttempt.inProgress.pageId}`,
+              onclick: (ev) => {
+                ev.preventDefault();
+                openExamCanvas(activeAttempt.inProgress.pageId);
+              }
+            }, "Resume exam →")));
       }
 
       if (!withAttempts.length) {
@@ -181,6 +194,34 @@ export function renderExamsPanel(courseId) {
       ? S.examGenerating(e.job?.done ?? 0, e.job?.total ?? 0)
       : e.status === "failed" ? S.examFailed : S.examSummary(e.questionCount, e.totalPoints, e.minutes);
 
+    const takeWrap = h("span", { class: "exam-take-inline" });
+    if (e.status === "ready" && !e.inProgress) {
+      const startRowAttempt = async (timed) => {
+        try {
+          const { pageId } = await api(`/api/exams/${e.id}/attempts`, { method: "POST", body: { timed } });
+          openExamCanvas(pageId);
+        } catch (err) {
+          showError(err);
+        }
+      };
+      const showTake = () => {
+        takeWrap.replaceChildren(
+          h("button", {
+            type: "button",
+            class: "btn small primary",
+            onclick: () => takeWrap.replaceChildren(
+              h("span", { class: "exam-timed-prompt" }, S.timedQuestion),
+              " ",
+              h("button", { type: "button", class: "btn small primary", onclick: () => startRowAttempt(true) }, S.timed),
+              " ",
+              h("button", { type: "button", class: "btn small", onclick: () => startRowAttempt(false) }, S.untimed),
+              " ",
+              h("button", { type: "button", class: "btn small ghost", onclick: showTake }, S.cancel))
+          }, "Take exam"));
+      };
+      showTake();
+    }
+
     return h("li", { class: `exam-row ${e.status}` },
       h("div", { class: "exam-row-main" },
         e.status === "ready"
@@ -192,9 +233,19 @@ export function renderExamsPanel(courseId) {
             : null,
           h("span", { class: "doc-status" }, status))),
       h("div", { class: "exam-row-actions" },
-        e.inProgress?.pageId ? h("a", { href: `#/p/${e.inProgress.pageId}`, class: "btn small primary" }, "Resume →") : null,
+        e.inProgress?.pageId
+          ? h("a", {
+            href: `#/p/${e.inProgress.pageId}`,
+            class: "btn small primary",
+            onclick: (ev) => {
+              ev.preventDefault();
+              openExamCanvas(e.inProgress.pageId);
+            }
+          }, "Resume exam →")
+          : null,
         e.last ? h("a", { href: `#/a/${e.last.id}`, class: "exam-score-link mono" }, S.attemptScore(e.last.score, e.last.maxScore)) : null,
-        e.status === "ready" && !e.inProgress ? h("a", { href: `#/e/${e.id}`, class: "btn small" }, "Open →") : null,
+        e.status === "ready" && !e.inProgress ? takeWrap : null,
+        e.status === "ready" ? h("a", { href: `#/e/${e.id}`, class: "btn small ghost" }, "Preview") : null,
         delWrap));
   }
 
@@ -207,6 +258,10 @@ export function renderExamsPanel(courseId) {
     h("option", { value: "easier" }, S.difficulties.easier),
     h("option", { value: "exam", selected: true }, S.difficulties.exam),
     h("option", { value: "harder" }, S.difficulties.harder));
+  const language = h("select", { class: "exam-lang-select", "aria-label": "Exam language" },
+    h("option", { value: "auto", selected: true }, "Auto (Course)"),
+    h("option", { value: "en" }, "English"),
+    h("option", { value: "fr" }, "Français"));
   const minutes = h("input", { type: "number", min: "5", max: "300", placeholder: S.examMinutes, "aria-label": S.examMinutes });
 
   const generate = h("button", {
@@ -224,6 +279,7 @@ export function renderExamsPanel(courseId) {
             preset: preset.value,
             topicId: preset.value === "topic" ? topicSelect.value : null,
             difficulty: difficulty.value,
+            language: language.value,
             minutes: minutes.value ? Number(minutes.value) : null
           }
         });
@@ -242,7 +298,7 @@ export function renderExamsPanel(courseId) {
   // Warm-neutral generator drawer: expands cleanly on demand.
   const generator = h("div", { class: "generator exam-generator", hidden: true },
     eyebrow("CONFIGURE MOCK EXAM"),
-    h("div", { class: "exam-form" }, preset, topicSelect, difficulty, minutes, generate));
+    h("div", { class: "exam-form" }, preset, topicSelect, difficulty, language, minutes, generate));
 
   const toggleGenerator = h("button", {
     type: "button",
@@ -270,7 +326,7 @@ function takeButton(exam) {
   const start = async (timed) => {
     try {
       const { pageId } = await api(`/api/exams/${exam.id}/attempts`, { method: "POST", body: { timed } });
-      location.hash = `#/p/${pageId}`;
+      openExamCanvas(pageId);
     } catch (e) {
       slot.replaceChildren(h("span", { class: "view-error" }, e.message));
     }
