@@ -56,12 +56,12 @@ export default {
   // Free-tier models are 0; paid models reflect published rates converted at ~0.88 CHF/USD.
   usdToChf: 0.88,
   pricingChfPer1M: {
-    "gemini/gemini-3.5-flash": { input: 0.14, output: 0.55 },
-    "gemini-3.5-flash": { input: 0.14, output: 0.55 },
-    "gemini/gemini-3.5-flash-lite": { input: 0.07, output: 0.28 },
-    "gemini-3.5-flash-lite": { input: 0.07, output: 0.28 },
-    "gemini/gemini-2.5-flash": { input: 0.14, output: 0.55 },
-    "gemini-2.5-flash": { input: 0.14, output: 0.55 },
+    "gemini/gemini-3.5-flash": { input: 1.32, output: 7.92 },
+    "gemini-3.5-flash": { input: 1.32, output: 7.92 },
+    "gemini/gemini-3.5-flash-lite": { input: 0.22, output: 1.32 },
+    "gemini-3.5-flash-lite": { input: 0.22, output: 1.32 },
+    "gemini/gemini-2.5-flash": { input: 0.26, output: 2.20 },
+    "gemini-2.5-flash": { input: 0.26, output: 2.20 },
     "gemini/gemini-2.5-pro": { input: 1.15, output: 9.00 },
     "gemini-2.5-pro": { input: 1.15, output: 9.00 },
     "groq/qwen/qwen3.8-27b": { input: 0.26, output: 0.52 },
@@ -72,7 +72,7 @@ export default {
     "ollama/gemma3:12b": { input: 0, output: 0 },
     "gemma3:12b": { input: 0, output: 0 },
     "openai/gpt-4o-mini": { input: 0.13, output: 0.53 },
-    "google/gemini-2.5-flash": { input: 0.13, output: 0.53 },
+    "google/gemini-2.5-flash": { input: 0.26, output: 2.20 },
     "anthropic/claude-3.5-haiku": { input: 0.70, output: 3.50 }
   },
   // Crossover MVP v2 safety & pedagogy flags:

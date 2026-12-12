@@ -28,10 +28,10 @@ test("Gemini provider is wired first in config.js with CHF pricing and HTTP 402 
   assert.equal(defaultConfig.models.reasoning[0].model, "gemini-3.5-flash");
   assert.equal(defaultConfig.models.reasoning[1].provider, "gemini");
 
-  assert.equal(estimateCostChf(defaultConfig, "gemini-3.5-flash", 1_000_000, 1_000_000), 0.69);
-  assert.equal(estimateCostChf(defaultConfig, "gemini/gemini-3.5-flash", 1_000_000, 1_000_000), 0.69);
-  assert.equal(estimateCostChf(defaultConfig, "gemini-3.5-flash-lite", 1_000_000, 1_000_000), 0.35);
-  assert.equal(estimateCostChf(defaultConfig, "gemini/gemini-3.5-flash-lite", 1_000_000, 1_000_000), 0.35);
+  assert.equal(estimateCostChf(defaultConfig, "gemini-3.5-flash", 1_000_000, 1_000_000), 9.24);
+  assert.equal(estimateCostChf(defaultConfig, "gemini/gemini-3.5-flash", 1_000_000, 1_000_000), 9.24);
+  assert.equal(estimateCostChf(defaultConfig, "gemini-3.5-flash-lite", 1_000_000, 1_000_000), 1.54);
+  assert.equal(estimateCostChf(defaultConfig, "gemini/gemini-3.5-flash-lite", 1_000_000, 1_000_000), 1.54);
 
   // HTTP 402 on gemini-3.5-flash fails over immediately to gemini-3.5-flash-lite on the SAME key,
   // and HTTP 402 on gemini-3.5-flash-lite fails over immediately to Groq without crashing!
