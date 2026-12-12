@@ -394,7 +394,7 @@ export function mountRail(el, ctx = {}) {
     }, paper, ticks, actions);
     if (pages.length < 2) sheet.classList.add("single");
     let imgTok = 0;
-    function set(i) {
+    function set(i, quiet = false) {
       idx = Math.max(0, Math.min(pages.length - 1, i));
       const p = pages[idx];
       sheet.setAttribute("aria-valuenow", idx + 1);
@@ -410,7 +410,7 @@ export function mountRail(el, ctx = {}) {
         const my = ++imgTok;
         pageData(api, p.doc.id, p.page).then((d) => { if (my === imgTok) { img.src = d.imageUrl; img.hidden = false; } }).catch(() => { if (my === imgTok) { img.hidden = true; sheet.classList.remove("is-image"); } });
       } else img.hidden = true;
-      setHint(L.hintItem(w.num, p.page));
+      if (!quiet) setHint(L.hintItem(w.num, p.page));
     }
     // Scrub: move across the sheet to flip through the pages.
     paper.addEventListener("pointermove", (e) => {
@@ -424,8 +424,8 @@ export function mountRail(el, ctx = {}) {
       click: (e) => (e.altKey ? askAbout(pageAskRef(w, pages[idx])) : openPage(w, pages[idx])),
       dragItem: () => ({ w, p: pages[idx] })
     });
-    sheet.setPage = (docId, page) => { const j = pages.findIndex((p) => p.doc.id === docId && p.page === page); if (j >= 0) set(j); };
-    set(idx);
+    sheet.setPage = (docId, page) => { const j = pages.findIndex((p) => p.doc.id === docId && p.page === page); if (j >= 0) set(j, true); };
+    set(idx, true);
     return sheet;
   }
 
@@ -816,6 +816,7 @@ export function mountRail(el, ctx = {}) {
   async function runSearch(q) {
     const my = ++searchToken;
     el.classList.add("is-searching");
+    setHint();
     results.hidden = false;
     timeline.hidden = true;
     results.replaceChildren(h("p", { class: "rl-empty num" }, L.searching));
