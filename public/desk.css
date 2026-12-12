@@ -355,10 +355,14 @@ body.desk-on .crumb-trail {
 body.desk-on .crumbs {
   max-width: none;
   flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 body.desk-on .crumb-title {
-  max-width: 26ch;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 24ch;
 }
 
 body.desk-on .diagram-trigger-label {
@@ -547,8 +551,21 @@ body.desk-on .send-btn {
   box-shadow: 0 0 0 1px rgba(91, 140, 255, 0.5), 0 0 18px rgba(91, 140, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
+body.desk-on .attachments {
+  max-width: 100%;
+  min-width: 0;
+}
+
+body.desk-on .pinned-chips {
+  max-width: 100%;
+  min-width: 0;
+}
+
 body.desk-on .attachments .chip,
 body.desk-on .photo-chip {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   border-color: rgba(255, 255, 255, 0.10);
   background: rgba(255, 255, 255, 0.06);
   color: var(--pane-ink);
@@ -559,6 +576,17 @@ body.desk-on .pinned-chip {
   border-color: rgba(91, 140, 255, 0.45);
   background: rgba(91, 140, 255, 0.12);
   color: #C9D7FF;
+}
+
+body.desk-on .pinned-chip > span:not(.pin-glyph) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.desk-on .pinned-chip .pin-glyph,
+body.desk-on .attachments .chip .chip-x {
+  flex: none;
 }
 
 body.desk-on .photo-chip-sub {
@@ -1082,6 +1110,51 @@ body.desk-on .composer-wrap {
   container-type: inline-size;
 }
 
+/* Stylus mode has 4 extra pen/move/eraser/lasso buttons in .dock: keep them compact so they never collide with .topbar-right */
+body.desk-on.mode-stylus .topbar {
+  gap: 6px;
+}
+
+body.desk-on.mode-stylus .dock .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+
+body.desk-on.mode-stylus .dock .diagram-trigger {
+  width: 30px !important;
+}
+
+body.desk-on.mode-stylus .dock-divider {
+  margin: 0 2px;
+}
+
+body.desk-on.mode-stylus .topbar .crumbs .save-status,
+body.desk-on.mode-stylus .topbar .crumbs #prev-page,
+body.desk-on.mode-stylus .topbar .crumbs #next-page,
+body.desk-on.mode-stylus .topbar .crumbs #new-page {
+  display: none;
+}
+
+body.desk-on.mode-stylus .topbar .crumbs .crumb-title {
+  max-width: 11ch;
+}
+
+body.desk-on.mode-stylus .topbar-right {
+  gap: 6px;
+}
+
+body.desk-on.mode-stylus .topbar-right .wb-palette-btn {
+  width: 36px;
+  min-width: 36px;
+  height: 38px;
+  padding: 0;
+}
+
+body.desk-on.mode-stylus .topbar-right .input-mode-btn {
+  height: 30px;
+  padding: 0 7px;
+}
+
 @container (max-width: 760px) {
   .crumbs .save-status,
   .crumbs #new-page {
@@ -1167,22 +1240,25 @@ body.desk-on .composer-wrap {
     display: none;
   }
 
-  .topbar {
-    gap: 5px;
-  }
-
-  .topbar .icon-btn {
-    width: 30px;
-    height: 30px;
-  }
-
-  .topbar .diagram-trigger {
-    width: 30px !important;
-  }
-
-  .topbar .input-mode-btn {
+  .dock .icon-btn,
+  .crumbs .icon-btn {
+    width: 28px;
     height: 28px;
-    padding: 0 7px;
+  }
+
+  body.desk-on.mode-stylus .dock .icon-btn,
+  body.desk-on.mode-stylus .dock .diagram-trigger {
+    width: 25px !important;
+    height: 26px;
+  }
+
+  .dock .diagram-trigger {
+    width: 28px !important;
+  }
+
+  .topbar-right .input-mode-btn {
+    height: 26px;
+    padding: 0 6px;
   }
 }
 
