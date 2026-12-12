@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+node_modules
+data
+eval
+test
+moodle-extension
+*.log
+*.png
+*.jpg
+*.jpeg
+*.pdf
+*.pptx
+.DS_Store
