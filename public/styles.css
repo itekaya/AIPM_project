@@ -112,8 +112,8 @@ svg {
   top: 14px;
   left: 16px;
   right: 16px;
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
+  justify-content: space-between;
   align-items: center;
   gap: 10px;
   pointer-events: none;
@@ -129,7 +129,7 @@ body.debug-ui .topbar {
 }
 
 .dock {
-  grid-column: 2;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -2393,10 +2393,10 @@ body.debug-ui .topbar {
 }
 
 .topbar-right {
-  grid-column: 3;
-  justify-self: end;
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   min-width: 0;
 }
@@ -3373,10 +3373,12 @@ body.mode-stylus .photo-btn-label {
 
 .sp-ring-label {
   margin-top: 3px;
-  font-size: 10.5px;
-  font-weight: 600;
+  max-width: 78px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.15;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   color: var(--muted);
 }
 
@@ -3509,6 +3511,7 @@ body.mode-stylus .photo-btn-label {
   flex-wrap: wrap;
   gap: 12px;
   font-size: 12px;
+  line-height: 1;
   color: var(--muted);
 }
 
@@ -3516,6 +3519,8 @@ body.mode-stylus .photo-btn-label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  line-height: 1;
+  vertical-align: middle;
 }
 
 .sp-legend-dot {

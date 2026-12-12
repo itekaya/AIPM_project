@@ -70,7 +70,7 @@ const PRESETS = [
     },
     summarizeMeta(meta) {
       if (!Number.isFinite(meta?.Hmax)) return "";
-      return `H_max = ${meta.Hmax.toFixed(2)} m · Range R = ${meta.range.toFixed(2)} m · T = ${meta.tFlight.toFixed(2)} s`;
+      return `Peak H = ${meta.Hmax.toFixed(2)} m · Range R = ${meta.range.toFixed(2)} m · T = ${meta.tFlight.toFixed(2)} s`;
     }
   },
   {
