@@ -436,7 +436,7 @@ export function renderStudyPlan(
       }).length;
     }
 
-    // Grounded AI rationale pills for Today's Focus cards (max 2 crisp tags per card).
+    // Grounded AI rationale pills for Today's Focus cards (max 2 concise tags per card).
     function rationalesFor(item) {
       const pills = [];
       const w = weekByNum.get(item.weekNum);
@@ -446,22 +446,22 @@ export function renderStudyPlan(
       const days = plan.examDate && !isPastLocalDate(plan.examDate) ? daysUntil(plan.examDate) : null;
 
       if (kind === "flashcards" || (w && countDueCardsForWeek(w) > 0)) {
-        pills.push({ label: "Due for recall", tone: "cobalt" });
+        pills.push({ label: "Due recall", tone: "cobalt" });
       }
       if (kind === "exam" || (topic && Number(topic.weight) >= Math.max(0.12, avgWeight * 1.15)) || (prioTier === "high" && days != null && days <= 21)) {
-        pills.push({ label: "High exam weight", tone: "vermilion" });
+        pills.push({ label: "High weight", tone: "vermilion" });
       }
       if (
         (topic && (dependentsByTopic.get(topic.id) || 0) > 0 && (!w?.hasMastery || w.readinessPct < 70))
         || (w?.hasMastery && w.readinessPct < 55)
         || kind === "explain"
       ) {
-        pills.push({ label: "Prerequisite gap", tone: "ochre" });
+        pills.push({ label: "Prereq gap", tone: "ochre" });
       }
       if (!pills.length) {
         if (days != null && days <= 14) pills.push({ label: `Exam in ${days}d`, tone: "vermilion" });
-        else if (kind === "reading") pills.push({ label: "Core concept", tone: "slate" });
-        else pills.push({ label: "Recommended next", tone: "cobalt" });
+        else if (kind === "reading") pills.push({ label: "Core topic", tone: "slate" });
+        else pills.push({ label: "Next priority", tone: "cobalt" });
       }
       return pills.slice(0, 2);
     }
@@ -952,8 +952,13 @@ export function renderStudyPlan(
     function createFocusCard(item, idx) {
       const entry = registerItemObj(item);
       const completed = Boolean(entry.items[0]?.completed);
-      const kind = String(item.kind || "reading").toLowerCase();
-      const rationales = rationalesFor(item);
+      const rationales = rationalesFor(item).slice(0, 2);
+      const metaParts = [];
+      if (item.weekNum != null) metaParts.push(`W${item.weekNum}`);
+      if (item.estMinutes) metaParts.push(`${item.estMinutes}m`);
+      const metaChip = metaParts.length
+        ? h("span", { class: "sp-meta-tag week mono num" }, metaParts.join(" · "))
+        : null;
 
       const checkbox = h("input", {
         type: "checkbox",
@@ -983,9 +988,7 @@ export function renderStudyPlan(
               "div",
               { class: "sp-rationale-row" },
               rationales.map((r) => h("span", { class: `sp-rationale-pill tone-${r.tone}` }, r.label)),
-              h("span", { class: "sp-meta-tag week num" }, `W${item.weekNum}`),
-              h("span", { class: `sp-meta-tag kind-${kind}` }, formatKindLabel(kind)),
-              item.estMinutes ? h("span", { class: "sp-meta-tag mins num" }, `${item.estMinutes} min`) : null
+              metaChip
             ),
             h("h4", { class: "sp-focus-title" }, item.title || "Study block")
           )
@@ -1240,7 +1243,7 @@ export function renderStudyPlan(
         ? h("ul", { class: "sp-task-list" }, w.items.map((it) => createDrawerTaskRow(it)))
         : h("p", { class: "sp-empty-week" }, "No study tasks scheduled for this week yet.");
 
-      weekDrawer.replaceChildren(
+      weekDrawer.replaceChildren(...[
         h(
           "div",
           { class: "sp-drawer-head" },
@@ -1311,7 +1314,7 @@ export function renderStudyPlan(
           )
         ),
         drawerReaderSlot
-      );
+      ].filter(Boolean));
       weekDrawer.hidden = false;
     }
 

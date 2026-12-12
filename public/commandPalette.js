@@ -3,7 +3,7 @@
 // window "lt:palette" event (the shell's command-bar trigger).
 import { api } from "./api.js";
 import { S } from "./strings.js";
-import { h, kbd, launchWhiteboard } from "./ui.js";
+import { h, kbd, launchWhiteboard, setHandoff } from "./ui.js";
 import { createSlideViewer } from "./slideViewer.js";
 
 const P = () => S.lt.palette;
@@ -41,6 +41,8 @@ export function createCommandPalette({ go, getContext, actions = {} }) {
   let index = 0;
   let courses = null;
   const topicCache = new Map();
+  const topicInFlight = new Map();
+  let rebuildToken = 0;
   let searchTimer = 0;
   let searchToken = 0;
   let hits = [];
@@ -59,15 +61,39 @@ export function createCommandPalette({ go, getContext, actions = {} }) {
   async function loadTopics(courseId) {
     if (!courseId) return [];
     if (topicCache.has(courseId)) return topicCache.get(courseId);
-    let topics = [];
+    if (topicInFlight.has(courseId)) return topicInFlight.get(courseId);
+    const req = api(`/api/courses/${courseId}/map`)
+      .then((m) => (Array.isArray(m?.map?.topics) ? m.map.topics : []))
+      .catch(() => [])
+      .then((topics) => {
+        topicCache.set(courseId, topics);
+        topicInFlight.delete(courseId);
+        return topics;
+      });
+    topicInFlight.set(courseId, req);
+    return req;
+  }
+
+  async function openCourseTopic(courseId, topic) {
+    setHandoff({
+      courseId,
+      prompt: S.lt.map.askPrompt(topic.name),
+      mode: "ask",
+      topicId: topic.id,
+      topicName: topic.name,
+      from: "palette"
+    });
     try {
-      const m = await api(`/api/courses/${courseId}/map`);
-      topics = m?.map?.topics || [];
+      const tree = await api(`/api/courses/${courseId}`);
+      const firstPageId = tree?.notebooks?.[0]?.pages?.[0]?.id;
+      if (firstPageId) {
+        go(`#/p/${firstPageId}`);
+        return;
+      }
     } catch {
-      topics = [];
+      // Fall back to Study Plan if course tree lookup fails.
     }
-    topicCache.set(courseId, topics);
-    return topics;
+    go(`#/c/${courseId}/study-plan`);
   }
 
   function staticItems(ctx) {
@@ -94,19 +120,41 @@ export function createCommandPalette({ go, getContext, actions = {} }) {
   }
 
   async function rebuild() {
+    const token = ++rebuildToken;
     const ctx = getContext();
     const q = input.value.trim();
     const G = P().groups;
-    const [cs, topics] = await Promise.all([loadCourses(), loadTopics(ctx.courseId)]);
-    const pool = [
-      ...staticItems(ctx),
-      ...cs.map((c) => ({ group: G.courses, label: c.title, run: () => go(`#/c/${c.id}`) })),
-      ...topics.map((t) => ({
+    let cs = [];
+    let topicItems = [];
+    if (ctx.courseId) {
+      const [loadedCourses, topics] = await Promise.all([loadCourses(), loadTopics(ctx.courseId)]);
+      cs = loadedCourses;
+      topicItems = topics.map((t) => ({
         group: G.topics,
         label: t.name,
         hint: S.lt.map.ask,
         run: () => launchWhiteboard({ courseId: ctx.courseId, prompt: S.lt.map.askPrompt(t.name), topicId: t.id, topicName: t.name, from: "palette", go })
-      })),
+      }));
+    } else {
+      cs = await loadCourses();
+      const topCourses = cs.slice(0, 6);
+      const lists = await Promise.all(topCourses.map((c) => loadTopics(c.id)));
+      topCourses.forEach((c, ci) => {
+        for (const t of lists[ci] || []) {
+          topicItems.push({
+            group: G.topics,
+            label: t.name,
+            hint: c.title,
+            run: () => openCourseTopic(c.id, t)
+          });
+        }
+      });
+    }
+    if (token !== rebuildToken || !overlay) return;
+    const pool = [
+      ...staticItems(ctx),
+      ...cs.map((c) => ({ group: G.courses, label: c.title, run: () => go(`#/c/${c.id}`) })),
+      ...topicItems,
       ...hits.map((r) => ({
         group: G.search,
         label: r.ref?.title || r.ref?.documentTitle || r.text.slice(0, 60),
@@ -246,7 +294,11 @@ export function createCommandPalette({ go, getContext, actions = {} }) {
   });
   window.addEventListener("lt:palette", open);
   document.getElementById("palette-btn")?.addEventListener("click", open);
-  window.addEventListener("hashchange", () => topicCache.clear());
+  document.getElementById("wb-palette-btn")?.addEventListener("click", open);
+  window.addEventListener("hashchange", () => {
+    topicCache.clear();
+    topicInFlight.clear();
+  });
 
   return { open, close, isOpen: () => Boolean(overlay) };
 }

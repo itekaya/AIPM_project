@@ -277,7 +277,7 @@ export function renderMindMap(opts) {
       }
     }
 
-    const maxBound = Math.min(470, 175 + Math.sqrt(Math.max(1, topics.length)) * 88);
+    const maxBound = Math.min(540, 200 + Math.sqrt(Math.max(1, topics.length)) * 96);
     for (let it = 0; it < 180; it++) {
       const alpha = 1 - it / 180;
       for (let i = 0; i < nodes.length; i++) {
@@ -289,8 +289,8 @@ export function renderMindMap(opts) {
           let d2 = dx * dx + dy * dy;
           if (d2 < 1) { dx = Math.cos(i + j + 0.3); dy = Math.sin(i + j + 0.3); d2 = 1; }
           const d = Math.sqrt(d2);
-          const min = a.r + b.r + 50;
-          const f = (min * min * 0.9) / d2 + (d < min ? (min - d) * 0.22 : 0);
+          const min = a.r + b.r + 68;
+          const f = (min * min * 0.92) / d2 + (d < min ? (min - d) * 0.28 : 0);
           const fx = (dx / d) * f;
           const fy = (dy / d) * f;
           if (!a.fixed) { a.vx -= fx; a.vy -= fy; }
@@ -303,7 +303,7 @@ export function renderMindMap(opts) {
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const d = Math.hypot(dx, dy) || 1;
-        const rest = a.r + b.r + (e.kind === "start" ? 115 : 88);
+        const rest = a.r + b.r + (e.kind === "start" ? 130 : 106);
         const f = (d - rest) * 0.024;
         if (!a.fixed) { a.vx += (dx / d) * f; a.vy += (dy / d) * f; }
         b.vx -= (dx / d) * f;
@@ -334,8 +334,12 @@ export function renderMindMap(opts) {
       layers.get(d).push(t.id);
     }
     const maxL = Math.max(0, ...layers.keys());
-    // Fold ultra-deep narrow chains gracefully into a compact grid width if > 6 layers.
-    const colGap = maxL > 5 ? 168 : Math.max(175, Math.min(220, 860 / Math.max(1, maxL + 1)));
+    const maxLayerSize = Math.max(1, ...[...layers.values()].map((ids) => ids.length));
+    const staggerChain = topics.length >= 4 && maxL >= 3 && maxLayerSize <= 2;
+    // Gently stagger long narrow prerequisite chains vertically so medallions stay larger and fill the canvas harmoniously.
+    const colGap = staggerChain
+      ? (maxL >= 5 ? 154 : 168)
+      : (maxL > 5 ? 168 : Math.max(175, Math.min(220, 860 / Math.max(1, maxL + 1))));
     const rowGap = 118;
 
     const rootNode = node.get("_root");
@@ -357,7 +361,9 @@ export function renderMindMap(opts) {
       ids.forEach((id, idx) => {
         const n = node.get(id);
         n.x = d * colGap;
-        n.y = (idx - half) * rowGap;
+        n.y = staggerChain && ids.length === 1
+          ? (d % 2 === 0 ? -62 : 62)
+          : (idx - half) * rowGap;
       });
     }
   }
@@ -416,6 +422,7 @@ export function renderMindMap(opts) {
   let k = 1;
   let fitK = 1;
   let animRaf = 0;
+  let userMoved = false;
 
   const cancelAnim = () => {
     if (animRaf) { cancelAnimationFrame(animRaf); animRaf = 0; }
@@ -428,11 +435,11 @@ export function renderMindMap(opts) {
     if (layoutMode !== "week" || !activeLanes.length) return;
     for (const lane of activeLanes) {
       const g = s("g", { class: "mm-lane" });
-      g.append(
+      g.append(...[
         s("rect", { class: "mm-lane-bg", x: lane.x, y: lane.y, width: lane.w, height: lane.h, rx: 12, fill: "rgba(255,255,255,0.58)", stroke: "rgba(20,20,19,0.09)" }),
         s("text", { class: "mm-lane-head", x: lane.cx, y: lane.y + 24, "text-anchor": "middle" }, lane.label.toUpperCase()),
         lane.sub ? s("text", { class: "mm-lane-sub", x: lane.cx, y: lane.y + 42, "text-anchor": "middle" }, lane.sub.length > 22 ? `${lane.sub.slice(0, 21)}…` : lane.sub) : null
-      );
+      ].filter(Boolean));
       laneLayer.append(g);
     }
   }
@@ -735,9 +742,9 @@ export function renderMindMap(opts) {
         maxY = Math.max(maxY, l.y + l.h + 16);
       }
     }
-    const padTop = 66;
-    const padBottom = 46;
-    const padSide = 48;
+    const padTop = 54;
+    const padBottom = 54;
+    const padSide = 44;
     const availW = Math.max(160, w - padSide * 2);
     const availH = Math.max(160, hgt - padTop - padBottom);
     const rawK = Math.min(availW / Math.max(1, maxX - minX), availH / Math.max(1, maxY - minY));
@@ -745,11 +752,13 @@ export function renderMindMap(opts) {
     fitK = k;
     tx = padSide + availW / 2 - ((minX + maxX) / 2) * k;
     ty = padTop + availH / 2 - ((minY + maxY) / 2) * k;
+    userMoved = false;
     applyView();
   }
 
   function panToNode(n) {
     cancelAnim();
+    userMoved = true;
     const w = stage.clientWidth || 720;
     const hgt = stage.clientHeight || 560;
     const targetK = Math.max(0.75, Math.min(1.35, k));
@@ -776,6 +785,7 @@ export function renderMindMap(opts) {
   // Fixed zoomAt clamp: never snaps inward on zoom out!
   const zoomAt = (px, py, factor) => {
     cancelAnim();
+    userMoved = true;
     const minK = Math.min(0.45, fitK * 0.8);
     const nk = Math.max(minK, Math.min(2.6, k * factor));
     tx = px - ((px - tx) / k) * nk;
@@ -816,6 +826,7 @@ export function renderMindMap(opts) {
       drag.n.y = drag.ny0 + dy / k;
       placeNodes();
     } else {
+      userMoved = true;
       tx = drag.tx0 + dx;
       ty = drag.ty0 + dy;
       applyView();
@@ -1144,7 +1155,7 @@ export function renderMindMap(opts) {
 
   const root = h("div", { class: "mm" }, stageWrap, side);
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
-    if (stage.clientWidth > 0 && !root._fitted) {
+    if (stage.clientWidth > 0 && stage.clientHeight > 0 && (!root._fitted || !userMoved)) {
       root._fitted = true;
       fit();
     }

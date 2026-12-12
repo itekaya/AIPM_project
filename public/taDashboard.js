@@ -280,13 +280,14 @@ export function renderTaDashboard(courseId, { courseTitle = "" } = {}) {
       root.replaceChildren(h("div", { class: "faculty-loading" }, led("cobalt", true), " ", T().loading));
       return;
     }
-    root.replaceChildren(
+    root.replaceChildren(...[
       header(),
       state.error ? h("p", { class: "view-error" }, explainError(state.error)) : null,
       kpis(),
       h("div", { class: "faculty-grid" },
         h("div", { class: "fg-main" }, inspector(), hotspots()),
-        h("aside", { class: "fg-side" }, killSwitchCard(), funnel())));
+        h("aside", { class: "fg-side" }, killSwitchCard(), funnel()))
+    ].filter(Boolean));
   }
 
   paint();

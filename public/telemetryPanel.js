@@ -21,7 +21,7 @@ function fmtChf(v) {
   return n < 0.01 ? `CHF ${n.toFixed(4)}` : `CHF ${n.toFixed(3)}`;
 }
 
-export function createTelemetryPanel({ toggleBtn, panelEl, refreshBtn, getConfig = () => ({}), getCourseId = () => null }) {
+export function createTelemetryPanel({ toggleBtn, panelEl, refreshBtn, getConfig = () => ({}), getCourseId = () => null, onVisibilityChange = null }) {
   const pillLabel = toggleBtn.querySelector("[data-metrics-pill]");
   const modelEl = panelEl.querySelector("[data-metrics-model]");
   const bodyEl = panelEl.querySelector("[data-metrics-body]");
@@ -34,6 +34,7 @@ export function createTelemetryPanel({ toggleBtn, panelEl, refreshBtn, getConfig
   function setVisible(show) {
     enabled = Boolean(show);
     toggleBtn.hidden = !enabled;
+    onVisibilityChange?.(enabled);
     if (!enabled) setOpen(false);
     else refresh();
   }
@@ -148,7 +149,12 @@ export function createTelemetryPanel({ toggleBtn, panelEl, refreshBtn, getConfig
       bodyEl.replaceChildren(h("p", { class: "hud-empty" }, M().loading));
       return;
     }
-    bodyEl.replaceChildren(traceCard(), summaryCard(data), systemsCard(), error ? h("p", { class: "metrics-err" }, error) : null);
+    bodyEl.replaceChildren(...[
+      traceCard(),
+      summaryCard(data),
+      systemsCard(),
+      error ? h("p", { class: "metrics-err" }, error) : null
+    ].filter(Boolean));
   }
 
   async function refresh() {

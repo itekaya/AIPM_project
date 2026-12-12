@@ -10,7 +10,7 @@ import { accessHeaders, ensureAccess, onAccessDenied } from "./access.js";
 import { FONTS, renderPhotoDataUrl } from "./render.js";
 import { S, applyStrings } from "./strings.js";
 import { api, uploadBlob } from "./api.js";
-import { startShell } from "./shell.js";
+import { startShell, rememberPage } from "./shell.js";
 import { createPageView } from "./pageController.js";
 import { createSourceChips } from "./sourceChips.js";
 import { createSlideViewer } from "./slideViewer.js";
@@ -260,14 +260,15 @@ function syncRails() {
         bar.dataset.key = key;
         const L = S.lt.board;
         const pct = Math.round((Number(p.understanding) || 0) * (p.understanding > 1 ? 1 : 100));
-        bar.replaceChildren(
+        bar.replaceChildren(...[
           h("div", { class: "fy-meter", role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) },
             h("span", { class: "fy-fill", style: `width:${pct}%` })),
           h("span", { class: "fy-pct mono" }, L.understanding(pct)),
           h("span", { class: "fy-chip gap" }, L.gaps(p.openGapsCount || 0)),
           h("span", { class: "fy-chip err" }, L.errors(p.openErrorsCount || 0)),
           p.readyToFinish ? h("span", { class: "fy-chip ready" }, L.readyToFinish) : null,
-          (p.covered || []).length ? h("span", { class: "fy-covered" }, (p.covered || []).slice(0, 6).map((c) => h("span", { class: "fy-tag" }, String(c.name || c.label || c)))) : null);
+          (p.covered || []).length ? h("span", { class: "fy-covered" }, (p.covered || []).slice(0, 6).map((c) => h("span", { class: "fy-tag" }, String(c.name || c.label || c)))) : null
+        ].filter(Boolean));
       }
     }
   }
@@ -369,8 +370,27 @@ if (DEBUG_UI) {
 }
 
 // Optional Live Telemetry pill & collapsible popover (?metrics=1 or Alt+M during live demos).
+// Dynamically docked into the active view's top bar so zero bottom-corner floating occlusions occur.
+const viewPageEl = $("#view-page");
+const metricsToggleBtn = $("#metrics-toggle");
+
+function dockMetricsToggle() {
+  if (!metricsToggleBtn) return;
+  let target = document.body;
+  if (viewPageEl && !viewPageEl.hidden) {
+    target = $("#view-page .topbar-right") || document.body;
+  } else {
+    const slot = [...document.querySelectorAll("[data-metrics-slot]")]
+      .find((el) => !el.closest("[hidden]"));
+    if (slot) target = slot;
+  }
+  if (metricsToggleBtn.parentElement !== target) {
+    target.append(metricsToggleBtn);
+  }
+}
+
 const telemetryPanel = createTelemetryPanel({
-  toggleBtn: $("#metrics-toggle"),
+  toggleBtn: metricsToggleBtn,
   panelEl: $("#metrics-panel"),
   refreshBtn: $("#metrics-refresh"),
   getConfig: () => appConfig,
@@ -379,9 +399,14 @@ const telemetryPanel = createTelemetryPanel({
     if (pageCid) return pageCid;
     const m = location.hash.match(/^#\/c\/([^/?#]+)/);
     return m ? decodeURIComponent(m[1]) : null;
-  }
+  },
+  onVisibilityChange: () => dockMetricsToggle()
 });
+window.addEventListener("lt:view-rendered", dockMetricsToggle);
+window.addEventListener("hashchange", dockMetricsToggle);
+$("#wb-palette-btn")?.addEventListener("click", () => window.dispatchEvent(new CustomEvent("lt:palette")));
 if (METRICS_UI) telemetryPanel.setVisible(true);
+dockMetricsToggle();
 
 // ---------- Mode A (Laptop + Photo) vs Mode B (Stylus Canvas) ----------
 
@@ -492,7 +517,7 @@ $("#clear").addEventListener("click", clearAll);
 $("#region-remove").addEventListener("click", () => board.dropSelection());
 selectTool("pen");
 
-const pageVisible = () => !$("#view-page").hidden;
+const pageVisible = () => !viewPageEl.hidden;
 
 window.addEventListener("keydown", (e) => {
   // Alt+M (metrics HUD) works on every screen, not only the whiteboard.
@@ -544,7 +569,6 @@ window.addEventListener("paste", (e) => {
 });
 
 // Ergonomic desktop drag-and-drop directly onto the canvas (Mode A attaches to composer; Mode B places on canvas).
-const viewPageEl = $("#view-page");
 let dragDepth = 0;
 const showDropOverlay = (show) => {
   if (dropOverlayEl) dropOverlayEl.hidden = !show;
@@ -664,6 +688,11 @@ pageView = createPageView({
     autosize();
     syncPlaceholder();
     updateComposer();
+    rememberPage(page?.id || pageView.getPageId(), {
+      title: page?.title || "",
+      courseTitle: page?.courseTitle || ""
+    });
+    dockMetricsToggle();
     telemetryPanel.refresh();
     refreshKillSwitch();
   }

@@ -266,7 +266,7 @@ export const S = {
     map: "A concept map of the course. Bigger bubbles weigh more on exams, colors show your mastery, and arrows show prerequisites.",
     notebooks: "Your whiteboards. Write with a stylus, snap or drop a photo of paper math, insert verified graphs, and get Socratic hints.",
     practice: "On demand: spaced-repetition flashcards, Audio Train Mode, and verified mock exams.",
-    ta: "B2B professor & TA governance console: instant AI kill switch, live latency & cost telemetry, flagged hint queue, and anonymous misconception hotspots."
+    ta: "Professor & TA governance console: instant AI kill switch, live latency & cost telemetry, flagged hint queue, and anonymous misconception hotspots."
   },
   practiceNeedsMap: "Flashcards and mock exams are built from the course map. Add your material first and wait for the map.",
   newExamBtn: "New mock exam…",
