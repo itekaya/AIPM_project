@@ -138,8 +138,9 @@ function updateComposer() {
     sendBtn.setAttribute("aria-label", busy ? S.stopLabel : S.sendLabel);
   }
   const checkBtn = $("#check-work");
-  checkBtn.hidden = state.mode === "explain" || (state.inputMode === "laptop" && !hasCheckableInk && !hasCheckableImage);
-  checkBtn.disabled = state.examLocked || state.waiting || Boolean(reviewMode?.isBusy()) || !(hasCheckableInk || hasCheckableImage);
+  const hasTypedWork = state.inputMode === "laptop" && promptEl.value.trim().length > 0;
+  checkBtn.hidden = state.mode === "explain";
+  checkBtn.disabled = state.examLocked || state.waiting || Boolean(reviewMode?.isBusy()) || !(hasCheckableInk || hasCheckableImage || hasTypedWork);
   if (photoActionsEl) photoActionsEl.hidden = state.mode === "explain";
   photoBtn.hidden = state.mode === "explain";
   photoBtn.disabled = state.examLocked || state.waiting;
@@ -229,7 +230,12 @@ const telemetryPanel = createTelemetryPanel({
   panelEl: $("#metrics-panel"),
   refreshBtn: $("#metrics-refresh"),
   getConfig: () => appConfig,
-  getCourseId: () => pageView?.getCourseId?.() || null
+  getCourseId: () => {
+    const pageCid = pageView?.getCourseId?.();
+    if (pageCid) return pageCid;
+    const m = location.hash.match(/^#\/c\/([^/?#]+)/);
+    return m ? decodeURIComponent(m[1]) : null;
+  }
 });
 if (METRICS_UI) telemetryPanel.setVisible(true);
 
@@ -648,6 +654,14 @@ $("#check-work").addEventListener("click", () => {
       state.pendingPhoto = { dataUrl: c.toDataURL("image/jpeg", 0.88), file: null, name: "Canvas image" };
     }
     if (!promptEl.value.trim()) promptEl.value = S.checkWorkPhotoPrompt;
+    send();
+    return;
+  }
+  if (state.inputMode === "laptop" && promptEl.value.trim()) {
+    const typed = promptEl.value.trim();
+    if (!typed.toLowerCase().startsWith("please check my work")) {
+      promptEl.value = `${S.checkWorkPhotoPrompt}\n\n${typed}`;
+    }
     send();
     return;
   }
