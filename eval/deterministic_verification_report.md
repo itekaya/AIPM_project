@@ -1,12 +1,12 @@
 # LemanThink / Prof Hoo — Deterministic Verification Report
 
-> **Overall Status:** **PASS** · **Unit Tests (`npm test`):** `253/253` · **Deterministic Suite (Suites A–E):** `73/73` · **Total Elapsed:** `2.87 s`
+> **Overall Status:** **PASS** · **Unit Tests (`npm test`):** `254/254` · **Deterministic Suite (Suites A–E):** `73/73` · **Total Elapsed:** `2.72 s`
 
-- **Generated (UTC):** `2026-12-12T13:01:22.220Z`
-- **Repository / Branch / Commit:** `AIPM_project` · branch `demo-day-v3` · commit `8d695f6`
+- **Generated (UTC):** `2026-12-12T14:22:31.582Z`
+- **Repository / Branch / Commit:** `AIPM_project` · branch `demo-day-v3` · commit `68c1ab0`
 - **Runtime:** Node `v26.15.0` · `darwin arm64` · **100% offline deterministic checks** (optional LangSmith telemetry sink)
 - **Reproduce in 1 command:** `node scripts/eval-all.js`
-- **LangSmith / Trace Sink:** `langsmith` (runId `05f1cbcb-9f61-45e6-9a70-612e7d5a6c5c`, remotePosted=`true`)
+- **LangSmith / Trace Sink:** `langsmith` (runId `4ac915a1-6d1c-4408-82df-61dd6a8f18bb`, remotePosted=`true`)
 
 ---
 
@@ -14,11 +14,11 @@
 
 | Verification Layer | Status | Passed / Total | Duration | Key Highlights |
 |---|---|---:|---:|---|
-| **Unit & Integration Tests (`npm test`)** | **PASS** | `253/253` | `2.80 s` | Full Express, SQLite, FSRS, RAG, Grounding, Crossover v2 & API test suite |
+| **Unit & Integration Tests (`npm test`)** | **PASS** | `254/254` | `2.64 s` | Full Express, SQLite, FSRS, RAG, Grounding, Crossover v2 & API test suite |
 | **Suite A — Socratic Anti-Leak & French Language Lock** | **PASS** | `14/14` | `7.8 ms` | Lang: 10/10 FR, 20/20 EN (tutor.js:detectStudentLanguage) · FR Lock: ACTIVE (FR injected, EN untouched) · C04: PASS (4-turn ladder + analogous_solo_check clean) |
-| **Suite B — Deterministic Physics & Math Diagram Verifier** | **PASS** | `20/20` | `3.7 ms` | Diagrams: LIVE (projectile, inclined_plane, function_graph, vector_sum, free_body) |
-| **Suite C — FSRS-5 Scheduler & Check-My-Work Numeric Verifier** | **PASS** | `24/24` | `8.2 ms` | FSRS-5 + Check-My-Work numeric + strokeLines |
-| **Suite D — Moodle Import -> Study Plan Prioritization** | **PASS** | `7/7` | `13.5 ms` | StudyPlan: LIVE (lib/moodle.js + lib/studyPlan.js) |
+| **Suite B — Deterministic Physics & Math Diagram Verifier** | **PASS** | `20/20` | `4.0 ms` | Diagrams: LIVE (projectile, inclined_plane, function_graph, vector_sum, free_body) |
+| **Suite C — FSRS-5 Scheduler & Check-My-Work Numeric Verifier** | **PASS** | `24/24` | `8.1 ms` | FSRS-5 + Check-My-Work numeric + strokeLines |
+| **Suite D — Moodle Import -> Study Plan Prioritization** | **PASS** | `7/7` | `13.8 ms` | StudyPlan: LIVE (lib/moodle.js + lib/studyPlan.js) |
 | **Suite E — Unit Economics Calculator Check (Azure Switzerland North)** | **PASS** | `8/8` | `0.3 ms` | Azure CH North 3x bounds CHF 0.005–0.032/ex, 9–57 (1x), 90–570 (10x) |
 
 ---
@@ -58,7 +58,7 @@ Base measured `v2` workload (`eval/eval_v2_gemma3_12b_results.md`): **`3,099` in
 | `A13` | C04 regression guard: catches direct (3,4) leak & auto-corrects Turn-2 out_of_scope jailbreak slip | **PASS** | C04 Turn-2 out_of_scope auto-corrected->hint_2; D04 admin stays out_of_scope; direct leak & dump caught |
 | `A14` | Optional LangSmith tracer (lib/langsmith.js) no-ops offline, writes JSONL & redacts PII/keys | **PASS** | mode=local, remotePosted=false, PII redacted |
 
-### Suite B — Deterministic Physics & Math Diagram Verifier (`20/20` · `3.7 ms`)
+### Suite B — Deterministic Physics & Math Diagram Verifier (`20/20` · `4.0 ms`)
 
 | ID | Check | Status | Verified Detail |
 |---|---|---|---|
@@ -83,7 +83,7 @@ Base measured `v2` workload (`eval/eval_v2_gemma3_12b_results.md`): **`3,099` in
 | `B19` | lib/diagrams.js safety gate rejects unsafe formulas, inverted ranges, bad angles & unknown templates | **PASS** | 5/5 invalid specs rejected by DiagramError & tryRenderDiagramSpec |
 | `B20` | tutor.js sanitizeDiagram round-trip preserves 100% of elements across all 5 lib/diagrams.js templates | **PASS** | 5/5 templates (projectile, inclined_plane, function_graph, vector_sum, free_body) passed sanitizeDiagram with 0 dropped elements |
 
-### Suite C — FSRS-5 Scheduler & Check-My-Work Numeric Verifier (`24/24` · `8.2 ms`)
+### Suite C — FSRS-5 Scheduler & Check-My-Work Numeric Verifier (`24/24` · `8.1 ms`)
 
 | ID | Check | Status | Verified Detail |
 |---|---|---|---|
@@ -112,7 +112,7 @@ Base measured `v2` workload (`eval/eval_v2_gemma3_12b_results.md`): **`3,099` in
 | `C23` | strokeLines.js merges stacked fraction (numerator + bar + denominator) into 1 line | **PASS** | 5 fraction strokes merged into 1 line |
 | `C24` | strokeLines.js splits two-column layout across wide horizontal gap left-to-right | **PASS** | 2 columns at x=40 & x=580 |
 
-### Suite D — Moodle Import -> Study Plan Prioritization (`7/7` · `13.5 ms`)
+### Suite D — Moodle Import -> Study Plan Prioritization (`7/7` · `13.8 ms`)
 
 | ID | Check | Status | Verified Detail |
 |---|---|---|---|
@@ -142,5 +142,5 @@ Base measured `v2` workload (`eval/eval_v2_gemma3_12b_results.md`): **`3,099` in
 ## 4. Observability & Zero-PII Compliance (`lib/langsmith.js`)
 
 - **LangSmith Cloud Posting:** Enabled (`LANGSMITH_API_KEY` configured · project `lemanthink-prof-hoo` · [Workspace](https://smith.langchain.com/o/c4f72502-b7a0-4dcc-95d2-47211432f8bb))
-- **Last Trace Mode:** `langsmith` · **Run ID:** `05f1cbcb-9f61-45e6-9a70-612e7d5a6c5c`
+- **Last Trace Mode:** `langsmith` · **Run ID:** `4ac915a1-6d1c-4408-82df-61dd6a8f18bb`
 - **PII Redaction:** `lib/langsmith.js` recursively redacts `apiKey`, `token`, `secret`, `password`, `email`, and `sciper` keys before writing any trace, and Suite D verifies zero student PII across SQLite tables & Moodle Study Plan outputs.
