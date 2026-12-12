@@ -510,7 +510,7 @@ async function renderCourse(root, courseId, go, wantedTab) {
           onSyncMoodle: openSync
         }));
     },
-    materials: () => panes.materials.append(h("p", { class: "tab-intro" }, S.tabIntro.materials), renderMaterials(courseId)),
+    materials: () => panes.materials.replaceChildren(h("p", { class: "tab-intro" }, S.tabIntro.materials), renderMaterials(courseId, { go, openWhiteboard })),
     map: () => panes.map.append(
       h("p", { class: "tab-intro" }, S.tabIntro.map),
       renderSearch(courseId),
@@ -576,7 +576,9 @@ async function renderCourse(root, courseId, go, wantedTab) {
     for (const c of courses) if (c.id !== courseId) switcher.append(h("option", { value: c.id }, c.title));
   }).catch(() => {});
 
-  const needsSetup = !(progress.turns >= 1 || progress.documents >= 1 || (progress.moodleWeeks ?? 0) >= 1 || progress.hasMap);
+  const hasMaterial = (progress.documents ?? 0) >= 1 || (progress.moodleWeeks ?? 0) >= 1;
+  const hasTriedWhiteboard = (progress.turns ?? 0) >= 1 || (progress.explainSessions ?? 0) >= 1;
+  const needsSetup = !(hasMaterial && progress.hasMap && hasTriedWhiteboard);
 
   root.replaceChildren(
     h("div", { class: "view-inner course-view" },
