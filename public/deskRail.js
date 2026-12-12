@@ -94,7 +94,7 @@ async function loadCourse(api, courseId) {
     get(`/api/courses/${courseId}/moodle-weeks`),
     get(`/api/courses/${courseId}/study-plan`),
     courseDocuments(courseId, { fresh: true }).catch(() => []),
-    get(`/api/courses/${courseId}/map`),
+    get(`/api/courses/${courseId}/map?optional=1`),
     get(`/api/courses/${courseId}/mastery`),
     get(`/api/courses/${courseId}/exercises`)
   ]);
