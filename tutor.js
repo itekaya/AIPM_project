@@ -553,9 +553,14 @@ export async function runTurn(deps, input, { temperature, maxTokens, promptVaria
     if (!page) throw new TutorError("This page no longer exists. Go back to the course and open it again.", { status: 404 });
     const { courseId, notebookId, courseTitle } = page.page;
     const context = await buildContext(deps, { courseId, text: input.text, inkImage: input.inkImage, regionImage: input.regionImage, regionSources: input.regionSources });
+    // The conversation is shared by the notebook, but the hint ladder belongs to one problem: turns of
+    // other pages (or every earlier turn after "New problem", input.resetHints) do not count as hints.
+    const history = recentTurns(deps.storage.db, notebookId, { mode: "ask" }).map((t) => (
+      input.resetHints === true || (t.page_id && t.page_id !== input.pageId) ? { ...t, hint_level: 0, turn_stage: null } : t
+    ));
     full = {
       ...input,
-      history: recentTurns(deps.storage.db, notebookId, { mode: "ask" }),
+      history,
       context: { ...context, courseTitle },
       _enableFreehandDiagram: allowFreehand,
       _variant: variant,

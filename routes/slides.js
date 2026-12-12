@@ -14,7 +14,12 @@ export function slidesRouter({ storage }) {
     if (!documentId) {
       const documents = docs.listDocuments(db, req.params.id)
         .filter((d) => d.status === "ready")
-        .map((d) => ({ id: d.id, title: d.title || d.filename, filename: d.filename, type: d.type, pageCount: d.pageCount }));
+        .map((d) => {
+          // Additive metadata (never filters rows): Moodle documents have no doc_pages and are read as lecture notes.
+          const source = String(d.blobSha || "").startsWith("moodle:") ? "moodle" : "upload";
+          const rendered = db.prepare("SELECT COUNT(*) AS n FROM doc_pages WHERE document_id = ?").get(d.id).n;
+          return { id: d.id, title: d.title || d.filename, filename: d.filename, type: d.type, pageCount: d.pageCount, source, hasPages: rendered > 0 };
+        });
       return res.json({ documents });
     }
     const doc = docs.getDocument(db, documentId);

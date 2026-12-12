@@ -50,8 +50,10 @@ export function telemetryRouter({ storage, logger = console }) {
     res.json(out);
   });
 
+  // ?courseId=<id> returns the effective state for that course (global wins when enabled).
   r.get("/api/admin/killswitch", (req, res) => {
-    res.json(getKillSwitch(storage));
+    const courseId = typeof req.query.courseId === "string" ? req.query.courseId : null;
+    res.json(getKillSwitch(storage, { courseId }));
   });
 
   r.post("/api/admin/killswitch", express.json({ limit: "8kb" }), (req, res) => {
@@ -60,7 +62,8 @@ export function telemetryRouter({ storage, logger = console }) {
     }
     const state = setKillSwitch(storage, {
       enabled: req.body.enabled,
-      reason: req.body.reason || ""
+      reason: req.body.reason || "",
+      courseId: typeof req.body.courseId === "string" ? req.body.courseId : null
     }, logger);
     res.json(state);
   });

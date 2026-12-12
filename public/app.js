@@ -21,6 +21,8 @@ import { createReviewMode } from "./reviewMode.js";
 import { createTelemetryPanel } from "./telemetryPanel.js";
 import { createWebcamModal } from "./webcamModal.js";
 import { createDiagramPopover } from "./diagramPopover.js";
+import { takeHandoff, h } from "./ui.js";
+import { createCommandPalette } from "./commandPalette.js";
 
 applyStrings();   // fills the static HTML from strings.js before anything reads it
 const $ = (sel) => document.querySelector(sel);
@@ -89,7 +91,11 @@ const state = {
   waiting: false,
   token: 0,
   cancel: null,
-  startupNoticeShown: false
+  startupNoticeShown: false,
+  pinnedSlides: [],      // [{documentId, page, title}] max 2: sent as regionSources with the next message
+  resetHintsNext: false, // "New problem": the next turn starts a fresh hint ladder
+  lastStage: null,       // last tutor turn: { hintLevel, maxHints, turnStage, guardrail, language }
+  killSwitch: null       // { reason } while course staff paused the tutor
 };
 let reviewMode = null;    // "Check my work", created further down
 let sourceChips = null;   // created further down; Board renders before that
@@ -123,13 +129,16 @@ function updateComposer() {
   const hasPhoto = Boolean(state.pendingPhoto);
   const hasRegion = Boolean(board.selection);
   const hasInk = board.pendingInk().length > 0;
-  const hasBoardImages = board.images.length > 0;
+  const hasBoardImages = board.images.some((im) => !im.source);
   const hasCheckableInk = hasRegion ? board.strokesInSelection(board.selection).length > 0 : hasInk;
   const hasCheckableImage = hasPhoto || hasBoardImages;
+  const hasPinned = state.mode === "ask" && state.pinnedSlides.length > 0;
   photoChip.hidden = !hasPhoto;
   regionChip.hidden = !hasRegion;
   inkChip.hidden = !hasInk;
-  attachmentsEl.hidden = !hasPhoto && !hasRegion && !hasInk;
+  attachmentsEl.hidden = !hasPhoto && !hasRegion && !hasInk && !hasPinned;
+  renderPinned();
+  syncRails();
   const busy = state.waiting || board.isWriting(state.lastItem);
   const mode = busy ? "stop" : "send";
   if (sendBtn.dataset.mode !== mode) {
@@ -149,7 +158,142 @@ function updateComposer() {
     webcamBtn.disabled = state.examLocked || state.waiting;
   }
   if (diagramBtn) diagramBtn.disabled = state.examLocked;
-  sendBtn.disabled = state.examLocked || (!busy && !promptEl.value.trim() && !hasPhoto && !hasRegion && !hasInk);
+  const paused = Boolean(state.killSwitch);
+  composer.classList.toggle("paused", paused);
+  composer.classList.toggle("thinking", state.waiting);
+  sendBtn.disabled = state.examLocked || (!busy && (paused || (!promptEl.value.trim() && !hasPhoto && !hasRegion && !hasInk)));
+  if (paused) checkBtn.disabled = true;
+}
+
+// ---------- pinned slides (Ask Prof Hoo from the reference drawer) ----------
+
+function renderPinned() {
+  const box = $("#pinned-chips");
+  if (!box) return;
+  const list = state.mode === "ask" ? state.pinnedSlides : [];
+  const key = list.map((p) => `${p.documentId}:${p.page}`).join("|");
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren(...list.map((p, i) => h("span", { class: "chip pinned-chip" },
+    h("span", { class: "pin-glyph", "aria-hidden": "true" }, "▣"),
+    h("span", {}, S.lt.reader.pinned(`${p.title || S.lt.reader.slide} · p.${p.page}`)),
+    h("button", { type: "button", class: "chip-x", "aria-label": S.lt.reader.unpin, onclick: () => {
+      state.pinnedSlides.splice(i, 1);
+      updateComposer();
+    } }, "×"))));
+}
+
+function pinSlide(ref) {
+  if (!ref?.documentId) return;
+  const k = `${ref.documentId}:${ref.page || 1}`;
+  if (!state.pinnedSlides.some((p) => `${p.documentId}:${p.page}` === k)) {
+    if (state.pinnedSlides.length >= 2) {
+      showMessage(S.lt.reader.pinnedLimit);
+      state.pinnedSlides.shift();
+    }
+    state.pinnedSlides.push({ documentId: ref.documentId, page: ref.page || 1, title: ref.title || ref.documentTitle || "" });
+  }
+  if (state.mode !== "ask") switchMode("ask");
+  updateComposer();
+  promptEl.focus();
+}
+
+// ---------- Socratic rail (Ask) and Feynman bar (Explain) ----------
+
+const STAGE_ORDER = ["concept", "hint_1", "hint_2", "hint_3", "analogous_solo_check", "completed"];
+
+function stageIndex(st) {
+  if (!st) return -1;
+  if (st.turnStage === "completed") return 5;
+  if (st.turnStage === "analogous_solo_check") return 4;
+  const lvl = Number(st.hintLevel) || 0;
+  if (lvl >= 1) return Math.min(3, lvl);
+  return 0;
+}
+
+function syncRails() {
+  const rail = $("#socratic-rail");
+  const bar = $("#feynman-bar");
+  if (rail) {
+    const show = state.mode === "ask" && !state.examLocked && Boolean(state.lastStage) && !state.killSwitch;
+    rail.hidden = !show;
+    if (show) {
+      const st = state.lastStage;
+      const key = JSON.stringify([st, state.resetHintsNext]);
+      if (rail.dataset.key !== key) {
+        rail.dataset.key = key;
+        const idx = state.resetHintsNext ? -1 : stageIndex(st);
+        const L = S.lt.board;
+        const chip = (label, onclick, extra = "") => h("button", { type: "button", class: `rail-chip ${extra}`, onclick }, label);
+        const ask = (prompt) => () => {
+          promptEl.value = prompt;
+          autosize();
+          updateComposer();
+          promptEl.focus();
+        };
+        rail.replaceChildren(
+          h("ol", { class: "rail-steps" }, STAGE_ORDER.map((s, i) => h("li", {
+            class: `rail-step${i < idx ? " done" : ""}${i === idx ? " current" : ""}`
+          }, h("span", { class: "rail-dot", "aria-hidden": "true" }), h("span", { class: "rail-label" }, L.stages[s])))),
+          h("div", { class: "rail-meta" },
+            st.guardrail ? h("span", { class: "rail-badge guard", title: st.guardrail }, "⛨ ", L.guardrail) : null,
+            st.language ? h("span", { class: "rail-badge lang" }, String(st.language).toUpperCase()) : null),
+          h("div", { class: "rail-chips" },
+            idx >= 1 && idx < 4 ? chip(L.nextHint, ask(L.nextHintPrompt), "primary") : null,
+            chip(L.similar, ask(L.similarPrompt)),
+            chip(L.checkStep, ask(L.checkStepPrompt)),
+            chip(L.newProblem, () => {
+              state.resetHintsNext = true;
+              showMessage(L.newProblemToast);
+              updateComposer();
+              promptEl.focus();
+            }, "ghost")));
+      }
+    }
+  }
+  if (bar) {
+    const p = state.mode === "explain" ? explainMode?.progress?.() : null;
+    bar.hidden = !p;
+    if (p) {
+      const key = JSON.stringify(p);
+      if (bar.dataset.key !== key) {
+        bar.dataset.key = key;
+        const L = S.lt.board;
+        const pct = Math.round((Number(p.understanding) || 0) * (p.understanding > 1 ? 1 : 100));
+        bar.replaceChildren(
+          h("div", { class: "fy-meter", role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) },
+            h("span", { class: "fy-fill", style: `width:${pct}%` })),
+          h("span", { class: "fy-pct mono" }, L.understanding(pct)),
+          h("span", { class: "fy-chip gap" }, L.gaps(p.openGapsCount || 0)),
+          h("span", { class: "fy-chip err" }, L.errors(p.openErrorsCount || 0)),
+          p.readyToFinish ? h("span", { class: "fy-chip ready" }, L.readyToFinish) : null,
+          (p.covered || []).length ? h("span", { class: "fy-covered" }, (p.covered || []).slice(0, 6).map((c) => h("span", { class: "fy-tag" }, String(c.name || c.label || c)))) : null);
+      }
+    }
+  }
+}
+
+// ---------- kill switch banner ----------
+
+function setKillSwitch(ks) {
+  state.killSwitch = ks && ks.enabled ? { reason: ks.reason || "" } : null;
+  const banner = $("#ks-banner");
+  if (banner) {
+    banner.hidden = !state.killSwitch;
+    $("#ks-banner-reason").textContent = state.killSwitch ? (state.killSwitch.reason || S.lt.board.ksDefault) : "";
+  }
+  updateComposer();
+}
+
+async function refreshKillSwitch() {
+  const courseId = pageView?.getCourseId?.();
+  if (!courseId) return setKillSwitch(null);
+  try {
+    const ks = await api(`/api/admin/killswitch?courseId=${encodeURIComponent(courseId)}`);
+    setKillSwitch(ks?.killSwitch || ks);
+  } catch {
+    // Unknown state: do not block the student; a 503 on send still shows the banner.
+  }
 }
 
 // Stops the tutor: cancels a pending answer (the message goes back into the box), or stops the
@@ -351,17 +495,22 @@ selectTool("pen");
 const pageVisible = () => !$("#view-page").hidden;
 
 window.addEventListener("keydown", (e) => {
+  // Alt+M (metrics HUD) works on every screen, not only the whiteboard.
+  if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === "KeyM" || e.key.toLowerCase() === "m")) {
+    e.preventDefault();
+    telemetryPanel.toggleEnabled();
+    return;
+  }
   if (!pageVisible()) return;
   if (e.key === "Escape" && slidePicker?.isOpen?.()) {
     slidePicker.close();
     return;
   }
-  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "m") {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target?.isContentEditable) return;
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && slidePicker?.handleKey?.(e)) {
     e.preventDefault();
-    telemetryPanel.toggleEnabled();
     return;
   }
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && !e.shiftKey && e.key.toLowerCase() === "z") {
     e.preventDefault();
@@ -486,36 +635,66 @@ pageView = createPageView({
       // Ignore storage failures.
     }
     const initialMode = requestedMode === "explain" ? "explain" : (page?.mode === "explain" ? "explain" : "ask");
-    switchMode(initialMode, { save: false });
     state.token++; // an answer still pending for the previous page is dropped
     if (state.waiting) setWaiting(false);
+    state.pinnedSlides = [];
+    state.lastStage = null;
+    state.resetHintsNext = false;
+    reviewMode?.abort?.();
     promptEl.value = "";
+    // Hand-off from Study Plan / Knowledge Atlas / Materials / Exam Autopsy / ?ask=: prefill, never auto-send.
+    const handoff = takeHandoff();
+    let askPrefill = handoff?.prompt || "";
+    try {
+      const legacy = sessionStorage.getItem("lemanthink-prefill-ask");
+      if (legacy) {
+        sessionStorage.removeItem("lemanthink-prefill-ask");
+        if (!askPrefill) askPrefill = legacy;
+      }
+    } catch { /* storage blocked */ }
+    const mode = handoff?.mode === "explain" ? "explain" : initialMode;
+    switchMode(mode, { save: false }).then(() => {
+      if (mode === "explain" && handoff?.topicId) explainMode.startTopic?.(handoff.topicId, handoff.topicName);
+    });
+    if (askPrefill && mode === "ask") {
+      promptEl.value = askPrefill;
+      showMessage(S.lt.board.handoffAsk);
+      setTimeout(() => promptEl.focus(), 60);
+    }
     autosize();
     syncPlaceholder();
     updateComposer();
     telemetryPanel.refresh();
+    refreshKillSwitch();
   }
 });
 
 // ---------- course slides: chips, picker, viewer, mode switch ----------
 
+async function pinToCanvas(img) {
+  if (state.examLocked) return showMessage(S.lt.board.examLocked);
+  if (await board.insertImage(img)) showMessage(S.slideAdded);
+}
 const slideViewer = createSlideViewer({
   getCourseId: () => pageView.getCourseId(),
-  async onInsert(img) {
-    if (await board.insertImage(img)) showMessage(S.slideAdded);
-  }
+  onInsert: pinToCanvas,
+  onAsk: (ref) => pinSlide(ref)
 });
 slidePicker = createSlidePicker({
   panelEl: $("#slide-picker"),
   getCourseId: () => pageView.getCourseId(),
   viewer: slideViewer,
-  onOpen: () => diagramPopover?.close()
+  onOpen: () => diagramPopover?.close(),
+  onAsk: (ref) => pinSlide(ref),
+  onPin: pinToCanvas,
+  onToggle: (open) => $("#slides-btn")?.setAttribute("aria-pressed", String(open))
 });
 sourceChips = createSourceChips({
   board,
   overlayEl: $("#overlay"),
   tooltip: S.openSlide,
-  onOpen: (src) => slideViewer.open({ documentId: src.documentId, page: src.page || 1 }),
+  // Source chips open in the docked reference drawer (Moodle sources fall back to lecture notes there).
+  onOpen: (src) => slidePicker.show({ documentId: src.documentId, page: src.page || 1, title: src.title }),
   async onFlag(item, reason = "other") {
     const c = item.content || {};
     const body = { reason };
@@ -556,12 +735,28 @@ const examPage = createExamPage({
   onExamPage(isExam) {
     $(".mode-switch").hidden = isExam;
     $("#clear").hidden = isExam;
-    if (diagramBtn) diagramBtn.hidden = isExam;
-    if (isExam) diagramPopover?.close();
+    // Closed book: course reference and Diagram Lab are locked on exam pages.
+    if (diagramBtn) {
+      diagramBtn.hidden = isExam;
+      diagramBtn.disabled = isExam;
+    }
+    const slidesBtn = $("#slides-btn");
+    if (slidesBtn) {
+      slidesBtn.disabled = isExam;
+      slidesBtn.title = isExam ? S.lt.board.examLocked : "";
+    }
+    slidePicker.setLocked?.(isExam);
+    if (isExam) {
+      diagramPopover?.close();
+      slidePicker.close?.();
+      state.pinnedSlides = [];
+    }
   }
 });
-$("#slides-btn").addEventListener("click", () => slidePicker.toggle());
-$("#slide-picker-close").addEventListener("click", () => slidePicker.toggle());
+// The drawer's own close button (#slide-picker-close) is wired inside slidePicker.js.
+$("#slides-btn").addEventListener("click", () => {
+  if (!$("#slides-btn").disabled) slidePicker.toggle();
+});
 
 function setMode(mode) {
   for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
@@ -584,6 +779,8 @@ explainMode = createExplainMode({
 async function switchMode(mode, { save = true } = {}) {
   state.mode = mode;
   setMode(mode);
+  // A photo attached in Ask mode must never leak into an Explain turn (Explain ignores photos).
+  if (mode === "explain" && state.pendingPhoto) clearPhoto();
   await explainMode.setActive(mode === "explain");
   syncPlaceholder();
   updateComposer();
@@ -598,7 +795,9 @@ $("#explain-finish").addEventListener("click", async () => {
     const result = await explainMode.finish();
     setWaiting(false);
     const isLaptopMode = state.inputMode === "laptop";
-    const reply = appConfig.enableFreehandDiagram ? result.reply : { ...result.reply, diagram: null };
+    const scoreLine = scorecardText(result);
+    const baseReply = appConfig.enableFreehandDiagram ? result.reply : { ...result.reply, diagram: null };
+    const reply = scoreLine ? { ...baseReply, text: `${scoreLine}\n\n${baseReply.text || ""}` } : baseReply;
     state.lastItem = board.addTutorReply(reply, "", anchor, {
       mode: "explain",
       card: isLaptopMode,
@@ -614,6 +813,18 @@ $("#explain-finish").addEventListener("click", async () => {
   }
 });
 setMode("ask");
+
+// One-line Feynman scorecard written above the teacher-voice summary.
+function scorecardText(result) {
+  const score = result?.score;
+  const topics = Array.isArray(result?.topicsToReview) ? result.topicsToReview.filter(Boolean) : [];
+  if (score == null && !topics.length) return "";
+  const pct = score == null ? null : Math.round(Number(score) <= 1 ? Number(score) * 100 : Number(score));
+  const parts = [];
+  if (pct != null && Number.isFinite(pct)) parts.push(`${S.lt.board.scoreTitle}: ${pct}%`);
+  if (topics.length) parts.push(`${S.lt.board.reviewNext}: ${topics.slice(0, 3).map((t) => t.name || t).join(", ")}`);
+  return parts.join(" — ");
+}
 
 reviewMode = createReviewMode({
   board,
@@ -640,8 +851,10 @@ $("#check-work").addEventListener("click", () => {
     send();
     return;
   }
-  if (board.images.length > 0) {
-    const lastImg = board.images[board.images.length - 1];
+  // Only the student's own photos count as "work": course slides pinned on the page are reference material.
+  const ownImages = board.images.filter((im) => !im.source);
+  if (ownImages.length > 0) {
+    const lastImg = ownImages[ownImages.length - 1];
     if (lastImg?.img?.complete && lastImg.img.naturalWidth) {
       const c = document.createElement("canvas");
       const scale = Math.min(1, 1024 / Math.max(lastImg.img.naturalWidth, lastImg.img.naturalHeight));
@@ -692,7 +905,21 @@ ensureAccess().then(() => {
   keyPanel.poll();
   telemetryPanel.refresh();
   // The page is saved (with its exam state) before the exam page controller lets go of it.
-  startShell({ openPage: pageView.open, leavePage: async () => { await pageView.leave(); examPage.leave(); } });
+  const shell = startShell({ openPage: pageView.open, leavePage: async () => { await pageView.leave(); examPage.leave(); } });
+  createCommandPalette({
+    go: shell.go,
+    getContext: () => {
+      const ctx = shell.getContext();
+      return ctx.view === "page" ? { ...ctx, courseId: pageView.getCourseId() } : ctx;
+    },
+    actions: {
+      toggleMetrics: () => telemetryPanel.toggleEnabled(),
+      toggleReference: () => !$("#slides-btn")?.disabled && slidePicker.toggle(),
+      openDiagram: () => !state.examLocked && diagramPopover?.open(),
+      setMode: (m) => !state.examLocked && switchMode(m),
+      openHit: (r) => !state.examLocked && slidePicker.showHit(r)
+    }
+  });
 });
 
 // ---------- conversation ----------
@@ -718,6 +945,10 @@ function nextAnchor(inkCrop) {
 
 async function send() {
   if (state.waiting || state.sending) return;
+  if (state.killSwitch) {
+    showMessage(`${S.lt.board.ksTitle}. ${state.killSwitch.reason || S.lt.board.ksDefault}`, "error");
+    return;
+  }
   const explain = state.mode === "explain";
   if (explain && !explainMode.hasSession()) {
     showMessage(S.explainPickTopic);
@@ -763,10 +994,20 @@ async function send() {
   promptEl.value = "";
   autosize();
 
-  const regionSources = selection ? board.selectionSources() : [];
+  // Slides under the lasso plus slides pinned from the reference drawer (deduplicated, pinned first).
+  const regionSources = [];
+  const seenSrc = new Set();
+  for (const s of [...(explain ? [] : state.pinnedSlides), ...(selection ? board.selectionSources() : [])]) {
+    const k = `${s.documentId}:${s.page}`;
+    if (seenSrc.has(k)) continue;
+    seenSrc.add(k);
+    regionSources.push({ documentId: s.documentId, page: s.page });
+  }
+  const pinnedSent = state.pinnedSlides;
+  const resetHints = !explain && state.resetHintsNext;
   const body = explain
     ? { pageId: pageView.getPageId(), text, inkImage }
-    : { pageId: pageView.getPageId(), text, inkImage, regionImage, regionSources, inputMode: effectiveInputMode };
+    : { pageId: pageView.getPageId(), text, inkImage, regionImage, regionSources, inputMode: effectiveInputMode, ...(resetHints ? { resetHints: true } : {}) };
   const token = ++state.token;
   const controller = new AbortController();
 
@@ -821,9 +1062,22 @@ async function send() {
       onAccessDenied().then(() => keyPanel.poll());
       return;
     }
+    if (res.status === 503 && data?.code === "KILL_SWITCH_ACTIVE") {
+      putBack();
+      setKillSwitch({ enabled: true, reason: data.reason || "" });
+      showMessage(`${S.lt.board.ksTitle}. ${data.reason || S.lt.board.ksDefault}`, "error");
+      return;
+    }
     if (!res.ok || !data?.result) {
       fail(data?.error || S.serverHttp(res.status));
       return;
+    }
+    if (!explain) {
+      // The pinned slides were sent; the ladder reset applies until the tutor starts a new ladder.
+      if (state.pinnedSlides === pinnedSent) state.pinnedSlides = [];
+      if (resetHints) state.resetHintsNext = false;
+    } else {
+      explainMode.setProgress?.(data.progress || null);
     }
     applyResult(data, {
       text,
@@ -846,7 +1100,9 @@ async function send() {
 function applyResult(data, { ink, selection, hadPhoto, anchor, meta, mode = "ask", inputMode = state.inputMode }) {
   for (const stroke of ink) stroke.sent = true;
   const r = data.result;
-  const allowDiagram = Boolean(appConfig.enableFreehandDiagram);
+  // Verified diagrams (compiled server-side from reply.diagramSpec by lib/diagrams.js, meta.diagramTemplate set)
+  // are always drawn; raw freehand LLM diagrams only when the kill-switch flag enables them.
+  const allowDiagram = Boolean(appConfig.enableFreehandDiagram || meta?.diagramTemplate);
   const reply = allowDiagram ? r.reply : { ...r.reply, diagram: null };
   const isLaptopMode = state.inputMode === "laptop";
 
@@ -880,6 +1136,16 @@ function applyResult(data, { ink, selection, hadPhoto, anchor, meta, mode = "ask
   // Kept if a new lasso was drawn while waiting. Undo brings it back.
   if (selection) board.dropSelection(selection);
   if (meta?.switches?.length && DEBUG_UI) showMessage(meta.switches[meta.switches.length - 1]);
+  if (mode === "ask") {
+    state.lastStage = {
+      hintLevel: Number(hintLevel) || 0,
+      maxHints,
+      turnStage,
+      guardrail: meta?.guardrailTriggered || null,
+      language: meta?.detectedLanguage || null
+    };
+  }
+  telemetryPanel.recordTurn?.(data);
   telemetryPanel.refresh();
   updateComposer();
 }

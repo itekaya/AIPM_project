@@ -256,7 +256,9 @@ function formatDaysAheadLabel(isoDate) {
 }
 
 // Opens a modal allowing 1-click EPFL Moodle demo sync (POST /api/moodle/import) or visiting /moodle-demo.html.
-export function openMoodleSyncModal({ onSynced, defaultExamDate } = {}) {
+// From inside a course (courseId given) the syllabus is imported INTO that course, so the student
+// stays where they are; from Home it creates/updates the demo course.
+export function openMoodleSyncModal({ onSynced, defaultExamDate, courseId = null, courseTitle = null } = {}) {
   const initialDate = defaultExamDate || defaultExamDateIso(28);
   let busy = false;
   let closed = false;
@@ -305,7 +307,9 @@ export function openMoodleSyncModal({ onSynced, defaultExamDate } = {}) {
         syncBtnLabel.textContent = "Syncing 6 EPFL weeks & building study plan…";
         try {
           const examDate = dateInput.value || defaultExamDateIso(28);
-          const payload = { ...DEMO_MOODLE_PAYLOAD, examDate };
+          const payload = courseId
+            ? { ...DEMO_MOODLE_PAYLOAD, examDate, courseId, ...(courseTitle ? { courseTitle } : {}) }
+            : { ...DEMO_MOODLE_PAYLOAD, examDate };
           const result = await api("/api/moodle/import", { method: "POST", body: payload });
           busy = false;
           close();

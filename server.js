@@ -34,7 +34,7 @@ import { cardsRouter } from "./routes/cards.js";
 import { debugRouter } from "./routes/debug.js";
 import { problemsRouter } from "./routes/problems.js";
 import { activityRouter } from "./routes/activity.js";
-import { getKillSwitch } from "./lib/telemetry.js";
+import { getKillSwitch, killSwitchBlock, courseIdOfPage } from "./lib/telemetry.js";
 import { createDebugLog } from "./lib/debugLog.js";
 import { createTerminalLogger, bannerLines, colorEnabled, notice } from "./lib/pretty.js";
 import { createCardsHandler } from "./lib/cardsJob.js";
@@ -217,14 +217,8 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   });
 
   app.post("/api/tutor", requireCode, limitTutor, express.json({ limit: "20mb" }), async (req, res) => {
-    const ks = getKillSwitch(storage);
-    if (ks.enabled) {
-      return res.status(503).json({
-        error: "Tutor temporarily paused by course staff",
-        code: "KILL_SWITCH_ACTIVE",
-        reason: ks.reason || ""
-      });
-    }
+    const blocked = killSwitchBlock(storage, courseIdOfPage(storage.db, req.body?.pageId));
+    if (blocked) return res.status(503).json(blocked);
 
     const problem = checkTurnInput(req.body);
     if (problem) return res.status(400).json({ error: problem, meta: null });

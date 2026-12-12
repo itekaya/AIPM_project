@@ -27,13 +27,29 @@ export function coursesRouter({ storage }) {
   r.get("/api/courses/:id/progress", (req, res) => {
     if (!repo.getCourse(db, req.params.id)) return notFound(res, "Course");
     const one = (sql) => db.prepare(sql).get(req.params.id).n;
-    res.json({
+    const base = {
       documents: one("SELECT COUNT(*) AS n FROM documents WHERE course_id = ?"),
       hasMap: Boolean(db.prepare("SELECT 1 FROM course_maps WHERE course_id = ?").get(req.params.id)),
       turns: one("SELECT COUNT(*) AS n FROM turns WHERE notebook_id IN (SELECT id FROM notebooks WHERE course_id = ?)"),
       explainSessions: one("SELECT COUNT(*) AS n FROM explain_sessions WHERE course_id = ?"),
       gradedAttempts: one("SELECT COUNT(*) AS n FROM exam_attempts WHERE course_id = ? AND status = 'graded'"),
       cardReviews: one("SELECT COUNT(*) AS n FROM card_reviews WHERE card_id IN (SELECT id FROM cards WHERE course_id = ?)")
+    };
+    // The bare response keeps exactly these 6 keys; the shell asks for ?extended=1 to get a few more.
+    if (req.query.extended !== "1") return res.json(base);
+    const safe = (sql) => {
+      try {
+        return one(sql);
+      } catch {
+        return 0;
+      }
+    };
+    res.json({
+      ...base,
+      moodleWeeks: safe("SELECT COUNT(*) AS n FROM moodle_weeks WHERE course_id = ?"),
+      activeJobs: safe("SELECT COUNT(*) AS n FROM jobs WHERE course_id = ? AND status IN ('queued', 'running')"),
+      cards: safe("SELECT COUNT(*) AS n FROM cards WHERE course_id = ?"),
+      exams: safe("SELECT COUNT(*) AS n FROM exams WHERE course_id = ?")
     });
   });
 

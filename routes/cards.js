@@ -4,6 +4,7 @@ import { getCourse } from "../lib/courses.js";
 import { getCourseMap } from "../lib/knowledge/courseMap.js";
 import * as cards from "../lib/cards.js";
 import trainPrompt from "../prompts/train_grade.js";
+import { killSwitchBlock } from "../lib/telemetry.js";
 
 export function cardsRouter({ storage, runner, llm, config }) {
   const { db } = storage;
@@ -73,6 +74,8 @@ export function cardsRouter({ storage, runner, llm, config }) {
     if (!card) return notFound(res, "Card");
     const answer = String(req.body?.answer || "").trim().slice(0, 1000);
     if (!answer) return res.json({ verdict: "wrong", rating: 1, feedback: card.back });
+    const blocked = killSwitchBlock({ db }, card.courseId);
+    if (blocked) return res.status(503).json(blocked);
     try {
       const { value } = await llm.callJson(trainPrompt, { front: card.front, back: card.back, answer, language: card.language }, { courseId: card.courseId, cache: false });
       res.json(value);

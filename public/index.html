@@ -7,6 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600;700&family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..500&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -15,6 +17,28 @@
   <section id="view-exam" class="view" hidden></section>
   <section id="view-attempt" class="view" hidden></section>
   <div id="exam-banner" class="exam-banner" hidden></div>
+
+  <!-- Global command palette trigger (⌘K / Ctrl+K) -->
+  <button type="button" class="palette-fab" id="palette-btn" aria-label="Command palette" data-s-attr="aria-label:lt.palette.open">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <kbd class="kbd" data-s="lt.palette.hint">Ctrl K</kbd>
+  </button>
+
+  <!-- Live metrics HUD: hoisted to <body> so ?metrics=1 / Alt+M works on every screen -->
+  <button type="button" class="pill-btn metrics-btn" id="metrics-toggle" aria-expanded="false" aria-controls="metrics-panel" hidden>
+    <span class="metrics-dot" aria-hidden="true"></span>
+    <span data-metrics-pill data-s="ui.metrics">Live Telemetry</span>
+  </button>
+  <aside id="metrics-panel" class="metrics-panel" aria-label="Live Telemetry" hidden data-s-attr="aria-label:ui.metricsTitle">
+    <div class="metrics-head">
+      <div>
+        <h2 data-s="ui.metricsTitle">Live Telemetry</h2>
+        <span class="metrics-sub" data-metrics-model data-s="ui.metricsSub">Non-internal student turns</span>
+      </div>
+      <button type="button" class="btn small" id="metrics-refresh" data-s="ui.metricsRefresh">Refresh</button>
+    </div>
+    <div class="metrics-body" data-metrics-body></div>
+  </aside>
 
   <!-- Debug: gated strictly behind ?debug=1 so student tests and screenshots stay clean -->
   <button type="button" class="pill-btn keys-fab" id="keys-toggle" aria-expanded="false" aria-controls="key-panel" hidden>
@@ -112,10 +136,6 @@
           <span data-s="ui.modeStylus">Stylus Canvas</span>
         </button>
       </div>
-      <button type="button" class="pill-btn metrics-btn" id="metrics-toggle" aria-expanded="false" aria-controls="metrics-panel" hidden>
-        <span class="metrics-dot" aria-hidden="true"></span>
-        <span data-metrics-pill data-s="ui.metrics">Live Telemetry</span>
-      </button>
     </div>
 
   </header>
@@ -130,17 +150,6 @@
     </div>
   </div>
 
-  <aside id="metrics-panel" class="metrics-panel" aria-label="Live Telemetry" hidden data-s-attr="aria-label:ui.metricsTitle">
-    <div class="metrics-head">
-      <div>
-        <h2 data-s="ui.metricsTitle">Live Telemetry</h2>
-        <span class="metrics-sub" data-metrics-model data-s="ui.metricsSub">Non-internal student turns</span>
-      </div>
-      <button type="button" class="btn small" id="metrics-refresh" data-s="ui.metricsRefresh">Refresh</button>
-    </div>
-    <div class="metrics-body" data-metrics-body></div>
-  </aside>
-
   <aside id="slide-picker" class="slide-picker" aria-label="Course slides" hidden data-s-attr="aria-label:ui.courseSlides">
     <div class="key-head">
       <h2 data-s="ui.courseSlides">Course slides</h2>
@@ -154,7 +163,13 @@
 
   <footer class="composer-wrap">
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="ks-banner" class="ks-banner" role="alert" hidden>
+      <span class="led vermilion pulse" aria-hidden="true"></span>
+      <span class="ks-banner-text"><strong data-s="lt.board.ksTitle">AI tutor paused by course staff</strong> <span id="ks-banner-reason"></span></span>
+    </div>
     <div id="explain-picker" class="explain-picker" hidden></div>
+    <div id="socratic-rail" class="socratic-rail" aria-label="Socratic progress" hidden data-s-attr="aria-label:lt.board.railLabel"></div>
+    <div id="feynman-bar" class="feynman-bar" aria-label="Explain-it-back progress" hidden data-s-attr="aria-label:lt.board.feynmanLabel"></div>
     <form id="composer" class="composer" autocomplete="off">
       <div id="attachments" class="attachments" hidden>
         <span class="chip photo-chip" id="photo-chip" hidden>
@@ -178,6 +193,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
           <span data-s="ui.handwriting">Handwriting</span>
         </span>
+        <span id="pinned-chips" class="pinned-chips"></span>
       </div>
       <div class="composer-row">
         <div class="mode-switch" role="group" aria-label="Mode" data-s-attr="aria-label:ui.mode">

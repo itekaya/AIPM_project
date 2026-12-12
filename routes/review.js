@@ -1,12 +1,15 @@
 // Check my work: POST /api/review.
 import express from "express";
 import { reviewWork, ReviewError } from "../lib/review/review.js";
+import { killSwitchBlock, courseIdOfPage } from "../lib/telemetry.js";
 
 export function reviewRouter({ storage, llm, pool, logger = console, config, limit = (req, res, next) => next() }) {
   const r = express.Router();
   const deps = { storage, llm, pool, logger, config };
 
   r.post("/api/review", limit, express.json({ limit: "20mb" }), async (req, res) => {
+    const blocked = killSwitchBlock(storage, courseIdOfPage(storage.db, req.body?.pageId));
+    if (blocked) return res.status(503).json(blocked);
     try {
       res.json(await reviewWork(deps, { pageId: req.body?.pageId, lines: req.body?.lines, text: req.body?.text }));
     } catch (err) {

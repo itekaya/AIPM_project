@@ -104,6 +104,7 @@ export function createPageView({ board, getExtra = () => ({}), onPageLoaded = ()
   async function leave() {
     await flush();
     pageId = null;
+    courseId = null; // the HUD and palette must not keep scoping to the course of a page we left
     dirty = false;
     clearTimeout(saveTimer);
     clearTimeout(retryTimer);

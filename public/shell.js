@@ -13,6 +13,7 @@ import { renderProblems } from "./problems.js";
 import { createBrandLockup, openMoodleSyncModal } from "./brand.js";
 import { renderStudyPlan } from "./studyPlan.js";
 import { renderTaDashboard } from "./taDashboard.js";
+import { ring, segmented, kbd, led, eyebrow, daysUntil, masteryTone } from "./ui.js";
 
 const LAST_PAGE_KEY = "tutor-last-page";
 
@@ -160,26 +161,35 @@ export function startShell({ openPage, leavePage }) {
     else location.hash = hash;
   };
 
+  // "#/p/<id>?ask=..." deep links: the query is split off (it used to make the route fall through to the
+  // last page), the question is stashed for the whiteboard composer (prefilled, never auto-sent) and the
+  // URL is cleaned so a refresh does not prefill again.
   function parse() {
-    const m = location.hash.match(/^#\/(c|p|e|a)\/([\w-]+)(?:\/([\w-]+))?$/);
+    const [path, query = ""] = location.hash.split("?");
+    if (query) {
+      const ask = new URLSearchParams(query).get("ask");
+      if (ask) {
+        try { sessionStorage.setItem("lemanthink-prefill-ask", ask.slice(0, 2000)); } catch { /* storage blocked */ }
+      }
+      history.replaceState(null, "", `${location.pathname}${location.search}${path}`);
+    }
+    const m = path.match(/^#\/(c|p|e|a)\/([\w-]+)(?:\/([\w-]+))?\/?$/);
     if (m) return { name: { c: "course", p: "page", e: "exam", a: "attempt" }[m[1]], id: m[2], tab: m[3] || null };
-    if (location.hash === "#/" ) return { name: "courses", id: null };
-    return { name: "start", id: null };
+    return { name: "courses", id: null };
   }
 
   async function route() {
     const token = ++routeToken;
     const next = parse();
-    if (next.name === "start") {
-      const last = lastPage();
-      if (last) {
-        history.replaceState(null, "", `#/p/${last}`);
-        return route();
-      }
-      history.replaceState(null, "", "#/");
-      return route();
-    }
+    // No silent jump to the last page: Home (Mission Control) offers "Resume last page" instead.
+    if (location.hash !== "" && next.name === "courses" && location.hash !== "#/") history.replaceState(null, "", "#/");
     // Leaving a page: save it first.
+    // Same course, other tab (Back/Forward after a tab pushState): just switch the tab, no re-render.
+    if (next.name === "course" && current.name === "course" && current.id === next.id && views.course.selectTab && next.tab) {
+      current = next;
+      views.course.selectTab(next.tab);
+      return;
+    }
     if (current.name === "page") await leavePage();
     if (token !== routeToken) return;
     current = next;
@@ -212,8 +222,41 @@ export function startShell({ openPage, leavePage }) {
 
   window.addEventListener("hashchange", route);
   route();
-  return { go };
+  // getContext: where the student is (used by the command palette).
+  const getContext = () => {
+    const p = parse();
+    return { view: p.name, id: p.id, tab: p.tab, courseId: p.name === "course" ? p.id : null };
+  };
+  return { go, getContext };
 }
+
+// ---------- persona (Student ⇄ Faculty) ----------
+const PERSONA_KEY = "lt-persona";
+export function getPersona() {
+  try {
+    return localStorage.getItem(PERSONA_KEY) === "faculty" ? "faculty" : "student";
+  } catch {
+    return "student";
+  }
+}
+function setPersona(p) {
+  try { localStorage.setItem(PERSONA_KEY, p); } catch { /* ignore */ }
+  document.body.dataset.persona = p;
+}
+document.body.dataset.persona = getPersona();
+
+function personaSwitch(onChange) {
+  return segmented(
+    [{ value: "student", label: S.lt.home.student }, { value: "faculty", label: S.lt.home.faculty }],
+    getPersona(),
+    (v) => { setPersona(v); onChange?.(v); },
+    { label: S.lt.home.persona, className: "persona-switch" });
+}
+
+const paletteTrigger = () => h("button", {
+  type: "button", class: "cmdk-trigger", "aria-label": S.lt.palette.open,
+  onclick: () => window.dispatchEvent(new CustomEvent("lt:palette"))
+}, h("span", { class: "cmdk-glyph", "aria-hidden": "true" }, "⌕"), h("span", { class: "cmdk-text" }, S.lt.palette.placeholder), kbd(S.lt.palette.hint));
 
 // ---------- course list ----------
 
@@ -273,18 +316,29 @@ async function renderCourses(root, go) {
     }
   }, S.newCourse);
 
-  const list = h("ul", { class: "cards" });
+  // Study plans (readiness + exam date) for the course cards and the "Today" strip; failures stay silent.
+  const plans = new Map((await Promise.all(courses.slice(0, 12).map((c) =>
+    api(`/api/courses/${c.id}/study-plan`).then((p) => [c.id, p]).catch(() => [c.id, null])))).filter(([, p]) => p));
+
+  const list = h("ul", { class: "cards mission-grid" });
   courses.forEach((c, i) => {
-    const card = h("li", { class: "card" });
+    const card = h("li", { class: "card mission-card lt-card" });
     const dueCount = due.get(c.id);
-    // Editorial index row: number · title + counts · activity column.
-    const body = h("a", { class: "card-body", href: `#/c/${c.id}` },
-      h("span", { class: "card-index", "aria-hidden": "true" }, String(i + 1).padStart(2, "0")),
-      h("span", { class: "card-title" }, c.title),
-      h("span", { class: "card-meta" },
-        dueCount ? h("span", { class: "card-due" }, S.toReviewToday(dueCount)) : null,
-        h("span", {}, S.updated(ago(c.updatedAt)))),
-      h("span", { class: "card-sub" }, S.counts(c.notebookCount, c.pageCount)));
+    const plan = plans.get(c.id);
+    const assessed = Boolean(plan?.assessed);
+    const pct = plan ? plan.readinessPct : 0;
+    const tone = assessed ? masteryTone(pct) : "unassessed";
+    const days = plan?.examDate ? daysUntil(plan.examDate) : null;
+    const body = h("a", { class: "card-body mission-body", href: `#/c/${c.id}` },
+      ring({ pct, size: 64, stroke: 6, tone, label: assessed ? `${pct}` : "—", sub: assessed ? "%" : null, className: "mission-ring" }),
+      h("span", { class: "mission-copy" },
+        h("span", { class: "card-index mono", "aria-hidden": "true" }, String(i + 1).padStart(2, "0")),
+        h("span", { class: "card-title" }, c.title),
+        h("span", { class: "card-meta" },
+          days != null ? h("span", { class: `chip exam-chip${days <= 7 ? " hot" : ""}` }, led(days <= 7 ? "vermilion" : "cobalt"), S.lt.home.examIn(days, "")) : null,
+          dueCount ? h("span", { class: "chip due-chip" }, S.toReviewToday(dueCount)) : null,
+          !assessed ? h("span", { class: "chip slate-chip" }, S.lt.map.unassessed) : null),
+        h("span", { class: "card-sub" }, S.counts(c.notebookCount, c.pageCount), " · ", S.updated(ago(c.updatedAt)))));
     const menu = moreMenu({
       confirmText: S.confirmDeleteCourse(c.title),
       onDelete: async () => {
@@ -329,29 +383,41 @@ async function renderCourses(root, go) {
     : null;
 
   const today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-  const masthead = courses.length
-    ? h("section", { class: "home-masthead" },
-      h("p", { class: "home-eyebrow" }, `EPFL · Study workspace · ${today}`),
-      h("h1", { class: "home-title" }, "Your courses"),
-      h("p", { class: "home-lede" }, "Pick up where you left off. Each course keeps its own study plan, materials, course map and whiteboard."),
-      h("span", { class: "home-count" }, `${String(courses.length).padStart(2, "0")} ${courses.length === 1 ? "course" : "courses"}`))
-    : null;
 
-  const listHead = courses.length
-    ? h("div", { class: "home-list-head", "aria-hidden": "true" },
-      h("span", {}, "No."), h("span", {}, "Course"), h("span", {}, "Activity"), h("span", {}))
+  // "Today Across EPFL": resume last page, real due count, nearest exam countdown.
+  const last = lastPage();
+  const totalDue = [...due.values()].reduce((s, n) => s + (n || 0), 0);
+  const mostDue = [...due.entries()].sort((a, b) => b[1] - a[1])[0];
+  const nextExam = [...plans.values()]
+    .map((p) => ({ p, d: p.examDate ? daysUntil(p.examDate) : null }))
+    .filter((x) => x.d != null)
+    .sort((a, b) => a.d - b.d)[0];
+  const tile = (tone, label, value, href) => h(href ? "a" : "div", { class: `today-tile${href ? " link" : ""}`, href: href || null },
+    h("span", { class: "today-label" }, led(tone), label),
+    h("strong", { class: "today-value" }, value),
+    href ? h("span", { class: "today-go", "aria-hidden": "true" }, "→") : null);
+  const todayStrip = courses.length
+    ? h("section", { class: "today-strip lt-card" },
+      h("div", { class: "today-head" }, eyebrow(`${S.lt.home.eyebrow} · ${today.toUpperCase()}`)),
+      h("div", { class: "today-tiles" },
+        last ? tile("cobalt", S.lt.home.resume, "↩", `#/p/${last}`) : null,
+        tile(totalDue ? "ochre" : "emerald", S.lt.home.cards, totalDue ? S.lt.home.due(totalDue) : S.lt.home.noDue,
+          totalDue && mostDue ? `review.html#c=${mostDue[0]}` : null),
+        tile(nextExam ? (nextExam.d <= 7 ? "vermilion" : "cobalt") : "slate", S.lt.home.readiness,
+          nextExam ? S.lt.home.examIn(nextExam.d, nextExam.p.courseTitle) : S.lt.home.noExam,
+          nextExam ? `#/c/${nextExam.p.courseId}/study-plan` : null)))
     : null;
 
   root.replaceChildren(
-    h("div", { class: "view-inner home-view" },
-      h("header", { class: "view-head brand-head" },
+    h("div", { class: "view-inner home-view mission-control" },
+      h("header", { class: "view-head brand-head command-bar" },
         createBrandLockup({ subtitle: "with Prof Hoo · EPFL" }),
-        h("div", { class: "head-actions" }, newBtn, syncBtn)),
-      masthead,
+        paletteTrigger(),
+        h("div", { class: "head-actions" }, personaSwitch(), newBtn, syncBtn)),
+      todayStrip,
       formSlot,
       errorEl,
       heroStrip,
-      listHead,
       courses.length ? list : renderWelcome(() => newBtn.click(), openSync))
   );
 }
@@ -361,15 +427,17 @@ async function renderCourses(root, go) {
 // Six tabs in workflow order: Study Plan -> Materials -> Course Map -> Whiteboard -> Practice -> TA / Prof View.
 
 const TABS = ["study-plan", "materials", "map", "notebooks", "practice", "ta"];
-const WIDE_TABS = new Set(["study-plan", "map", "ta"]);
+const WIDE_TABS = new Set(TABS);
 
 async function renderCourse(root, courseId, go, wantedTab) {
   root.replaceChildren(h("p", { class: "view-note" }, "…"));
   let tree;
   let progress;
   try {
-    tree = await api(`/api/courses/${courseId}`);
-    progress = await api(`/api/courses/${courseId}/progress`);
+    [tree, progress] = await Promise.all([
+      api(`/api/courses/${courseId}`),
+      api(`/api/courses/${courseId}/progress?extended=1`)
+    ]);
   } catch (err) {
     root.replaceChildren(
       h("div", { class: "view-inner" },
@@ -407,13 +475,15 @@ async function renderCourse(root, courseId, go, wantedTab) {
     await openWhiteboard();
   }
 
+  // In-course sync imports into THIS course and rebuilds every pane that depends on it.
   const openSync = () => {
     openMoodleSyncModal({
+      courseId,
       onSynced: (res) => {
         const cid = res?.course?.id || courseId;
         if (cid === courseId) {
-          built.delete("study-plan");
-          select("study-plan");
+          active = "study-plan";
+          reload();
         } else {
           go(`#/c/${cid}/study-plan`);
         }
@@ -421,7 +491,7 @@ async function renderCourse(root, courseId, go, wantedTab) {
     });
   };
 
-  let active = TABS.includes(wantedTab) ? wantedTab : "study-plan";
+  let active = TABS.includes(wantedTab) ? wantedTab : (getPersona() === "faculty" ? "ta" : "study-plan");
 
   const panes = Object.fromEntries(TABS.map((t) => [t, h("div", { class: `tab-pane${WIDE_TABS.has(t) ? " wide" : ""}`, hidden: true })]));
   const built = new Set();
@@ -444,7 +514,7 @@ async function renderCourse(root, courseId, go, wantedTab) {
     map: () => panes.map.append(
       h("p", { class: "tab-intro" }, S.tabIntro.map),
       renderSearch(courseId),
-      renderCourseMap(courseId, tree.course.title)),
+      renderCourseMap(courseId, tree.course.title, { go, openWhiteboard, selectTab: select })),
     notebooks: () => panes.notebooks.append(h("p", { class: "tab-intro" }, S.tabIntro.notebooks), notebooksView(tree, courseId, go, reload)),
     practice: async () => {
       // Exams and flashcards need the course map; rebuilt on each visit so the gate reflects the current state.
@@ -463,11 +533,13 @@ async function renderCourse(root, courseId, go, wantedTab) {
     ta: () => {
       panes.ta.replaceChildren(
         h("p", { class: "tab-intro" }, S.tabIntro.ta),
-        renderTaDashboard(courseId));
+        renderTaDashboard(courseId, { courseTitle: tree.course.title }));
     }
   };
 
-  function select(tab) {
+  // Tabs push history entries (Back returns to the previous tab); the route handler re-renders only
+  // when the course changes, so a same-course hash change just selects the tab.
+  function select(tab, { push = true } = {}) {
     active = tab;
     for (const t of TABS) {
       panes[t].hidden = t !== tab;
@@ -477,28 +549,50 @@ async function renderCourse(root, courseId, go, wantedTab) {
       built.add(tab);
       build[tab]();
     }
-    history.replaceState(null, "", `#/c/${courseId}/${tab}`);
+    const target = `#/c/${courseId}/${tab}`;
+    if (location.hash !== target) {
+      if (push) history.pushState(null, "", target);
+      else history.replaceState(null, "", target);
+    }
   }
+  root.selectTab = (tab) => TABS.includes(tab) && select(tab, { push: false });
 
-  const tabBar = h("div", { class: "tabs", role: "tablist" },
-    TABS.map((t) => (tabButtons[t] = h("button", { type: "button", class: `tab${t === "ta" ? " tab-ta" : ""}`, role: "tab", onclick: () => select(t) }, S.tabs[t]))));
+  const badges = {
+    materials: progress.activeJobs ? h("span", { class: "tab-badge live" }, led("cobalt", true), progress.activeJobs) : (progress.documents ? h("span", { class: "tab-badge" }, progress.documents) : null),
+    map: progress.hasMap ? null : h("span", { class: "tab-badge muted" }, "—"),
+    practice: progress.exams ? h("span", { class: "tab-badge" }, progress.exams) : null
+  };
+  const tabBar = h("div", { class: "tabs command-tabs", role: "tablist" },
+    TABS.map((t) => (tabButtons[t] = h("button", {
+      type: "button", class: `tab${t === "ta" ? " tab-ta" : ""}`, role: "tab", onclick: () => select(t)
+    }, S.tabs[t], badges[t] || null))));
 
   const brandHome = h("a", { class: "brand-home-link", href: "#/", title: S.courses }, createBrandLockup({ compact: true, subtitle: null }));
+
+  // Course switcher: jump between courses without going back to Home.
+  const switcher = h("select", { class: "course-switch", "aria-label": S.lt.home.courseSwitch, onchange: (e) => e.target.value && go(`#/c/${e.target.value}/${active}`) },
+    h("option", { value: courseId, selected: true }, tree.course.title));
+  api("/api/courses").then(({ courses }) => {
+    for (const c of courses) if (c.id !== courseId) switcher.append(h("option", { value: c.id }, c.title));
+  }).catch(() => {});
 
   const needsSetup = !(progress.turns >= 1 || progress.documents >= 1 || (progress.moodleWeeks ?? 0) >= 1 || progress.hasMap);
 
   root.replaceChildren(
     h("div", { class: "view-inner course-view" },
-      h("header", { class: "view-head course-head" },
-        brandHome,
-        h("span", { class: "head-sep", "aria-hidden": "true" }, "/"),
-        h("h1", {}, tree.course.title),
-        h("a", { class: "btn small", href: "#/" }, "← ", S.courses)),
+      h("header", { class: "course-command-bar" },
+        h("div", { class: "ccb-left" },
+          brandHome,
+          h("span", { class: "head-sep", "aria-hidden": "true" }, "/"),
+          h("h1", { class: "ccb-title" }, tree.course.title),
+          switcher),
+        paletteTrigger(),
+        h("div", { class: "ccb-right" }, personaSwitch(() => reload()))),
       tabBar,
       renderProblems(courseId),
       needsSetup ? renderSetup(courseId, { goTab: select, openWhiteboard }) : null,
       TABS.map((t) => panes[t])));
-  select(active);
+  select(active, { push: false });
 }
 
 // The notebooks tab: each notebook with its pages, plus "+ Notebook".

@@ -1,16 +1,35 @@
 import { latexToPlain } from "./latex.js";
 
 // Tiny safe Markdown -> HTML. Input is escaped first; only the syntax below produces tags.
-// Supported: # headings, paragraphs, - * and 1. lists, **bold**, *italic*, `code`, | tables |. LaTeX stays text inside <span class="tex">.
+// Supported: # headings, paragraphs, - * and 1. lists, **bold**, *italic*, `code`, | tables |.
+// Math ($...$, $$...$$, \(...\), \[...\]) is typeset with KaTeX when the page loaded it (index.html / review.html),
+// otherwise it falls back to readable plain text from latex.js inside <span class="tex">.
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+// KaTeX escapes its own output; on any failure (or without KaTeX) the plain-text fallback is escaped here.
+export function renderTex(src, display = false) {
+  const katex = globalThis.katex;
+  if (katex?.renderToString) {
+    try {
+      return `<span class="tex katex-host${display ? " display" : ""}">${katex.renderToString(src, { throwOnError: false, displayMode: display, output: "html", strict: "ignore" })}</span>`;
+    } catch {
+      // fall through to plain text
+    }
+  }
+  return `<span class="tex${display ? " display" : ""}">${esc(latexToPlain(src))}</span>`;
+}
 
 function inline(text) {
   const keep = [];
   const hold = (html) => `\u0000${keep.push(html) - 1}\u0000`;
-  let s = esc(text);
-  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => hold(`<span class="tex display">${latexToPlain(t)}</span>`));
-  s = s.replace(/\$([^$\n]+?)\$/g, (_, t) => hold(`<span class="tex">${latexToPlain(t)}</span>`));
-  s = s.replace(/`([^`\n]+)`/g, (_, t) => hold(`<code>${t}</code>`));
+  // Math and code are pulled out of the raw text first (KaTeX needs the unescaped source).
+  let s = String(text);
+  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => hold(renderTex(t, true)));
+  s = s.replace(/\\\[([\s\S]+?)\\\]/g, (_, t) => hold(renderTex(t, true)));
+  s = s.replace(/\$([^$\n]+?)\$/g, (_, t) => hold(renderTex(t, false)));
+  s = s.replace(/\\\(([\s\S]+?)\\\)/g, (_, t) => hold(renderTex(t, false)));
+  s = s.replace(/`([^`\n]+)`/g, (_, t) => hold(`<code>${esc(t)}</code>`));
+  s = esc(s);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[Number(i)]);

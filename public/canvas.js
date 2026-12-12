@@ -1065,8 +1065,10 @@ export class Board {
     return item ? R.writingLeft(item, performance.now()) : 0;
   }
 
+  // Stop finishes the reply at once: a half-written letter looks broken, and a reloaded page shows the
+  // whole reply anyway (saved replies have no playback), so the page now matches what was saved.
   stopWriting(item) {
-    R.stopWriting(item, performance.now());
+    if (item && R.isRevealing(item, performance.now())) delete item.write;
     this.requestRender();
   }
 
@@ -1152,7 +1154,8 @@ export class Board {
 
   regionCrop(selection) {
     const pen = this.strokes.filter((s) => s.tool === "pen");
-    return R.renderRegionCrop(selection.polygon, this.images, pen);
+    // Tutor replies, notes, verified diagrams and annotations under the lasso are part of what the student circled.
+    return R.renderRegionCrop(selection.polygon, this.images, pen, 1024, this.tutorItems);
   }
 }
 

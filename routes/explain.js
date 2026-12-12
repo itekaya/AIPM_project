@@ -1,7 +1,8 @@
 // Explain mode: start a session on a page, take turns, finish with a summary.
 import express from "express";
-import { startSession, getActiveSession, explainTurn, finishSession, ExplainError } from "../lib/explain.js";
+import { startSession, getActiveSession, explainTurn, finishSession, ExplainError, sessionProgress } from "../lib/explain.js";
 import { checkTurnInput } from "../tutor.js";
+import { killSwitchBlock, courseIdOfPage } from "../lib/telemetry.js";
 
 export function explainRouter({ storage, llm, pool, logger = console, config }) {
   const r = express.Router();
@@ -25,10 +26,12 @@ export function explainRouter({ storage, llm, pool, logger = console, config }) 
 
   r.get("/api/explain/sessions", (req, res) => {
     const s = typeof req.query.pageId === "string" ? getActiveSession(storage.db, req.query.pageId) : null;
-    res.json({ session: s && { id: s.id, topicText: s.topicText, topicId: s.topicId, status: s.status, turns: s.state.turns } });
+    res.json({ session: s && { id: s.id, topicText: s.topicText, topicId: s.topicId, status: s.status, turns: s.state.turns, progress: sessionProgress(s.state) } });
   });
 
   r.post("/api/explain", json, async (req, res) => {
+    const blocked = killSwitchBlock(storage, courseIdOfPage(storage.db, req.body?.pageId));
+    if (blocked) return res.status(503).json(blocked);
     const problem = checkTurnInput({ ...req.body, regionImage: null });
     if (problem) return res.status(400).json({ error: problem, meta: null });
     try {

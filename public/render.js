@@ -1634,7 +1634,7 @@ export function renderInkCrop(strokes, maxSide = 768) {
 }
 
 // Selected region: images and user ink inside the loop, without the loop, on white.
-export function renderRegionCrop(polygon, images, strokes, maxSide = 1024) {
+export function renderRegionCrop(polygon, images, strokes, maxSide = 1024, items = []) {
   const xs = polygon.map((p) => p.x), ys = polygon.map((p) => p.y);
   const box = { x: Math.min(...xs), y: Math.min(...ys) };
   box.w = Math.max(...xs) - box.x;
@@ -1659,6 +1659,16 @@ export function renderRegionCrop(polygon, images, strokes, maxSide = 1024) {
     if (!rectsOverlap(im, box)) continue;
     if (!im.img.complete || !im.img.naturalWidth) continue;
     ctx.drawImage(im.img, (im.x - box.x) * scale, (im.y - box.y) * scale, im.w * scale, im.h * scale);
+  }
+  // Tutor output (replies, notes, diagrams, annotations) drawn exactly as on the page.
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  for (const it of items || []) {
+    if (!it?.ops || !rectsOverlap(it, box)) continue;
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.translate(-box.x, -box.y);
+    try { drawTutorItem(ctx, it, now); } catch { /* a malformed item must not break the crop */ }
+    ctx.restore();
   }
   for (const s of strokes) {
     if (rectsOverlap(strokeBounds(s), box)) drawStroke(ctx, s, "#111111", scale, box.x, box.y);

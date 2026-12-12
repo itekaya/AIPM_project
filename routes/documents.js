@@ -123,7 +123,9 @@ export function documentsRouter({ storage, runner, config, findSoffice = realFin
     if (!getCourse(db, req.params.id)) return notFound(res, "Course");
     res.json({
       exercises: docs.listExercises(db, req.params.id).map((e) => ({
-        id: e.id, documentId: e.documentId, label: e.label, sourceType: e.sourceType, hasSolution: Boolean(e.solutionMd), pages: e.pages
+        id: e.id, documentId: e.documentId, label: e.label, sourceType: e.sourceType, hasSolution: Boolean(e.solutionMd), pages: e.pages,
+        // Additive: a short statement for the Materials exercise browser ("Solve on whiteboard").
+        statementMd: String(e.statementMd || "").slice(0, 1200)
       }))
     });
   });
@@ -135,6 +137,8 @@ function present(d) {
   return {
     id: d.id, filename: d.filename, title: d.title, type: d.type, typeSource: d.typeSource, status: d.status,
     pageCount: d.pageCount, error: d.error, job: d.job ?? null, pagesDone: d.pagesDone ?? null,
-    unreadPages: d.unreadPages ?? 0, readError: d.readError ?? null
+    unreadPages: d.unreadPages ?? 0, readError: d.readError ?? null,
+    // Additive: Moodle-synced documents have no page images; the UI opens their lecture notes instead.
+    source: String(d.blobSha || "").startsWith("moodle:") ? "moodle" : "upload"
   };
 }
