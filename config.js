@@ -4,11 +4,11 @@ export default {
     gemini: {
       label: "Gemini",
       endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-      model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+      model: process.env.GEMINI_MODEL || "gemini-3.5-flash",
       maxImages: 8,
       defaultRateLimitCooldownSeconds: 60,
       extraHeaders: {},
-      extraBody: {}
+      extraBody: { reasoning_effort: "none" }
     },
     openrouter: {
       label: "OpenRouter",
@@ -41,10 +41,10 @@ export default {
   // default model above; a candidate may also set "extraBody" and "maxImages". Switching to paid models
   // means setting "model" here, nothing else. A model id starting with PUT_ counts as not configured.
   models: {
-    tutor: [{ provider: "gemini" }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }],                              // student-facing replies; needs image input
-    vision_bulk: [{ provider: "gemini" }, { provider: "openrouter" }, { provider: "groq" }, { provider: "ollama" }],                        // reading many slides/pages; needs image input, cheap
-    reasoning: [{ provider: "gemini", model: "gemini-2.5-pro" }, { provider: "gemini" }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }], // consolidation, exam generation/grading; strong reasoning
-    fast: [{ provider: "gemini" }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }],                               // classification and quick judgements; low latency
+    tutor: [{ provider: "gemini" }, { provider: "gemini", model: "gemini-3.5-flash-lite", extraBody: {} }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }], // student-facing replies; needs image input
+    vision_bulk: [{ provider: "gemini", model: "gemini-3.5-flash-lite", extraBody: {} }, { provider: "gemini" }, { provider: "openrouter" }, { provider: "groq" }, { provider: "ollama" }], // reading many slides/pages; fast & cheap
+    reasoning: [{ provider: "gemini", model: "gemini-3.5-flash", extraBody: { reasoning_effort: "low" } }, { provider: "gemini", model: "gemini-3.5-flash-lite", extraBody: {} }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }], // consolidation, exam generation/grading; strong reasoning
+    fast: [{ provider: "gemini", model: "gemini-3.5-flash-lite", extraBody: {} }, { provider: "gemini" }, { provider: "groq" }, { provider: "openrouter" }, { provider: "ollama" }], // classification and quick judgements; low latency
     embed: []                                                                                                                                // optional search embeddings, e.g. [{ provider: "openrouter", model: "PUT_EMBEDDING_MODEL" }]
   },
   // Route one prompt to another role (and so to other models) without code changes, for example the three
@@ -56,6 +56,10 @@ export default {
   // Free-tier models are 0; paid models reflect published rates converted at ~0.88 CHF/USD.
   usdToChf: 0.88,
   pricingChfPer1M: {
+    "gemini/gemini-3.5-flash": { input: 0.14, output: 0.55 },
+    "gemini-3.5-flash": { input: 0.14, output: 0.55 },
+    "gemini/gemini-3.5-flash-lite": { input: 0.07, output: 0.28 },
+    "gemini-3.5-flash-lite": { input: 0.07, output: 0.28 },
     "gemini/gemini-2.5-flash": { input: 0.14, output: 0.55 },
     "gemini-2.5-flash": { input: 0.14, output: 0.55 },
     "gemini/gemini-2.5-pro": { input: 1.15, output: 9.00 },

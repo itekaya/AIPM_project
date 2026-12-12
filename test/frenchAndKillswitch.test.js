@@ -25,24 +25,24 @@ test("Gemini provider is wired first in config.js with CHF pricing and HTTP 402 
   assert.equal(defaultConfig.models.vision_bulk[0].provider, "gemini");
   assert.equal(defaultConfig.models.fast[0].provider, "gemini");
   assert.equal(defaultConfig.models.reasoning[0].provider, "gemini");
-  assert.equal(defaultConfig.models.reasoning[0].model, "gemini-2.5-pro");
+  assert.equal(defaultConfig.models.reasoning[0].model, "gemini-3.5-flash");
   assert.equal(defaultConfig.models.reasoning[1].provider, "gemini");
 
-  assert.equal(estimateCostChf(defaultConfig, "gemini-2.5-flash", 1_000_000, 1_000_000), 0.69);
-  assert.equal(estimateCostChf(defaultConfig, "gemini/gemini-2.5-flash", 1_000_000, 1_000_000), 0.69);
-  assert.equal(estimateCostChf(defaultConfig, "gemini-2.5-pro", 1_000_000, 1_000_000), 10.15);
-  assert.equal(estimateCostChf(defaultConfig, "gemini/gemini-2.5-pro", 1_000_000, 1_000_000), 10.15);
+  assert.equal(estimateCostChf(defaultConfig, "gemini-3.5-flash", 1_000_000, 1_000_000), 0.69);
+  assert.equal(estimateCostChf(defaultConfig, "gemini/gemini-3.5-flash", 1_000_000, 1_000_000), 0.69);
+  assert.equal(estimateCostChf(defaultConfig, "gemini-3.5-flash-lite", 1_000_000, 1_000_000), 0.35);
+  assert.equal(estimateCostChf(defaultConfig, "gemini/gemini-3.5-flash-lite", 1_000_000, 1_000_000), 0.35);
 
-  // HTTP 402 on gemini-2.5-pro fails over immediately to gemini-2.5-flash on the SAME key,
-  // and HTTP 402 on gemini-2.5-flash fails over immediately to Groq without crashing!
+  // HTTP 402 on gemini-3.5-flash fails over immediately to gemini-3.5-flash-lite on the SAME key,
+  // and HTTP 402 on gemini-3.5-flash-lite fails over immediately to Groq without crashing!
   const calls = [];
   const fetchImpl = async (url, init) => {
     const body = JSON.parse(init.body);
     calls.push({ url, model: body.model });
-    if (body.model === "gemini-2.5-pro") {
+    if (body.model === "gemini-3.5-flash") {
       return new Response(JSON.stringify({ error: { message: "Prepayment credits depleted" } }), { status: 402 });
     }
-    if (body.model === "gemini-2.5-flash" && calls.length >= 3) {
+    if (body.model === "gemini-3.5-flash-lite" && calls.length >= 3) {
       return new Response(JSON.stringify({ error: { message: "Prepayment credits depleted" } }), { status: 402 });
     }
     return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 });
@@ -56,13 +56,13 @@ test("Gemini provider is wired first in config.js with CHF pricing and HTTP 402 
     logger: silent
   });
 
-  // 1st reasoning call: gemini-2.5-pro gets 402 -> immediately falls back to gemini-2.5-flash on Gemini key 1!
+  // 1st reasoning call: gemini-3.5-flash gets 402 -> immediately falls back to gemini-3.5-flash-lite on Gemini key 1!
   const r1 = await pool.chat({ messages: [] }, { role: "reasoning" });
   assert.equal(r1.meta.provider, "gemini");
-  assert.equal(r1.meta.model, "gemini-2.5-flash");
+  assert.equal(r1.meta.model, "gemini-3.5-flash-lite");
   assert.equal(r1.meta.switches.length, 1);
 
-  // 2nd call on tutor role: gemini-2.5-flash gets 402 -> immediately fails over to Groq without crashing!
+  // 2nd call on tutor role: gemini-3.5-flash-lite gets 402 -> immediately fails over to Groq without crashing!
   const r2 = await pool.chat({ messages: [] }, { role: "tutor" });
   assert.equal(r2.meta.provider, "groq");
   assert.equal(r2.meta.model, "qwen/qwen3.8-27b");
