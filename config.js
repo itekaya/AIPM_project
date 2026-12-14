@@ -102,6 +102,15 @@ export default {
     accessAttemptsPerWindow: 10   // access code attempts per visitor per window
   },
 
+  // Hard global daily circuit breaker across ALL non-cached LLM endpoints and background jobs.
+  // Persisted in SQLite llm_calls (survives restarts). Overridable via DAILY_BUDGET_CHF / DAILY_MAX_LLM_REQUESTS.
+  budget: {
+    dailyMaxChf: 3.0,             // Hard daily spend cap in CHF (UTC day); 0 disables
+    dailyMaxRequests: 250,        // Hard cap on non-cached provider calls per UTC day; 0 disables
+    maxInFlight: 8,               // Max simultaneous live provider calls across all visitors; 0 disables
+    inFlightReserveChf: 0.02      // Conservative CHF reserved per in-flight call so parallel bursts cannot overshoot
+  },
+
   // Request settings shared by all providers.
   temperature: 0.4,
   maxTokens: process.env.ENABLE_FREEHAND_LLM_DIAGRAM === "true" ? 3000 : 1200,

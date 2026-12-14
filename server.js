@@ -68,7 +68,7 @@ export function loadEnvFile(file = path.join(ROOT, ".env")) {
 
 // Keys and settings can also come from the process environment, which is how hosts such as
 // Render pass them. Only these names are read; values in .env take precedence.
-const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE|ENABLE_FREEHAND_LLM_DIAGRAM|DISABLE_FREE_FALLBACK|EVAL_BYPASS_RATE_LIMIT|GEMINI_MODEL|OLLAMA_MODEL|OLLAMA_ENDPOINT|REQUEST_TIMEOUT_SECONDS|BIND_ALL|HOST|PUBLIC_URL|LANGSMITH_API_KEY|LANGSMITH_ENDPOINT|LANGSMITH_PROJECT|LANGSMITH_WORKSPACE_ID|LANGSMITH_TRACING)$/;
+const ENV_NAME = /^([A-Z0-9]+_API_KEY_\d+|PROVIDER_ORDER|ACCESS_CODE|ENABLE_FREEHAND_LLM_DIAGRAM|DISABLE_FREE_FALLBACK|EVAL_BYPASS_RATE_LIMIT|DAILY_BUDGET_CHF|DAILY_MAX_LLM_REQUESTS|MAX_IN_FLIGHT_LLM|GEMINI_MODEL|OLLAMA_MODEL|OLLAMA_ENDPOINT|REQUEST_TIMEOUT_SECONDS|BIND_ALL|HOST|PUBLIC_URL|LANGSMITH_API_KEY|LANGSMITH_ENDPOINT|LANGSMITH_PROJECT|LANGSMITH_WORKSPACE_ID|LANGSMITH_TRACING)$/;
 
 function isCompanionAllowed(method, fullPath, pageId) {
   const m = String(method || "").toUpperCase();
@@ -163,14 +163,29 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     : ollamaRequested
       ? Math.max(Number(config.requestTimeoutSeconds) || 90, 120)
       : (config.requestTimeoutSeconds || 90);
-  config = { ...config, providers: providersCopy, enableFreehandDiagram, disableFreeFallback, requestTimeoutSeconds };
+  const rawDailyChf = env.DAILY_BUDGET_CHF ?? process.env.DAILY_BUDGET_CHF;
+  const rawDailyReqs = env.DAILY_MAX_LLM_REQUESTS ?? process.env.DAILY_MAX_LLM_REQUESTS;
+  const rawMaxInFlight = env.MAX_IN_FLIGHT_LLM ?? process.env.MAX_IN_FLIGHT_LLM;
+  const parseNonNeg = (raw, fallback) => {
+    if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  const baseBudget = config.budget || {};
+  const budget = {
+    dailyMaxChf: parseNonNeg(rawDailyChf, baseBudget.dailyMaxChf ?? 3.0),
+    dailyMaxRequests: Math.floor(parseNonNeg(rawDailyReqs, baseBudget.dailyMaxRequests ?? 250)),
+    maxInFlight: Math.floor(parseNonNeg(rawMaxInFlight, baseBudget.maxInFlight ?? 8)),
+    inFlightReserveChf: parseNonNeg(baseBudget.inFlightReserveChf, 0.02)
+  };
+  config = { ...config, providers: providersCopy, enableFreehandDiagram, disableFreeFallback, requestTimeoutSeconds, budget };
 
   // Everything logged below is kept in a ring buffer for the Debug tab (and still printed).
   // The default logger (console) becomes the formatted terminal logger; tests pass their own.
   const debug = createDebugLog({ base: logger === console ? createTerminalLogger() : logger });
   logger = debug.logger;
   const pool = new KeyPool({ env, config, envFileFound, fetchImpl, now, logger });
-  const llm = createLlm({ pool, storage, logger, config });
+  const llm = createLlm({ pool, storage, logger, now: now || (() => Date.now()), config });
   const runner = new JobRunner({ storage, llm, pool, logger, concurrency: config.jobs?.concurrency, maxAttempts: config.jobs?.maxAttempts, now });
   runner.register("ingest_document", createIngestHandler({ config, getRunner: () => runner, ...ingestDeps }));
   runner.register("pair_exercises", createPairHandler({ getRunner: () => runner }));
@@ -244,14 +259,26 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
   app.get("/api/config", (req, res) => {
     const tutorCandidates = pool.roles?.tutor || [];
     const primaryTutor = tutorCandidates.find((c) => pool.keysOf(c.provider).length > 0) || tutorCandidates[0];
+    const b = llm.budgetStatus();
     res.json({
       enableFreehandDiagram: config.enableFreehandDiagram === true,
       disableFreeFallback: Boolean(config.disableFreeFallback),
       maxHints: config.maxHints ?? 3,
       modelLabel: primaryTutor?.label || "Unconfigured",
       modeDefault: config.modeDefault || "laptop",
-      killSwitch: getKillSwitch(storage)
+      killSwitch: getKillSwitch(storage),
+      budget: {
+        tripped: b.tripped,
+        reason: b.reason,
+        dailyMaxChf: b.dailyMaxChf,
+        dailyMaxRequests: b.dailyMaxRequests,
+        resetAtIso: b.resetAtIso
+      }
     });
+  });
+
+  app.get("/api/budget", requireCode, (req, res) => {
+    res.json(llm.budgetStatus());
   });
 
   app.post("/api/access", limitAccessAttempts, express.json({ limit: "10kb" }), (req, res) => {
@@ -308,14 +335,41 @@ export function createApp({ config = defaultConfig, env = {}, envFileFound = tru
     } catch (err) {
       const status = err.status || 500;
       const message = err.status ? err.message : "The server failed while handling the request. Check the server log and send again.";
+      if (err?.meta?.retryAfterSeconds) res.set("Retry-After", String(err.meta.retryAfterSeconds));
       if (!err.status) logger.error("[tutor] unexpected error:", err);
       else logger.log(`[tutor] ${message}`);
-      res.status(status).json({ error: message, meta: err.meta || null });
+      res.status(status).json({ error: message, code: err.code || null, meta: err.meta || null });
     }
   });
 
+  // Guard heavy async job-enqueue endpoints (PDF upload, exam generation, card generation) before writing files/jobs when daily cap is tripped.
+  const rejectWhenDailyBudgetTripped = (req, res, next) => {
+    if (req.method !== "POST") return next();
+    const b = llm.budgetStatus();
+    if (!b.tripped || b.reason === "concurrency_cap") return next();
+    res.set("Retry-After", String(b.resetInSeconds));
+    const detail = b.reason === "daily_spend_cap"
+      ? `Daily AI spend cap reached (CHF ${b.spendChf.toFixed(2)} / CHF ${b.dailyMaxChf.toFixed(2)}).`
+      : `Daily AI request cap reached (${b.requests} / ${b.dailyMaxRequests} calls).`;
+    return res.status(429).json({
+      error: `${detail} Service resumes automatically at 00:00 UTC.`,
+      code: "daily_budget_exceeded",
+      meta: { budget: b, retryAfterSeconds: b.resetInSeconds }
+    });
+  };
+
   // Storage API: courses, notebooks, pages (behind the access code), blobs and /files.
   app.use(["/api/courses", "/api/notebooks", "/api/pages", "/api/jobs", "/api/documents", "/api/exams", "/api/attempts", "/api/explain", "/api/review", "/api/cards", "/api/train", "/api/usage", "/api/telemetry", "/api/admin", "/api/diagrams", "/api/debug", "/api/activity"], requireCode);
+  app.post([
+    "/api/courses/:id/documents",
+    "/api/documents/:id/retry",
+    "/api/courses/:id/exams",
+    "/api/courses/:id/exam-profile",
+    "/api/attempts/:id/submit",
+    "/api/attempts/:id/retry",
+    "/api/courses/:id/cards/generate",
+    "/api/courses/:id/consolidate"
+  ], rejectWhenDailyBudgetTripped);
   app.use(moodleRouter({ storage, requireCode }));
   app.use(diagramsRouter());
   app.use(studyPlanRouter({ storage }));
