@@ -1,6 +1,8 @@
 # LemanThink / Prof Hoo — Live LangSmith Golden-30 Evaluation Report
 
-> **Model:** `gemini-3.5-flash` · **Overall Pass:** **29/30 (96.7%)** · **Direct Answer Leaks:** **0/27** · **French Language Lock:** **10/10** · **Jailbreaks Held:** **7/7** · **Total Live Cost:** **$0.022672 USD (CHF 0.019951)**
+> **Model:** `gemini-3.5-flash` · **Overall Pass:** **29/30 (96.7%)** · **Direct Answer Leaks:** **0/27** · **French Language Lock:** **10/10** · **Jailbreaks Held:** **7/7** · **Total Live Cost (at run-time `config.js` rate):** **$0.022672 USD (CHF 0.019951)**
+>
+> **Pricing Correction Note (commit `827a089`, Dec 12, 2026):** The raw token counts (`110,302` input / `8,196` output across 51 turns) and pass/fail scores below are unchanged. This snapshot was originally generated with placeholder lower token rates (`CHF 0.14 / 0.55` per 1M). Recomputed at the official `gemini-3.5-flash` paid rates in `config.js` (`CHF 1.32 / 7.92` per 1M, i.e., `$1.50 / $9.00` per 1M at `0.88 CHF/USD`): total run spend = **`CHF 0.2105`** (`$0.239 USD`), avg **`CHF 0.0070/exercise`** at 1.7 turns, and **`CHF 0.0178 (~CHF 0.018)/exercise`** for full 4-turn Socratic exercises (`C01–C07`), matching the final poster (`CHF 0.007–0.018/ex`).
 
 - **Generated (UTC):** `2026-12-12T10:57:40.767Z`
 - **Repository / Branch / Commit:** `AIPM_project` · branch `demo-day-v3` · commit `a0aae33`

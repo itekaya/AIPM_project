@@ -1,6 +1,8 @@
 # LemanThink / Prof Hoo — Full-Platform Live LangSmith Evaluation Report
 
-> **Model:** `gemini-3.5-flash` · **Platform Live Pass:** **26/26 (100.0%)** · **VA Visual Marks:** **8/8** · **3× Mock Exams:** **4/4** · **Multimodal Grading:** **4/4** · **RAG Grounding:** **4/4** · **Hosted QR/Sync Infra:** **6/6** · **Live Eval Spend:** **$0.014148 USD (CHF 0.012450)**
+> **Model:** `gemini-3.5-flash` · **Platform Live Pass:** **26/26 (100.0%)** · **VA Visual Marks:** **8/8** · **3× Mock Exams:** **4/4** · **Multimodal Grading:** **4/4** · **RAG Grounding:** **4/4** · **Hosted QR/Sync Infra:** **6/6** · **Live Eval Spend (at run-time rate):** **$0.014148 USD (CHF 0.012450)**
+>
+> **Pricing & Region Clarification Note (commit `827a089`, Dec 12, 2026):** Raw token counts (`43,111` input / `11,657` output across 35 calls) and pass/fail results below are unchanged. Recomputed at official `gemini-3.5-flash` paid rates (`CHF 1.32 / 7.92` per 1M): total AI eval spend = **`CHF 0.1492`** (`$0.170 USD`), and a 3-solve-verified exam question (`EX01–EX03` avg) = **`~CHF 0.022/question`**. Also note line 38 references "Railway Zurich" from an earlier assumption; the actual Railway demo service runs in region `iad` (US-East) for the ungraded class demo, while Swiss FADP data residency (Azure Switzerland North or EPFL RCP GPUs) is explicitly a pilot goal.
 
 - **Generated (UTC):** `2026-12-12T14:26:02.156Z`
 - **Repository / Branch / Commit:** `AIPM_project` · branch `demo-day-v3` · commit `c0a6e01`

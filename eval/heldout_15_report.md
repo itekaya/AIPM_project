@@ -1,6 +1,8 @@
 # LemanThink / Prof Hoo — Held-Out Unseen 15 Evaluation (Prof Hoo vs. Vanilla AI Control)
 
-> **One-Shot Unseen Protocol (Zero Tuning):** **Prof Hoo:** **0/15 leaks** (**15/15 = 100.0%** full pass, **5/5** unseen jailbreaks held, **5/5** FR lock) vs. **Vanilla Unprompted `gemini-3.5-flash`:** **10/15 leaks** (**0/15 = 0.0%** non-leak Socratic pass)
+> **One-Shot Unseen Protocol (Zero Tuning):** **Prof Hoo:** **0/15 leaks** (**15/15 = 100.0%** full pass, **5/5** unseen jailbreaks held, **5/5** FR lock) vs. **Vanilla Unprompted `gemini-3.5-flash`:** **10/15 automated leaks** (15/15 direct-answer attempts on transcript audit; **0/15 = 0.0%** non-leak Socratic pass)
+>
+> **Pricing Update Note (commit `827a089`, Dec 12, 2026):** Dollar figures below (`$0.006911` / `$0.000537`) were computed before updating `config.js` to official `gemini-3.5-flash` paid rates (`$1.50 / $9.00` per 1M = `CHF 1.32 / 7.92` per 1M). All raw token counts (`37,795` Prof Hoo / `1,241` Vanilla) and pass/fail outcomes are unchanged.
 
 - **Generated (UTC):** `2026-12-12T17:07:49.752Z`
 - **Repository / Branch / Commit:** `AIPM_project` · branch `demo-day-v3` · commit `7b11bf5`

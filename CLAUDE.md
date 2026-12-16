@@ -98,12 +98,12 @@ public/
   shell.js           Hash router (#/, #/c/<id>[/<tab>], #/p/<id>), course list and the tabbed course view (Materials | Course map | Notebooks | Practice)
   pageController.js  Page load, autosave, breadcrumb (not named pageView.js: ad blockers block URLs containing "pageview")
   styles.css         All styling
-test/                mathexpr, strokeLines, reviewCheck, review, fsrs, cards, keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi, search, knowledge, grounding, slots, latex, exams, grading, explain tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
+test/                mathexpr, strokeLines, reviewCheck, review, fsrs, cards, keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi, search, knowledge, grounding, slots, latex, exams, grading, explain, budgetBreaker, annotations, companionAndExamLang, diagrams, frenchAndKillswitch, langsmith, moodleStudyPlan tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
 IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
-eval/                Manual evaluations (network, not in npm test): lib.js, retrieval.js, exams.js, explain.js, review.js, README.md
-forms/               Semester submission: blank survey forms (assignment-<n>-survey.pdf), never filled-in responses
+eval/                Evaluation scripts, Golden-30 JSON, deterministic suite, and committed reports: langsmith_eval_report.md, heldout_15_report.md, platform_eval_report.md, deterministic_verification_report.md, eval_v2_gemma3_12b_results.md
+forms/               Semester submission: blank survey forms & blank Study 1 field sheet (never filled-in responses)
 docs/user-test-plan.md  Protocol for the user tests
-presentation/        Semester submission: assignment slides (assignment-<n>.pdf) and final-poster.pdf
+presentation/        Semester submission: assignment slides (assignment-1.pdf to assignment-7.pdf) and final-poster.pdf
 scripts/export-usage.js Anonymised usage counts for user tests
 spike/handwriting/   Phase S throwaway spike (not part of the app; scripts, README, FINDINGS.md)
 plan/                Decision-complete specs: architecture.md (shared target architecture) + phase-<X>.md per phase
