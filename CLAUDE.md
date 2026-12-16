@@ -103,6 +103,7 @@ IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
 eval/                Manual evaluations (network, not in npm test): lib.js, retrieval.js, exams.js, explain.js, review.js, README.md
 forms/               Semester submission: blank survey forms (assignment-<n>-survey.pdf), never filled-in responses
 docs/user-test-plan.md  Protocol for the user tests
+presentation/        Semester submission: assignment slides (assignment-<n>.pdf) and final-poster.pdf
 scripts/export-usage.js Anonymised usage counts for user tests
 spike/handwriting/   Phase S throwaway spike (not part of the app; scripts, README, FINDINGS.md)
 plan/                Decision-complete specs: architecture.md (shared target architecture) + phase-<X>.md per phase
