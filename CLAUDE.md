@@ -101,6 +101,7 @@ public/
 test/                mathexpr, strokeLines, reviewCheck, review, fsrs, cards, keyPool, roles, llm, jobs, tutor, server, access, db, courses, pagesApi, labels, ingest, documentsApi, search, knowledge, grounding, slots, latex, exams, grading, explain tests (node --test); helpers.js (makeStorage, mockFetch, startApp); fixtures/make-pdf.js + two-pages.pdf (2-page PDF made with mupdf)
 IMPLEMENTATION_PLAN.md   Roadmap index + progress tracker (which phase is next)
 eval/                Manual evaluations (network, not in npm test): lib.js, retrieval.js, exams.js, explain.js, review.js, README.md
+forms/               Semester submission: blank survey forms (assignment-<n>-survey.pdf), never filled-in responses
 docs/user-test-plan.md  Protocol for the user tests
 scripts/export-usage.js Anonymised usage counts for user tests
 spike/handwriting/   Phase S throwaway spike (not part of the app; scripts, README, FINDINGS.md)
